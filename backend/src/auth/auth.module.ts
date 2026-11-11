@@ -1,30 +1,30 @@
 import { Module } from '@nestjs/common';
+import { TypeOrmModule } from '@nestjs/typeorm';
 import { JwtModule } from '@nestjs/jwt';
 import { PassportModule } from '@nestjs/passport';
-import { TypeOrmModule } from '@nestjs/typeorm';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { AuthService } from './auth.service';
 import { AuthController } from './auth.controller';
 import { JwtStrategy } from './jwt.strategy';
-import { Employee } from '../entities';
+import { getJwtSecret } from './jwt-secret';
+import { RolesGuard } from './roles.guard';
+import { Employee, User } from '../entities';
 
 @Module({
   imports: [
-    TypeOrmModule.forFeature([Employee]),
+    TypeOrmModule.forFeature([User, Employee]),
     PassportModule.register({ defaultStrategy: 'jwt' }),
     JwtModule.registerAsync({
       imports: [ConfigModule],
       useFactory: (config: ConfigService) => ({
-        secret: config.get<string>('JWT_SECRET', 'worksy-jwt-secret-change-in-production-2026'),
-        signOptions: {
-          expiresIn: config.get<string>('JWT_EXPIRATION', '1h') as any,
-        },
+        secret: getJwtSecret(config),
+        signOptions: { expiresIn: config.get<number>('JWT_EXPIRATION_SECONDS', 28800) },
       }),
       inject: [ConfigService],
     }),
   ],
   controllers: [AuthController],
-  providers: [AuthService, JwtStrategy],
-  exports: [AuthService, JwtModule],
+  providers: [AuthService, JwtStrategy, RolesGuard],
+  exports: [AuthService, JwtStrategy, RolesGuard, JwtModule],
 })
 export class AuthModule {}

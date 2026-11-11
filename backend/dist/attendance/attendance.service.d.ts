@@ -1,69 +1,84 @@
-import { Repository } from 'typeorm';
-import { AttendanceRecord, AttendanceStatus, AttendanceType, AttendanceLocation, Employee, Organization } from '../entities';
-import { EventsGateway } from '../events/events.gateway';
-export declare class CheckInDto {
-    attendance_type: AttendanceType;
-    client_site_name?: string;
-    latitude: number;
-    longitude: number;
-    accuracy: number;
-    device_id?: string;
-    device_model?: string;
-}
-export declare class CheckOutDto {
-    latitude: number;
-    longitude: number;
-    accuracy: number;
-    device_id?: string;
-    device_model?: string;
+import { DataSource, Repository } from 'typeorm';
+import { AttendanceHistory, AttendanceRecord, AttendanceStatus, Employee } from '../entities';
+interface AttendanceInput {
+    employee_id: number;
+    status: AttendanceStatus;
+    remarks?: string;
 }
 export declare class AttendanceService {
     private readonly attendanceRepo;
-    private readonly locationRepo;
     private readonly employeeRepo;
-    private readonly orgRepo;
-    private readonly eventsGateway;
-    constructor(attendanceRepo: Repository<AttendanceRecord>, locationRepo: Repository<AttendanceLocation>, employeeRepo: Repository<Employee>, orgRepo: Repository<Organization>, eventsGateway: EventsGateway);
-    getOrgSettings(employeeId: string): Promise<Organization>;
-    checkIn(employeeId: string, dto: CheckInDto): Promise<{
-        success: boolean;
+    private readonly dataSource;
+    constructor(attendanceRepo: Repository<AttendanceRecord>, employeeRepo: Repository<Employee>, dataSource: DataSource);
+    markAttendance(date: string, records: AttendanceInput[], markedBy: string): Promise<AttendanceRecord[]>;
+    deleteAttendanceRecord(recordId: number, changedBy: string): Promise<{
         message: string;
-        record: AttendanceRecord | null;
+        record_id: number;
     }>;
-    checkOut(employeeId: string, dto: CheckOutDto): Promise<{
-        success: boolean;
-        message: string;
-        record: AttendanceRecord | null;
+    getAttendanceHistory(employeeId: number, date: string): Promise<AttendanceHistory[]>;
+    getAttendanceByDate(date: string): Promise<{
+        date: string;
+        total_employees: number;
+        present: number;
+        paid_leave: number;
+        on_site: number;
+        absent: number;
+        half_day: number;
+        holiday: number;
+        unmarked: number;
+        records: {
+            employee_id: number;
+            employee_name: string;
+            agency_name: string;
+            date: string;
+            status: AttendanceStatus | null;
+            record_id: number | null;
+            remarks: string | null;
+        }[];
     }>;
-    calculateAttendanceStatus(totalMinutes: number, org: Organization): AttendanceStatus;
-    getTodayAttendance(employeeId: string): Promise<{
-        success: boolean;
-        record: null;
-        status: string;
-        live_minutes?: undefined;
-    } | {
-        success: boolean;
-        record: AttendanceRecord;
-        status: string;
-        live_minutes: number;
-    } | {
-        success: boolean;
-        record: AttendanceRecord;
-        status: AttendanceStatus;
-        live_minutes?: undefined;
+    getEmployeeMonthlyAttendance(employeeId: number, year: number, month: number): Promise<{
+        employee: {
+            id: number;
+            full_name: string;
+            agency_name: string;
+        };
+        year: number;
+        month: number;
+        records: AttendanceRecord[];
+        summary: {
+            present: number;
+            paid_leave: number;
+            on_site: number;
+            absent: number;
+            half_day: number;
+            holiday: number;
+            total_days: number;
+        };
     }>;
-    getAttendanceByDate(employeeId: string, date: string): Promise<{
-        success: boolean;
-        record: AttendanceRecord;
+    getMonthSummary(year: number, month: number): Promise<{
+        year: number;
+        month: number;
+        days_in_month: number;
+        dates: string[];
+        total_employees: number;
+        days: any[];
+        employees: {
+            id: number;
+            full_name: string;
+            agency_name: string;
+            stats: {
+                present: number;
+                paid_leave: number;
+                on_site: number;
+                absent: number;
+                half_day: number;
+                holiday: number;
+            };
+            records: Record<string, AttendanceStatus>;
+        }[];
     }>;
-    getHistory(employeeId: string, page?: number, limit?: number): Promise<{
-        success: boolean;
-        data: AttendanceRecord[];
-        total: number;
-        page: number;
-        pages: number;
-    }>;
-    private getTodayDate;
-    private getAttendanceWithLocations;
-    evaluateEndOfDay(): Promise<void>;
+    private reconcilePaidLeave;
+    private ensurePolicyAccruals;
+    private getLeaveCycle;
 }
+export {};

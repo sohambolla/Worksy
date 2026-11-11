@@ -1,48 +1,85 @@
-import { AttendanceService, CheckInDto, CheckOutDto } from './attendance.service';
-import { CalendarService } from './calendar.service';
+import { AttendanceService } from './attendance.service';
+import { AttendanceStatus } from '../entities';
+declare class MarkAttendanceDto {
+    date: string;
+    records: {
+        employee_id: number;
+        status: AttendanceStatus;
+        remarks?: string;
+    }[];
+}
 export declare class AttendanceController {
     private readonly attendanceService;
-    private readonly calendarService;
-    constructor(attendanceService: AttendanceService, calendarService: CalendarService);
-    checkIn(req: any, dto: CheckInDto): Promise<{
-        success: boolean;
+    constructor(attendanceService: AttendanceService);
+    mark(dto: MarkAttendanceDto, req: any): Promise<import("../entities").AttendanceRecord[]>;
+    getByDate(date: string): Promise<{
+        date: string;
+        total_employees: number;
+        present: number;
+        paid_leave: number;
+        on_site: number;
+        absent: number;
+        half_day: number;
+        holiday: number;
+        unmarked: number;
+        records: {
+            employee_id: number;
+            employee_name: string;
+            agency_name: string;
+            date: string;
+            status: AttendanceStatus | null;
+            record_id: number | null;
+            remarks: string | null;
+        }[];
+    }>;
+    deleteRecord(id: string, req: any): Promise<{
         message: string;
-        record: import("../entities").AttendanceRecord | null;
+        record_id: number;
     }>;
-    checkOut(req: any, dto: CheckOutDto): Promise<{
-        success: boolean;
-        message: string;
-        record: import("../entities").AttendanceRecord | null;
+    getHistory(employeeId: string, date: string): Promise<import("../entities").AttendanceHistory[]>;
+    getMonthSummary(year: string, month: string): Promise<{
+        year: number;
+        month: number;
+        days_in_month: number;
+        dates: string[];
+        total_employees: number;
+        days: any[];
+        employees: {
+            id: number;
+            full_name: string;
+            agency_name: string;
+            stats: {
+                present: number;
+                paid_leave: number;
+                on_site: number;
+                absent: number;
+                half_day: number;
+                holiday: number;
+            };
+            records: Record<string, AttendanceStatus>;
+        }[];
     }>;
-    getToday(req: any): Promise<{
-        success: boolean;
-        record: null;
-        status: string;
-        live_minutes?: undefined;
-    } | {
-        success: boolean;
-        record: import("../entities").AttendanceRecord;
-        status: string;
-        live_minutes: number;
-    } | {
-        success: boolean;
-        record: import("../entities").AttendanceRecord;
-        status: import("../entities").AttendanceStatus;
-        live_minutes?: undefined;
-    }>;
-    getCalendar(req: any, month: string): Promise<{
-        month: string;
-        days: import("./calendar.service").CalendarDay[];
-    }>;
-    getHistory(req: any, page?: string, limit?: string): Promise<{
-        success: boolean;
-        data: import("../entities").AttendanceRecord[];
-        total: number;
-        page: number;
-        pages: number;
-    }>;
-    getByDate(req: any, date: string): Promise<{
-        success: boolean;
-        record: import("../entities").AttendanceRecord;
-    }>;
+    getEmployeeMonthly(employeeId: string, year: string, month: string, req: any): Promise<{
+        employee: {
+            id: number;
+            full_name: string;
+            agency_name: string;
+        };
+        year: number;
+        month: number;
+        records: import("../entities").AttendanceRecord[];
+        summary: {
+            present: number;
+            paid_leave: number;
+            on_site: number;
+            absent: number;
+            half_day: number;
+            holiday: number;
+            total_days: number;
+        };
+    }> | {
+        error: string;
+        statusCode: number;
+    };
 }
+export {};

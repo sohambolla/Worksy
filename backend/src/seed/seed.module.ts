@@ -1,25 +1,10 @@
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { SeedService } from './seed.service';
-import {
-  Organization,
-  Employee,
-  LeaveType,
-  LeaveBalance,
-  Announcement,
-} from '../entities';
+import { User } from '../entities';
 
 @Module({
-  imports: [
-    TypeOrmModule.forFeature([
-      Organization,
-      Employee,
-      LeaveType,
-      LeaveBalance,
-      Announcement,
-    ]),
-  ],
+  imports: [TypeOrmModule.forFeature([User])],
   providers: [SeedService],
-  exports: [SeedService],
 })
 export class SeedModule {}

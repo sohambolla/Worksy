@@ -1,50 +1,21 @@
-import { IsEmail, IsNotEmpty, IsOptional, IsString, MinLength } from 'class-validator';
-
-export class RegisterDto {
-  @IsString()
-  @IsNotEmpty()
-  name!: string;
-
-  @IsOptional()
-  @IsString()
-  surname?: string;
-
-  @IsEmail()
-  email!: string;
-
-  @IsString()
-  @IsNotEmpty()
-  phone!: string;
-
-  @IsString()
-  @IsNotEmpty()
-  employee_code!: string;
-
-  @IsString()
-  @MinLength(4)
-  password!: string;
-
-  @IsOptional()
-  @IsString()
-  department?: string;
-
-  @IsOptional()
-  @IsString()
-  designation?: string;
-}
+import { IsString, IsNotEmpty, MinLength } from 'class-validator';
 
 export class LoginDto {
   @IsString()
   @IsNotEmpty()
-  employeeCode!: string;
+  username!: string;
 
   @IsString()
   @IsNotEmpty()
   password!: string;
 }
 
-export class RefreshDto {
+export class ChangePasswordDto {
   @IsString()
   @IsNotEmpty()
-  refresh_token!: string;
+  current_password!: string;
+
+  @IsString()
+  @MinLength(4)
+  new_password!: string;
 }

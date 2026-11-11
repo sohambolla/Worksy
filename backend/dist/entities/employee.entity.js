@@ -9,128 +9,78 @@ var __metadata = (this && this.__metadata) || function (k, v) {
     if (typeof Reflect === "object" && typeof Reflect.metadata === "function") return Reflect.metadata(k, v);
 };
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.Employee = exports.EmployeeRole = void 0;
+exports.Employee = void 0;
 const typeorm_1 = require("typeorm");
-const organization_entity_1 = require("./organization.entity");
+const agency_entity_1 = require("./agency.entity");
 const attendance_record_entity_1 = require("./attendance-record.entity");
-const leave_balance_entity_1 = require("./leave-balance.entity");
-const leave_request_entity_1 = require("./leave-request.entity");
-var EmployeeRole;
-(function (EmployeeRole) {
-    EmployeeRole["EMPLOYEE"] = "EMPLOYEE";
-    EmployeeRole["MANAGER"] = "MANAGER";
-    EmployeeRole["HR"] = "HR";
-    EmployeeRole["ADMIN"] = "ADMIN";
-})(EmployeeRole || (exports.EmployeeRole = EmployeeRole = {}));
+const leave_transaction_entity_1 = require("./leave-transaction.entity");
+const attendance_flag_entity_1 = require("./attendance-flag.entity");
 let Employee = class Employee {
     id;
-    employee_code;
-    first_name;
-    last_name;
+    full_name;
     email;
     phone;
-    password_hash;
-    department;
-    designation;
-    date_of_birth;
-    joining_date;
-    role;
-    manager_id;
-    profile_photo_url;
+    agency_id;
+    agency;
+    date_of_joining;
+    profile_photo;
     active;
-    organization_id;
-    organization;
     attendance_records;
-    leave_balances;
-    leave_requests;
+    leave_transactions;
+    attendance_flags;
     created_at;
     updated_at;
-    get full_name() {
-        return `${this.first_name} ${this.last_name}`;
-    }
 };
 exports.Employee = Employee;
 __decorate([
-    (0, typeorm_1.PrimaryGeneratedColumn)('uuid'),
-    __metadata("design:type", String)
+    (0, typeorm_1.PrimaryGeneratedColumn)(),
+    __metadata("design:type", Number)
 ], Employee.prototype, "id", void 0);
 __decorate([
-    (0, typeorm_1.Column)({ unique: true }),
-    __metadata("design:type", String)
-], Employee.prototype, "employee_code", void 0);
-__decorate([
     (0, typeorm_1.Column)(),
     __metadata("design:type", String)
-], Employee.prototype, "first_name", void 0);
-__decorate([
-    (0, typeorm_1.Column)(),
-    __metadata("design:type", String)
-], Employee.prototype, "last_name", void 0);
+], Employee.prototype, "full_name", void 0);
 __decorate([
     (0, typeorm_1.Column)({ unique: true }),
     __metadata("design:type", String)
 ], Employee.prototype, "email", void 0);
 __decorate([
-    (0, typeorm_1.Column)({ nullable: true }),
+    (0, typeorm_1.Column)(),
     __metadata("design:type", String)
 ], Employee.prototype, "phone", void 0);
 __decorate([
     (0, typeorm_1.Column)(),
-    __metadata("design:type", String)
-], Employee.prototype, "password_hash", void 0);
+    __metadata("design:type", Number)
+], Employee.prototype, "agency_id", void 0);
 __decorate([
-    (0, typeorm_1.Column)({ nullable: true }),
-    __metadata("design:type", String)
-], Employee.prototype, "department", void 0);
+    (0, typeorm_1.ManyToOne)(() => agency_entity_1.Agency, (a) => a.employees),
+    (0, typeorm_1.JoinColumn)({ name: 'agency_id' }),
+    __metadata("design:type", agency_entity_1.Agency)
+], Employee.prototype, "agency", void 0);
 __decorate([
-    (0, typeorm_1.Column)({ nullable: true }),
+    (0, typeorm_1.Column)({ type: 'varchar' }),
     __metadata("design:type", String)
-], Employee.prototype, "designation", void 0);
+], Employee.prototype, "date_of_joining", void 0);
 __decorate([
-    (0, typeorm_1.Column)({ nullable: true }),
-    __metadata("design:type", String)
-], Employee.prototype, "date_of_birth", void 0);
-__decorate([
-    (0, typeorm_1.Column)({ nullable: true }),
-    __metadata("design:type", String)
-], Employee.prototype, "joining_date", void 0);
-__decorate([
-    (0, typeorm_1.Column)({ type: 'varchar', default: EmployeeRole.EMPLOYEE }),
-    __metadata("design:type", String)
-], Employee.prototype, "role", void 0);
-__decorate([
-    (0, typeorm_1.Column)({ nullable: true }),
-    __metadata("design:type", String)
-], Employee.prototype, "manager_id", void 0);
-__decorate([
-    (0, typeorm_1.Column)({ nullable: true }),
-    __metadata("design:type", String)
-], Employee.prototype, "profile_photo_url", void 0);
+    (0, typeorm_1.Column)({ type: 'text', nullable: true }),
+    __metadata("design:type", Object)
+], Employee.prototype, "profile_photo", void 0);
 __decorate([
     (0, typeorm_1.Column)({ default: true }),
     __metadata("design:type", Boolean)
 ], Employee.prototype, "active", void 0);
 __decorate([
-    (0, typeorm_1.Column)({ nullable: true }),
-    __metadata("design:type", String)
-], Employee.prototype, "organization_id", void 0);
-__decorate([
-    (0, typeorm_1.ManyToOne)(() => organization_entity_1.Organization, (org) => org.employees),
-    (0, typeorm_1.JoinColumn)({ name: 'organization_id' }),
-    __metadata("design:type", organization_entity_1.Organization)
-], Employee.prototype, "organization", void 0);
-__decorate([
-    (0, typeorm_1.OneToMany)(() => attendance_record_entity_1.AttendanceRecord, (rec) => rec.employee),
+    (0, typeorm_1.OneToMany)(() => attendance_record_entity_1.AttendanceRecord, (r) => r.employee),
     __metadata("design:type", Array)
 ], Employee.prototype, "attendance_records", void 0);
 __decorate([
-    (0, typeorm_1.OneToMany)(() => leave_balance_entity_1.LeaveBalance, (bal) => bal.employee),
+    (0, typeorm_1.OneToMany)(() => leave_transaction_entity_1.LeaveTransaction, (t) => t.employee),
     __metadata("design:type", Array)
-], Employee.prototype, "leave_balances", void 0);
+], Employee.prototype, "leave_transactions", void 0);
 __decorate([
-    (0, typeorm_1.OneToMany)(() => leave_request_entity_1.LeaveRequest, (req) => req.employee),
+    (0, typeorm_1.OneToMany)(() => attendance_flag_entity_1.AttendanceFlag, (f) => f.employee),
     __metadata("design:type", Array)
-], Employee.prototype, "leave_requests", void 0);
+], Employee.prototype, "attendance_flags", void 0);
 __decorate([
     (0, typeorm_1.CreateDateColumn)(),
     __metadata("design:type", Date)

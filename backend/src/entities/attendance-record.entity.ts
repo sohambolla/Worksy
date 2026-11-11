@@ -5,87 +5,45 @@ import {
   CreateDateColumn,
   UpdateDateColumn,
   ManyToOne,
-  OneToMany,
   JoinColumn,
+  Unique,
 } from 'typeorm';
 import { Employee } from './employee.entity';
-import { AttendanceLocation } from './attendance-location.entity';
 
 export enum AttendanceStatus {
   PRESENT = 'PRESENT',
-  HALF_DAY = 'HALF_DAY',
-  ABSENT = 'ABSENT',
-  MISSING_CHECKOUT = 'MISSING_CHECKOUT',
+  ON_SITE = 'ON_SITE',
   PAID_LEAVE = 'PAID_LEAVE',
-  COMP_OFF = 'COMP_OFF',
+  ABSENT = 'ABSENT',
+  HALF_DAY = 'HALF_DAY',
   HOLIDAY = 'HOLIDAY',
-  WFH = 'WFH',
-  WORKING = 'WORKING',
-}
-
-export enum AttendanceType {
-  OFFICE = 'OFFICE',
-  WORK_FROM_HOME = 'WORK_FROM_HOME',
-  CLIENT_SITE = 'CLIENT_SITE',
-  FIELD_WORK = 'FIELD_WORK',
-  BUSINESS_TRAVEL = 'BUSINESS_TRAVEL',
-  OTHER = 'OTHER',
-}
-
-export enum RegularizationStatus {
-  NONE = 'NONE',
-  PENDING = 'PENDING',
-  APPROVED = 'APPROVED',
-  REJECTED = 'REJECTED',
 }
 
 @Entity('attendance_records')
+@Unique(['employee_id', 'date'])
 export class AttendanceRecord {
-  @PrimaryGeneratedColumn('uuid')
-  id!: string;
+  @PrimaryGeneratedColumn()
+  id!: number;
 
-  @Column({ type: 'varchar' })
-  employee_id!: string;
+  @Column()
+  employee_id!: number;
 
   @ManyToOne(() => Employee, (emp) => emp.attendance_records)
   @JoinColumn({ name: 'employee_id' })
   employee!: Employee;
 
+  // Date as YYYY-MM-DD string
   @Column({ type: 'varchar' })
   date!: string;
 
-  @Column({
-    type: 'varchar',
-    default: AttendanceType.OFFICE,
-  })
-  attendance_type!: AttendanceType;
-
-  @Column({ type: 'datetime', nullable: true })
-  check_in_at?: Date | null;
-
-  @Column({ type: 'datetime', nullable: true })
-  check_out_at?: Date | null;
-
-  @Column({ type: 'int', nullable: true })
-  total_minutes?: number | null;
-
-  @Column({
-    type: 'varchar',
-    default: AttendanceStatus.ABSENT,
-  })
+  @Column({ type: 'varchar', default: AttendanceStatus.PRESENT })
   status!: AttendanceStatus;
 
   @Column({ type: 'varchar', nullable: true })
-  client_site_name?: string | null;
+  marked_by!: string | null;
 
-  @Column({
-    type: 'varchar',
-    default: RegularizationStatus.NONE,
-  })
-  regularization_status!: RegularizationStatus;
-
-  @OneToMany(() => AttendanceLocation, (loc) => loc.attendance_record)
-  locations!: AttendanceLocation[];
+  @Column({ type: 'varchar', nullable: true })
+  remarks!: string | null;
 
   @CreateDateColumn()
   created_at!: Date;

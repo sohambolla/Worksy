@@ -6,8 +6,8 @@ export class HealthController {
   check() {
     return {
       status: 'ok',
-      time: new Date().toISOString(),
-      service: 'Worksy NestJS API Server',
+      timestamp: new Date().toISOString(),
+      service: 'Worksy Attendance API',
     };
   }
 }

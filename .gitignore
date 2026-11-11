@@ -1,0 +1,21 @@
+# Dependencies and generated build artifacts
+backend/node_modules/
+backend/dist/
+web/node_modules/
+web/dist/
+web/release/
+mobile/node_modules/
+mobile/android/.gradle/
+mobile/android/app/build/
+coverage/
+
+# Local secrets and databases
+backend/.env
+backend/.env.*
+!backend/.env.example
+web/.env
+web/.env.*
+!web/.env.production.example
+backend/worksy.sqlite
+backend/worksy.sqlite-*
+*.sqlite-journal

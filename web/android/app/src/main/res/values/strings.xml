@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Worksy</string>
+    <string name="title_activity_main">Worksy</string>
+    <string name="package_name">com.worksy.attendance</string>
+    <string name="custom_url_scheme">com.worksy.attendance</string>
+</resources>

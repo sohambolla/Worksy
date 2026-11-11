@@ -59,6 +59,16 @@ $ npm run test:cov
 
 ## Deployment
 
+### Worksy production configuration
+
+For production, use PostgreSQL (`DB_TYPE=postgres`) and set the values from `.env.example` in the deployment environment. `JWT_SECRET` must be a private random value of at least 32 characters. On the first start of an empty database, set `INITIAL_ADMIN_PASSWORD` to a private password of at least 12 characters; the bootstrap user is created with that password and must change it after signing in. The development-only `admin` / `admin` fallback is disabled in production.
+
+Set `CORS_ORIGINS` to the exact browser origins that should reach the API. For a packaged Electron client loaded from `file://`, add `null` only when that client needs to call the API.
+
+The self-contained Windows desktop installer bundles this API with the Electron client, portable Node.js, and production dependencies. The desktop runtime uses SQL.js in the current Windows user's AppData folder; see `../web/DESKTOP.md` for build and storage details. Production server deployments continue to use PostgreSQL and the configuration above.
+
+Production PostgreSQL starts with TypeORM schema synchronization disabled and applies the initial schema migration automatically. That migration is for a new, empty production database. If a database was already created with schema synchronization, back it up and baseline its schema before enabling automatic migrations; do not run the initial migration against tables that already exist.
+
 When you're ready to deploy your NestJS application to production, there are some key steps you can take to ensure it runs as efficiently as possible. Check out the [deployment documentation](https://docs.nestjs.com/deployment) for more information.
 
 If you are looking for a cloud-based platform to deploy your NestJS application, check out [Mau](https://mau.nestjs.com), our official platform for deploying NestJS applications on AWS. Mau makes deployment straightforward and fast, requiring just a few simple steps:

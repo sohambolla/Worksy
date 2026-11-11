@@ -1,66 +1,74 @@
 import {
-  Controller,
-  Post,
-  Get,
-  Body,
-  Query,
-  Param,
-  UseGuards,
-  Req,
+  Controller, Get, Post, Delete, Param, Body, Query, UseGuards, Request,
 } from '@nestjs/common';
-import { AttendanceService, CheckInDto, CheckOutDto } from './attendance.service';
-import { CalendarService } from './calendar.service';
+import { AttendanceService } from './attendance.service';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
+import { RolesGuard, Roles } from '../auth/roles.guard';
+import { AttendanceStatus } from '../entities';
+
+import { IsString, IsArray, IsNotEmpty, IsOptional } from 'class-validator';
+
+class MarkAttendanceDto {
+  @IsString()
+  @IsNotEmpty()
+  date!: string;
+
+  @IsArray()
+  records!: { employee_id: number; status: AttendanceStatus; remarks?: string }[];
+}
 
 @Controller('attendance')
 @UseGuards(JwtAuthGuard)
 export class AttendanceController {
-  constructor(
-    private readonly attendanceService: AttendanceService,
-    private readonly calendarService: CalendarService,
-  ) {}
+  constructor(private readonly attendanceService: AttendanceService) {}
 
-  @Post('check-in')
-  async checkIn(@Req() req: any, @Body() dto: CheckInDto) {
-    return this.attendanceService.checkIn(req.user.sub, dto);
+  @Post('mark')
+  @UseGuards(RolesGuard)
+  @Roles('ADMIN')
+  mark(@Body() dto: MarkAttendanceDto, @Request() req: any) {
+    const records = Array.isArray(dto?.records) ? dto.records : [];
+    return this.attendanceService.markAttendance(dto.date, records, req.user.username);
   }
 
-  @Post('check-out')
-  async checkOut(@Req() req: any, @Body() dto: CheckOutDto) {
-    return this.attendanceService.checkOut(req.user.sub, dto);
+  @Get('date/:date')
+  @UseGuards(RolesGuard)
+  @Roles('ADMIN')
+  getByDate(@Param('date') date: string) {
+    return this.attendanceService.getAttendanceByDate(date);
   }
 
-  @Get('today')
-  async getToday(@Req() req: any) {
-    return this.attendanceService.getTodayAttendance(req.user.sub);
+  @Delete('record/:id')
+  @UseGuards(RolesGuard)
+  @Roles('ADMIN')
+  deleteRecord(@Param('id') id: string, @Request() req: any) {
+    return this.attendanceService.deleteAttendanceRecord(+id, req.user.username);
   }
 
-  @Get('calendar')
-  async getCalendar(@Req() req: any, @Query('month') month: string) {
-    // month format: YYYY-MM
-    if (!month || !/^\d{4}-\d{2}$/.test(month)) {
-      const now = new Date();
-      month = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
-    }
-    const [year, m] = month.split('-').map(Number);
-    return this.calendarService.getCalendar(req.user.sub, year, m);
+  @Get('history/:employeeId/:date')
+  @UseGuards(RolesGuard)
+  @Roles('ADMIN')
+  getHistory(@Param('employeeId') employeeId: string, @Param('date') date: string) {
+    return this.attendanceService.getAttendanceHistory(+employeeId, date);
   }
 
-  @Get('history')
-  async getHistory(
-    @Req() req: any,
-    @Query('page') page?: string,
-    @Query('limit') limit?: string,
+  @Get('month-summary')
+  @UseGuards(RolesGuard)
+  @Roles('ADMIN')
+  getMonthSummary(@Query('year') year: string, @Query('month') month: string) {
+    return this.attendanceService.getMonthSummary(+year, +month);
+  }
+
+  @Get('employee/:employeeId/monthly')
+  getEmployeeMonthly(
+    @Param('employeeId') employeeId: string,
+    @Query('year') year: string,
+    @Query('month') month: string,
+    @Request() req: any,
   ) {
-    return this.attendanceService.getHistory(
-      req.user.sub,
-      page ? parseInt(page) : 1,
-      limit ? parseInt(limit) : 20,
-    );
-  }
-
-  @Get(':date')
-  async getByDate(@Req() req: any, @Param('date') date: string) {
-    return this.attendanceService.getAttendanceByDate(req.user.sub, date);
+    // Employees can only see their own attendance
+    if (req.user.role === 'EMPLOYEE' && req.user.employee_id !== +employeeId) {
+      return { error: 'Forbidden', statusCode: 403 };
+    }
+    return this.attendanceService.getEmployeeMonthlyAttendance(+employeeId, +year, +month);
   }
 }

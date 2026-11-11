@@ -1,74 +1,72 @@
+import { StreamableFile } from '@nestjs/common';
 import { LeaveService } from './leave.service';
-import { LeaveRequestStatus } from '../entities';
 export declare class LeaveController {
     private readonly leaveService;
     constructor(leaveService: LeaveService);
-    getLeaveTypes(): Promise<{
-        success: boolean;
-        data: import("../entities").LeaveType[];
-    }>;
-    getBalances(req: any, year?: string): Promise<{
-        success: boolean;
+    getBalance(employeeId: string, year: string, req: any): Promise<{
+        leaves_per_month: number;
+        projected_year_end: number;
+        employee_name: string;
+        agency_name: string;
+        date_of_joining: string;
+        employee_id: number;
         year: number;
-        balances: {
-            id: string;
-            leave_type: string;
-            leave_type_name: string;
-            total: number;
-            used: number;
-            pending: number;
-            available: number;
+        total_accrued: number;
+        total_deducted: number;
+        leaves_taken?: number;
+        total_adjustments: number;
+        manual_adjustments?: number;
+        carry_forward: number;
+        available_balance: number;
+        balance?: number;
+        transactions: import("../entities").LeaveTransaction[];
+    } | {
+        error: string;
+        statusCode: number;
+    }>;
+    getAllBalances(year: string): Promise<{
+        employee_name: string;
+        agency_name: string;
+        date_of_joining: string;
+        leaves_per_month: number;
+        employee_id: number;
+        year: number;
+        total_accrued: number;
+        total_deducted: number;
+        leaves_taken?: number;
+        total_adjustments: number;
+        manual_adjustments?: number;
+        carry_forward: number;
+        available_balance: number;
+        balance?: number;
+        transactions: import("../entities").LeaveTransaction[];
+    }[]>;
+    downloadOpeningBalanceTemplate(): Promise<StreamableFile>;
+    previewOpeningBalances(file: {
+        originalname: string;
+        buffer: Buffer;
+    } | undefined, asOfDate: string): Promise<{
+        as_of_date: string;
+        total_rows: number;
+        valid_rows: number;
+        error_count: number;
+        rows: import("./leave.service").OpeningBalancePreviewRow[];
+    }>;
+    importOpeningBalances(body: any, req: any): Promise<{
+        imported: number;
+        as_of_date: string;
+        rows: {
+            employee_id: number;
+            employee_name: string;
+            opening_balance: number;
+            adjustment: number;
         }[];
     }>;
-    getLeaveRequests(req: any): Promise<{
-        success: boolean;
-        data: {
-            id: string;
-            leave_type: string;
-            leave_type_name: string;
-            start_date: string;
-            end_date: string;
-            days: number;
-            reason: string | undefined;
-            status: LeaveRequestStatus;
-            created_at: Date;
-        }[];
-    }>;
-    applyLeave(req: any, body: {
-        leave_type_code: string;
-        start_date: string;
-        end_date: string;
-        reason: string;
-    }): Promise<{
-        success: boolean;
+    addAccrual(body: any, req: any): Promise<import("../entities").LeaveTransaction>;
+    deductLeave(body: any, req: any): Promise<import("../entities").LeaveTransaction>;
+    addAdjustment(body: any, req: any): Promise<import("../entities").LeaveTransaction>;
+    initializeLeaves(employeeId: string, year: string, req: any): Promise<{
         message: string;
-        request: {
-            id: string;
-            leave_type: string;
-            start_date: string;
-            end_date: string;
-            days: number;
-            status: LeaveRequestStatus;
-        };
-    }>;
-    approveLeave(req: any, id: string, body: {
-        comment?: string;
-    }): Promise<{
-        success: boolean;
-        message: string;
-        request: {
-            id: string;
-            status: LeaveRequestStatus;
-        };
-    }>;
-    rejectLeave(req: any, id: string, body: {
-        comment?: string;
-    }): Promise<{
-        success: boolean;
-        message: string;
-        request: {
-            id: string;
-            status: LeaveRequestStatus;
-        };
+        transactions: import("../entities").LeaveTransaction[];
     }>;
 }

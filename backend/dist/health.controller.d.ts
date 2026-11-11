@@ -1,7 +1,7 @@
 export declare class HealthController {
     check(): {
         status: string;
-        time: string;
+        timestamp: string;
         service: string;
     };
 }

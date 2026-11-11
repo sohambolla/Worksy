@@ -16,17 +16,8 @@ let SeedModule = class SeedModule {
 exports.SeedModule = SeedModule;
 exports.SeedModule = SeedModule = __decorate([
     (0, common_1.Module)({
-        imports: [
-            typeorm_1.TypeOrmModule.forFeature([
-                entities_1.Organization,
-                entities_1.Employee,
-                entities_1.LeaveType,
-                entities_1.LeaveBalance,
-                entities_1.Announcement,
-            ]),
-        ],
+        imports: [typeorm_1.TypeOrmModule.forFeature([entities_1.User])],
         providers: [seed_service_1.SeedService],
-        exports: [seed_service_1.SeedService],
     })
 ], SeedModule);
 //# sourceMappingURL=seed.module.js.map

@@ -11,8 +11,8 @@ const common_1 = require("@nestjs/common");
 const typeorm_1 = require("@nestjs/typeorm");
 const attendance_service_1 = require("./attendance.service");
 const attendance_controller_1 = require("./attendance.controller");
-const calendar_service_1 = require("./calendar.service");
 const entities_1 = require("../entities");
+const auth_module_1 = require("../auth/auth.module");
 let AttendanceModule = class AttendanceModule {
 };
 exports.AttendanceModule = AttendanceModule;
@@ -21,17 +21,16 @@ exports.AttendanceModule = AttendanceModule = __decorate([
         imports: [
             typeorm_1.TypeOrmModule.forFeature([
                 entities_1.AttendanceRecord,
-                entities_1.AttendanceLocation,
+                entities_1.AttendanceHistory,
                 entities_1.Employee,
-                entities_1.Organization,
-                entities_1.Holiday,
-                entities_1.LeaveRequest,
-                entities_1.RegularizationRequest,
+                entities_1.LeaveTransaction,
+                entities_1.AgencyLeavePolicy,
             ]),
+            auth_module_1.AuthModule,
         ],
         controllers: [attendance_controller_1.AttendanceController],
-        providers: [attendance_service_1.AttendanceService, calendar_service_1.CalendarService],
-        exports: [attendance_service_1.AttendanceService, calendar_service_1.CalendarService],
+        providers: [attendance_service_1.AttendanceService],
+        exports: [attendance_service_1.AttendanceService],
     })
 ], AttendanceModule);
 //# sourceMappingURL=attendance.module.js.map

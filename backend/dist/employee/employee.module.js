@@ -12,13 +12,15 @@ const typeorm_1 = require("@nestjs/typeorm");
 const employee_service_1 = require("./employee.service");
 const employee_controller_1 = require("./employee.controller");
 const entities_1 = require("../entities");
+const auth_module_1 = require("../auth/auth.module");
 let EmployeeModule = class EmployeeModule {
 };
 exports.EmployeeModule = EmployeeModule;
 exports.EmployeeModule = EmployeeModule = __decorate([
     (0, common_1.Module)({
         imports: [
-            typeorm_1.TypeOrmModule.forFeature([entities_1.Employee, entities_1.Announcement, entities_1.ClientSite, entities_1.Holiday]),
+            typeorm_1.TypeOrmModule.forFeature([entities_1.Employee, entities_1.User]),
+            auth_module_1.AuthModule,
         ],
         controllers: [employee_controller_1.EmployeeController],
         providers: [employee_service_1.EmployeeService],

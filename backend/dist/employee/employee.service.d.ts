@@ -1,30 +1,51 @@
-import { Repository } from 'typeorm';
-import { Employee, Announcement, ClientSite, Holiday } from '../entities';
+import { Repository, DataSource } from 'typeorm';
+import { Employee, User, UserRole } from '../entities';
 export declare class EmployeeService {
     private readonly employeeRepo;
-    private readonly announcementRepo;
-    private readonly siteRepo;
-    private readonly holidayRepo;
-    constructor(employeeRepo: Repository<Employee>, announcementRepo: Repository<Announcement>, siteRepo: Repository<ClientSite>, holidayRepo: Repository<Holiday>);
-    getAllEmployees(): Promise<{
-        success: boolean;
-        data: Employee[];
+    private readonly userRepo;
+    private readonly dataSource;
+    constructor(employeeRepo: Repository<Employee>, userRepo: Repository<User>, dataSource: DataSource);
+    createEmployee(data: {
+        full_name: string;
+        email: string;
+        phone: string;
+        agency_id?: number;
+        agency_name?: string;
+        agency_number?: string;
+        date_of_joining: string;
+        profile_photo?: string | null;
+    }): Promise<{
+        employee: Employee;
+        user: {
+            id: number;
+            username: string;
+            role: UserRole;
+        };
+        initial_credentials: {
+            username: string;
+            default_password: string;
+        };
     }>;
-    getBirthdays(): Promise<{
-        success: boolean;
-        today: any[];
-        upcoming: any[];
+    createEmployeeImportTemplate(): Promise<Buffer>;
+    importEmployeesFromExcel(buffer: Buffer): Promise<{
+        created: number;
+        credentials: {
+            employee_name: string;
+            username: string;
+            default_password: string;
+        }[];
+        errors: {
+            row: number;
+            message: string;
+        }[];
     }>;
-    getAnnouncements(): Promise<{
+    getAllEmployees(): Promise<Employee[]>;
+    getEmployeeById(id: number): Promise<Employee>;
+    updateEmployee(id: number, data: Partial<Employee>): Promise<Employee>;
+    deactivateEmployee(id: number): Promise<{
         success: boolean;
-        data: Announcement[];
+        message: string;
     }>;
-    getSites(): Promise<{
-        success: boolean;
-        data: ClientSite[];
-    }>;
-    getHolidays(month?: string): Promise<{
-        success: boolean;
-        data: Holiday[];
-    }>;
+    searchEmployees(query: string): Promise<Employee[]>;
+    getEmployeesByAgency(agencyId: number): Promise<Employee[]>;
 }

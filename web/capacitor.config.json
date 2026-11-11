@@ -1,0 +1,9 @@
+{
+  "appId": "com.worksy.attendance",
+  "appName": "Worksy",
+  "webDir": "dist",
+  "server": {
+    "cleartext": true,
+    "androidScheme": "http"
+  }
+}

@@ -8,88 +8,53 @@ import {
   OneToMany,
   JoinColumn,
 } from 'typeorm';
-import { Organization } from './organization.entity';
+import { Agency } from './agency.entity';
 import { AttendanceRecord } from './attendance-record.entity';
-import { LeaveBalance } from './leave-balance.entity';
-import { LeaveRequest } from './leave-request.entity';
-
-export enum EmployeeRole {
-  EMPLOYEE = 'EMPLOYEE',
-  MANAGER = 'MANAGER',
-  HR = 'HR',
-  ADMIN = 'ADMIN',
-}
+import { LeaveTransaction } from './leave-transaction.entity';
+import { AttendanceFlag } from './attendance-flag.entity';
 
 @Entity('employees')
 export class Employee {
-  @PrimaryGeneratedColumn('uuid')
-  id!: string;
-
-  @Column({ unique: true })
-  employee_code!: string;
+  @PrimaryGeneratedColumn()
+  id!: number;
 
   @Column()
-  first_name!: string;
-
-  @Column()
-  last_name!: string;
+  full_name!: string;
 
   @Column({ unique: true })
   email!: string;
 
-  @Column({ nullable: true })
-  phone?: string;
+  @Column()
+  phone!: string;
 
   @Column()
-  password_hash!: string;
+  agency_id!: number;
 
-  @Column({ nullable: true })
-  department?: string;
+  @ManyToOne(() => Agency, (a) => a.employees)
+  @JoinColumn({ name: 'agency_id' })
+  agency!: Agency;
 
-  @Column({ nullable: true })
-  designation?: string;
+  @Column({ type: 'varchar' })
+  date_of_joining!: string;
 
-  @Column({ nullable: true })
-  date_of_birth?: string;
-
-  @Column({ nullable: true })
-  joining_date?: string;
-
-  @Column({ type: 'varchar', default: EmployeeRole.EMPLOYEE })
-  role!: EmployeeRole;
-
-  @Column({ nullable: true })
-  manager_id?: string;
-
-  @Column({ nullable: true })
-  profile_photo_url?: string;
+  @Column({ type: 'text', nullable: true })
+  profile_photo!: string | null;
 
   @Column({ default: true })
   active!: boolean;
 
-  @Column({ nullable: true })
-  organization_id?: string;
-
-  @ManyToOne(() => Organization, (org) => org.employees)
-  @JoinColumn({ name: 'organization_id' })
-  organization?: Organization;
-
-  @OneToMany(() => AttendanceRecord, (rec) => rec.employee)
+  @OneToMany(() => AttendanceRecord, (r) => r.employee)
   attendance_records!: AttendanceRecord[];
 
-  @OneToMany(() => LeaveBalance, (bal) => bal.employee)
-  leave_balances!: LeaveBalance[];
+  @OneToMany(() => LeaveTransaction, (t) => t.employee)
+  leave_transactions!: LeaveTransaction[];
 
-  @OneToMany(() => LeaveRequest, (req) => req.employee)
-  leave_requests!: LeaveRequest[];
+  @OneToMany(() => AttendanceFlag, (f) => f.employee)
+  attendance_flags!: AttendanceFlag[];
 
   @CreateDateColumn()
   created_at!: Date;
 
   @UpdateDateColumn()
   updated_at!: Date;
-
-  get full_name(): string {
-    return `${this.first_name} ${this.last_name}`;
-  }
 }

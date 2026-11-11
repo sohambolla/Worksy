@@ -44,183 +44,66 @@ var __metadata = (this && this.__metadata) || function (k, v) {
 var __param = (this && this.__param) || function (paramIndex, decorator) {
     return function (target, key) { decorator(target, key, paramIndex); }
 };
-var SeedService_1;
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.SeedService = void 0;
 const common_1 = require("@nestjs/common");
+const config_1 = require("@nestjs/config");
 const typeorm_1 = require("@nestjs/typeorm");
 const typeorm_2 = require("typeorm");
 const bcrypt = __importStar(require("bcrypt"));
 const entities_1 = require("../entities");
-let SeedService = SeedService_1 = class SeedService {
-    orgRepo;
-    employeeRepo;
-    leaveTypeRepo;
-    leaveBalanceRepo;
-    announcementRepo;
-    logger = new common_1.Logger(SeedService_1.name);
-    constructor(orgRepo, employeeRepo, leaveTypeRepo, leaveBalanceRepo, announcementRepo) {
-        this.orgRepo = orgRepo;
-        this.employeeRepo = employeeRepo;
-        this.leaveTypeRepo = leaveTypeRepo;
-        this.leaveBalanceRepo = leaveBalanceRepo;
-        this.announcementRepo = announcementRepo;
+let SeedService = class SeedService {
+    config;
+    userRepo;
+    constructor(config, userRepo) {
+        this.config = config;
+        this.userRepo = userRepo;
     }
     async onModuleInit() {
-        await this.seed();
+        await this.seedAdmin();
     }
-    async seed() {
-        const orgCount = await this.orgRepo.count();
-        if (orgCount > 0) {
-            this.logger.log('Database already seeded, skipping...');
+    async seedAdmin() {
+        const existing = await this.userRepo.findOne({ where: { username: 'admin' } });
+        const production = this.config.get('NODE_ENV') === 'production';
+        const initialPassword = this.config.get('INITIAL_ADMIN_PASSWORD');
+        const invalidInitialPassword = !initialPassword
+            || initialPassword.length < 12
+            || /replace-with|your-|placeholder|example\.(com|net|org)/i.test(initialPassword);
+        if (existing) {
+            if (production && await bcrypt.compare('admin', existing.password_hash)) {
+                if (invalidInitialPassword) {
+                    throw new Error('Set INITIAL_ADMIN_PASSWORD to a private, non-placeholder value of at least 12 characters to replace the default production admin password.');
+                }
+                existing.password_hash = await bcrypt.hash(initialPassword, 10);
+                existing.must_change_password = true;
+                await this.userRepo.save(existing);
+                console.log('✅ Default admin password replaced for production');
+                return;
+            }
+            console.log('✅ Admin user already exists');
             return;
         }
-        this.logger.log('🌱 Seeding database...');
-        const org = this.orgRepo.create({
-            name: 'Worksy Technologies',
-            timezone: 'Asia/Kolkata',
-            required_working_hours: 7,
-            half_day_threshold_hours: 4,
-            end_of_day_cutoff: '17:10',
-            sunday_holiday: true,
-            second_saturday_holiday: true,
-            fourth_saturday_holiday: true,
-        });
-        await this.orgRepo.save(org);
-        this.logger.log('✅ Organization created');
-        const paidLeave = this.leaveTypeRepo.create({
-            code: 'PAID_LEAVE',
-            name: 'Paid Leave',
-            description: 'Annual paid leave',
-            default_annual_balance: 12,
-            requires_approval: true,
-        });
-        await this.leaveTypeRepo.save(paidLeave);
-        const compOff = this.leaveTypeRepo.create({
-            code: 'COMP_OFF',
-            name: 'Compensatory Off',
-            description: 'Compensatory off for working on holidays',
-            default_annual_balance: 0,
-            requires_approval: true,
-        });
-        await this.leaveTypeRepo.save(compOff);
-        this.logger.log('✅ Leave types created');
-        const passwordHash = await bcrypt.hash('worksy123', 10);
-        const employees = [
-            {
-                employee_code: 'EMP-8492',
-                first_name: 'Alex',
-                last_name: 'Rivera',
-                email: 'alex.rivera@worksy.com',
-                phone: '+91 9876543210',
-                department: 'Field Operations',
-                designation: 'Senior Site Technician',
-                date_of_birth: '1995-03-15',
-                joining_date: '2023-01-10',
-                role: entities_1.EmployeeRole.EMPLOYEE,
-            },
-            {
-                employee_code: 'EMP-1001',
-                first_name: 'Soham',
-                last_name: 'Patil',
-                email: 'soham.patil@worksy.com',
-                phone: '+91 9876543211',
-                department: 'Engineering',
-                designation: 'Software Developer',
-                date_of_birth: '1998-08-22',
-                joining_date: '2024-06-15',
-                role: entities_1.EmployeeRole.EMPLOYEE,
-            },
-            {
-                employee_code: 'HR-001',
-                first_name: 'Priya',
-                last_name: 'Sharma',
-                email: 'priya.sharma@worksy.com',
-                phone: '+91 9876543212',
-                department: 'Human Resources',
-                designation: 'HR Manager',
-                date_of_birth: '1990-12-05',
-                joining_date: '2022-03-01',
-                role: entities_1.EmployeeRole.HR,
-            },
-            {
-                employee_code: 'ADMIN-001',
-                first_name: 'Admin',
-                last_name: 'User',
-                email: 'admin@worksy.com',
-                phone: '+91 9876543213',
-                department: 'Administration',
-                designation: 'System Administrator',
-                date_of_birth: '1988-06-20',
-                joining_date: '2021-01-01',
-                role: entities_1.EmployeeRole.ADMIN,
-            },
-        ];
-        for (const empData of employees) {
-            const emp = this.employeeRepo.create({
-                ...empData,
-                password_hash: passwordHash,
-                organization_id: org.id,
-            });
-            const savedEmp = await this.employeeRepo.save(emp);
-            const currentYear = new Date().getFullYear();
-            const plBalance = this.leaveBalanceRepo.create({
-                employee_id: savedEmp.id,
-                leave_type_id: paidLeave.id,
-                year: currentYear,
-                total_balance: 12,
-                used: 0,
-                pending: 0,
-            });
-            await this.leaveBalanceRepo.save(plBalance);
-            const coBalance = this.leaveBalanceRepo.create({
-                employee_id: savedEmp.id,
-                leave_type_id: compOff.id,
-                year: currentYear,
-                total_balance: 2,
-                used: 0,
-                pending: 0,
-            });
-            await this.leaveBalanceRepo.save(coBalance);
+        if (production && invalidInitialPassword) {
+            throw new Error('Set INITIAL_ADMIN_PASSWORD to a private, non-placeholder value of at least 12 characters before first production startup.');
         }
-        this.logger.log('✅ Employees created with leave balances');
-        const announcements = [
-            {
-                title: 'Independence Day Holiday',
-                content: 'The office will remain closed on 15th August 2026 on account of Independence Day. Enjoy the holiday!',
-                is_important: true,
-            },
-            {
-                title: 'New Attendance Policy Update',
-                content: 'Starting from this month, the required working hours are 7 hours per day. Half-day threshold is 4 hours. End-of-day cutoff for attendance evaluation is 5:10 PM.',
-                is_important: true,
-            },
-            {
-                title: 'Team Outing Planned',
-                content: 'A team outing is being planned for the last Saturday of August. More details to follow. Stay tuned!',
-                is_important: false,
-            },
-        ];
-        for (const ann of announcements) {
-            const announcement = this.announcementRepo.create(ann);
-            await this.announcementRepo.save(announcement);
-        }
-        this.logger.log('✅ Announcements created');
-        this.logger.log('🎉 Database seeding complete!');
+        const passwordHash = await bcrypt.hash(initialPassword || 'admin', 10);
+        const admin = this.userRepo.create({
+            username: 'admin',
+            password_hash: passwordHash,
+            role: entities_1.UserRole.ADMIN,
+            employee_id: null,
+            must_change_password: true,
+            active: true,
+        });
+        await this.userRepo.save(admin);
+        console.log('✅ Initial admin user created');
     }
 };
 exports.SeedService = SeedService;
-exports.SeedService = SeedService = SeedService_1 = __decorate([
+exports.SeedService = SeedService = __decorate([
     (0, common_1.Injectable)(),
-    __param(0, (0, typeorm_1.InjectRepository)(entities_1.Organization)),
-    __param(1, (0, typeorm_1.InjectRepository)(entities_1.Employee)),
-    __param(2, (0, typeorm_1.InjectRepository)(entities_1.LeaveType)),
-    __param(3, (0, typeorm_1.InjectRepository)(entities_1.LeaveBalance)),
-    __param(4, (0, typeorm_1.InjectRepository)(entities_1.Announcement)),
-    __metadata("design:paramtypes", [typeorm_2.Repository,
-        typeorm_2.Repository,
-        typeorm_2.Repository,
-        typeorm_2.Repository,
+    __param(1, (0, typeorm_1.InjectRepository)(entities_1.User)),
+    __metadata("design:paramtypes", [config_1.ConfigService,
         typeorm_2.Repository])
 ], SeedService);
 //# sourceMappingURL=seed.service.js.map

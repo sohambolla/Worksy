@@ -12,19 +12,15 @@ const typeorm_1 = require("@nestjs/typeorm");
 const leave_service_1 = require("./leave.service");
 const leave_controller_1 = require("./leave.controller");
 const entities_1 = require("../entities");
+const auth_module_1 = require("../auth/auth.module");
 let LeaveModule = class LeaveModule {
 };
 exports.LeaveModule = LeaveModule;
 exports.LeaveModule = LeaveModule = __decorate([
     (0, common_1.Module)({
         imports: [
-            typeorm_1.TypeOrmModule.forFeature([
-                entities_1.LeaveType,
-                entities_1.LeaveBalance,
-                entities_1.LeaveRequest,
-                entities_1.AttendanceRecord,
-                entities_1.Employee,
-            ]),
+            typeorm_1.TypeOrmModule.forFeature([entities_1.LeaveTransaction, entities_1.Employee, entities_1.AgencyLeavePolicy]),
+            auth_module_1.AuthModule,
         ],
         controllers: [leave_controller_1.LeaveController],
         providers: [leave_service_1.LeaveService],

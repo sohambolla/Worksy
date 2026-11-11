@@ -10,16 +10,28 @@ exports.AppModule = void 0;
 const common_1 = require("@nestjs/common");
 const config_1 = require("@nestjs/config");
 const typeorm_1 = require("@nestjs/typeorm");
-const schedule_1 = require("@nestjs/schedule");
 const auth_module_1 = require("./auth/auth.module");
+const agency_module_1 = require("./agency/agency.module");
+const employee_module_1 = require("./employee/employee.module");
 const attendance_module_1 = require("./attendance/attendance.module");
 const leave_module_1 = require("./leave/leave.module");
-const regularization_module_1 = require("./regularization/regularization.module");
-const employee_module_1 = require("./employee/employee.module");
-const events_module_1 = require("./events/events.module");
+const flag_module_1 = require("./flag/flag.module");
+const export_module_1 = require("./export/export.module");
 const seed_module_1 = require("./seed/seed.module");
 const health_controller_1 = require("./health.controller");
+const _1793577600000_initial_production_schema_1 = require("./migrations/1793577600000-initial-production-schema");
 const entities_1 = require("./entities");
+const allEntities = [
+    entities_1.User,
+    entities_1.Agency,
+    entities_1.AgencyLeavePolicy,
+    entities_1.Employee,
+    entities_1.AttendanceRecord,
+    entities_1.AttendanceHistory,
+    entities_1.LeaveTransaction,
+    entities_1.AttendanceFlag,
+    entities_1.AttendanceReportApproval,
+];
 let AppModule = class AppModule {
 };
 exports.AppModule = AppModule;
@@ -33,64 +45,52 @@ exports.AppModule = AppModule = __decorate([
             typeorm_1.TypeOrmModule.forRootAsync({
                 imports: [config_1.ConfigModule],
                 useFactory: (config) => {
+                    const production = config.get('NODE_ENV') === 'production';
                     const dbType = config.get('DB_TYPE', 'sqljs');
+                    if (production && dbType !== 'postgres') {
+                        throw new Error('Production requires DB_TYPE=postgres to prevent using a local SQL.js database.');
+                    }
                     if (dbType === 'postgres') {
+                        const requiredSetting = (key, developmentDefault) => {
+                            const configuredValue = config.get(key)?.trim();
+                            if (production && (!configuredValue || /replace-with|your-|placeholder|example\.(com|net|org)/i.test(configuredValue))) {
+                                throw new Error(`${key} must be set to a real, non-placeholder value before starting the production API.`);
+                            }
+                            return configuredValue || developmentDefault;
+                        };
                         return {
                             type: 'postgres',
-                            host: config.get('DB_HOST', 'localhost'),
-                            port: config.get('DB_PORT', 5432),
-                            username: config.get('DB_USERNAME', 'postgres'),
-                            password: config.get('DB_PASSWORD', 'postgres'),
-                            database: config.get('DB_NAME', 'worksy'),
-                            entities: [
-                                entities_1.Organization,
-                                entities_1.Employee,
-                                entities_1.AttendanceRecord,
-                                entities_1.AttendanceLocation,
-                                entities_1.LeaveType,
-                                entities_1.LeaveBalance,
-                                entities_1.LeaveRequest,
-                                entities_1.RegularizationRequest,
-                                entities_1.Holiday,
-                                entities_1.Announcement,
-                                entities_1.ClientSite,
-                                entities_1.AuditLog,
-                            ],
-                            synchronize: true,
+                            host: requiredSetting('DB_HOST', 'localhost'),
+                            port: Number(config.get('DB_PORT', '5432')),
+                            username: requiredSetting('DB_USERNAME', 'postgres'),
+                            password: requiredSetting('DB_PASSWORD', 'postgres'),
+                            database: requiredSetting('DB_NAME', 'worksy'),
+                            entities: allEntities,
+                            synchronize: false,
+                            migrations: [_1793577600000_initial_production_schema_1.InitialProductionSchema1793577600000],
+                            migrationsRun: production,
+                            migrationsTableName: 'worksy_migrations',
                             logging: false,
                         };
                     }
                     return {
                         type: 'sqljs',
-                        location: 'worksy.sqlite',
+                        location: config.get('DB_PATH', 'worksy.sqlite'),
                         autoSave: true,
-                        entities: [
-                            entities_1.Organization,
-                            entities_1.Employee,
-                            entities_1.AttendanceRecord,
-                            entities_1.AttendanceLocation,
-                            entities_1.LeaveType,
-                            entities_1.LeaveBalance,
-                            entities_1.LeaveRequest,
-                            entities_1.RegularizationRequest,
-                            entities_1.Holiday,
-                            entities_1.Announcement,
-                            entities_1.ClientSite,
-                            entities_1.AuditLog,
-                        ],
+                        entities: allEntities,
                         synchronize: true,
                         logging: false,
                     };
                 },
                 inject: [config_1.ConfigService],
             }),
-            schedule_1.ScheduleModule.forRoot(),
             auth_module_1.AuthModule,
+            agency_module_1.AgencyModule,
+            employee_module_1.EmployeeModule,
             attendance_module_1.AttendanceModule,
             leave_module_1.LeaveModule,
-            regularization_module_1.RegularizationModule,
-            employee_module_1.EmployeeModule,
-            events_module_1.EventsModule,
+            flag_module_1.FlagModule,
+            export_module_1.ExportModule,
             seed_module_1.SeedModule,
         ],
         controllers: [health_controller_1.HealthController],

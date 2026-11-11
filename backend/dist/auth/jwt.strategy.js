@@ -14,21 +14,21 @@ const common_1 = require("@nestjs/common");
 const passport_1 = require("@nestjs/passport");
 const passport_jwt_1 = require("passport-jwt");
 const config_1 = require("@nestjs/config");
+const jwt_secret_1 = require("./jwt-secret");
 let JwtStrategy = class JwtStrategy extends (0, passport_1.PassportStrategy)(passport_jwt_1.Strategy) {
-    configService;
-    constructor(configService) {
+    constructor(config) {
         super({
             jwtFromRequest: passport_jwt_1.ExtractJwt.fromAuthHeaderAsBearerToken(),
             ignoreExpiration: false,
-            secretOrKey: configService.get('JWT_SECRET', 'worksy-jwt-secret-change-in-production-2026'),
+            secretOrKey: (0, jwt_secret_1.getJwtSecret)(config),
         });
-        this.configService = configService;
     }
     validate(payload) {
         return {
-            sub: payload.sub,
-            employee_code: payload.employee_code,
+            id: payload.sub,
+            username: payload.username,
             role: payload.role,
+            employee_id: payload.employee_id,
         };
     }
 };

@@ -1,19 +1,21 @@
 import { Strategy } from 'passport-jwt';
 import { ConfigService } from '@nestjs/config';
+interface JwtPayload {
+    sub: number;
+    username: string;
+    role: 'ADMIN' | 'EMPLOYEE';
+    employee_id: number | null;
+}
 declare const JwtStrategy_base: new (...args: [opt: import("passport-jwt").StrategyOptionsWithRequest] | [opt: import("passport-jwt").StrategyOptionsWithoutRequest]) => Strategy & {
     validate(...args: any[]): unknown;
 };
 export declare class JwtStrategy extends JwtStrategy_base {
-    private readonly configService;
-    constructor(configService: ConfigService);
-    validate(payload: {
-        sub: string;
-        employee_code: string;
-        role: string;
-    }): {
-        sub: string;
-        employee_code: string;
-        role: string;
+    constructor(config: ConfigService);
+    validate(payload: JwtPayload): {
+        id: number;
+        username: string;
+        role: "ADMIN" | "EMPLOYEE";
+        employee_id: number | null;
     };
 }
 export {};

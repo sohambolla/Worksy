@@ -1,14 +1,11 @@
 import { OnModuleInit } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { Repository } from 'typeorm';
-import { Organization, Employee, LeaveType, LeaveBalance, Announcement } from '../entities';
+import { User } from '../entities';
 export declare class SeedService implements OnModuleInit {
-    private readonly orgRepo;
-    private readonly employeeRepo;
-    private readonly leaveTypeRepo;
-    private readonly leaveBalanceRepo;
-    private readonly announcementRepo;
-    private readonly logger;
-    constructor(orgRepo: Repository<Organization>, employeeRepo: Repository<Employee>, leaveTypeRepo: Repository<LeaveType>, leaveBalanceRepo: Repository<LeaveBalance>, announcementRepo: Repository<Announcement>);
+    private readonly config;
+    private readonly userRepo;
+    constructor(config: ConfigService, userRepo: Repository<User>);
     onModuleInit(): Promise<void>;
-    seed(): Promise<void>;
+    private seedAdmin;
 }

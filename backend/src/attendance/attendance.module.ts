@@ -2,31 +2,28 @@ import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { AttendanceService } from './attendance.service';
 import { AttendanceController } from './attendance.controller';
-import { CalendarService } from './calendar.service';
 import {
+  AgencyLeavePolicy,
+  AttendanceHistory,
   AttendanceRecord,
-  AttendanceLocation,
   Employee,
-  Organization,
-  Holiday,
-  LeaveRequest,
-  RegularizationRequest,
+  LeaveTransaction,
 } from '../entities';
+import { AuthModule } from '../auth/auth.module';
 
 @Module({
   imports: [
     TypeOrmModule.forFeature([
       AttendanceRecord,
-      AttendanceLocation,
+      AttendanceHistory,
       Employee,
-      Organization,
-      Holiday,
-      LeaveRequest,
-      RegularizationRequest,
+      LeaveTransaction,
+      AgencyLeavePolicy,
     ]),
+    AuthModule,
   ],
   controllers: [AttendanceController],
-  providers: [AttendanceService, CalendarService],
-  exports: [AttendanceService, CalendarService],
+  providers: [AttendanceService],
+  exports: [AttendanceService],
 })
 export class AttendanceModule {}

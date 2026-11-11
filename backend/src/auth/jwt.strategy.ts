@@ -2,25 +2,31 @@ import { Injectable } from '@nestjs/common';
 import { PassportStrategy } from '@nestjs/passport';
 import { ExtractJwt, Strategy } from 'passport-jwt';
 import { ConfigService } from '@nestjs/config';
+import { getJwtSecret } from './jwt-secret';
+
+interface JwtPayload {
+  sub: number;
+  username: string;
+  role: 'ADMIN' | 'EMPLOYEE';
+  employee_id: number | null;
+}
 
 @Injectable()
 export class JwtStrategy extends PassportStrategy(Strategy) {
-  constructor(private readonly configService: ConfigService) {
+  constructor(config: ConfigService) {
     super({
       jwtFromRequest: ExtractJwt.fromAuthHeaderAsBearerToken(),
       ignoreExpiration: false,
-      secretOrKey: configService.get<string>(
-        'JWT_SECRET',
-        'worksy-jwt-secret-change-in-production-2026',
-      ),
+      secretOrKey: getJwtSecret(config),
     });
   }
 
-  validate(payload: { sub: string; employee_code: string; role: string }) {
+  validate(payload: JwtPayload) {
     return {
-      sub: payload.sub,
-      employee_code: payload.employee_code,
+      id: payload.sub,
+      username: payload.username,
       role: payload.role,
+      employee_id: payload.employee_id,
     };
   }
 }

@@ -14,68 +14,126 @@ var __param = (this && this.__param) || function (paramIndex, decorator) {
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.EmployeeController = void 0;
 const common_1 = require("@nestjs/common");
+const platform_express_1 = require("@nestjs/platform-express");
 const employee_service_1 = require("./employee.service");
 const jwt_auth_guard_1 = require("../auth/jwt-auth.guard");
+const roles_guard_1 = require("../auth/roles.guard");
+const employee_dto_1 = require("./dto/employee.dto");
 let EmployeeController = class EmployeeController {
     employeeService;
     constructor(employeeService) {
         this.employeeService = employeeService;
     }
-    async getAllEmployees() {
+    create(dto) {
+        return this.employeeService.createEmployee(dto);
+    }
+    importFromExcel(file) {
+        if (!file)
+            throw new common_1.BadRequestException('Choose an Excel workbook to import.');
+        if (!file.originalname.toLowerCase().endsWith('.xlsx')) {
+            throw new common_1.BadRequestException('Please upload an .xlsx Excel workbook.');
+        }
+        return this.employeeService.importEmployeesFromExcel(file.buffer);
+    }
+    importTemplate() {
+        return this.employeeService.createEmployeeImportTemplate();
+    }
+    findAll() {
         return this.employeeService.getAllEmployees();
     }
-    async getBirthdays() {
-        return this.employeeService.getBirthdays();
+    search(q) {
+        return this.employeeService.searchEmployees(q || '');
     }
-    async getAnnouncements() {
-        return this.employeeService.getAnnouncements();
+    byAgency(agencyId) {
+        return this.employeeService.getEmployeesByAgency(+agencyId);
     }
-    async getSites() {
-        return this.employeeService.getSites();
+    findOne(id) {
+        return this.employeeService.getEmployeeById(+id);
     }
-    async getHolidays(month) {
-        return this.employeeService.getHolidays(month);
+    update(id, dto) {
+        return this.employeeService.updateEmployee(+id, dto);
+    }
+    deactivate(id) {
+        return this.employeeService.deactivateEmployee(+id);
     }
 };
 exports.EmployeeController = EmployeeController;
 __decorate([
-    (0, common_1.Get)('employees'),
-    (0, common_1.UseGuards)(jwt_auth_guard_1.JwtAuthGuard),
+    (0, common_1.Post)(),
+    (0, roles_guard_1.Roles)('ADMIN'),
+    __param(0, (0, common_1.Body)()),
+    __metadata("design:type", Function),
+    __metadata("design:paramtypes", [employee_dto_1.CreateEmployeeDto]),
+    __metadata("design:returntype", void 0)
+], EmployeeController.prototype, "create", null);
+__decorate([
+    (0, common_1.Post)('import'),
+    (0, roles_guard_1.Roles)('ADMIN'),
+    (0, common_1.UseInterceptors)((0, platform_express_1.FileInterceptor)('file', { limits: { fileSize: 5 * 1024 * 1024 } })),
+    __param(0, (0, common_1.UploadedFile)()),
+    __metadata("design:type", Function),
+    __metadata("design:paramtypes", [Object]),
+    __metadata("design:returntype", void 0)
+], EmployeeController.prototype, "importFromExcel", null);
+__decorate([
+    (0, common_1.Get)('import-template'),
+    (0, roles_guard_1.Roles)('ADMIN'),
+    (0, common_1.Header)('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'),
+    (0, common_1.Header)('Content-Disposition', 'attachment; filename="worksy-employee-import-template.xlsx"'),
     __metadata("design:type", Function),
     __metadata("design:paramtypes", []),
-    __metadata("design:returntype", Promise)
-], EmployeeController.prototype, "getAllEmployees", null);
+    __metadata("design:returntype", void 0)
+], EmployeeController.prototype, "importTemplate", null);
 __decorate([
-    (0, common_1.Get)('birthdays'),
-    (0, common_1.UseGuards)(jwt_auth_guard_1.JwtAuthGuard),
+    (0, common_1.Get)(),
+    (0, roles_guard_1.Roles)('ADMIN'),
     __metadata("design:type", Function),
     __metadata("design:paramtypes", []),
-    __metadata("design:returntype", Promise)
-], EmployeeController.prototype, "getBirthdays", null);
+    __metadata("design:returntype", void 0)
+], EmployeeController.prototype, "findAll", null);
 __decorate([
-    (0, common_1.Get)('announcements'),
-    (0, common_1.UseGuards)(jwt_auth_guard_1.JwtAuthGuard),
-    __metadata("design:type", Function),
-    __metadata("design:paramtypes", []),
-    __metadata("design:returntype", Promise)
-], EmployeeController.prototype, "getAnnouncements", null);
-__decorate([
-    (0, common_1.Get)('sites'),
-    (0, common_1.UseGuards)(jwt_auth_guard_1.JwtAuthGuard),
-    __metadata("design:type", Function),
-    __metadata("design:paramtypes", []),
-    __metadata("design:returntype", Promise)
-], EmployeeController.prototype, "getSites", null);
-__decorate([
-    (0, common_1.Get)('holidays'),
-    (0, common_1.UseGuards)(jwt_auth_guard_1.JwtAuthGuard),
-    __param(0, (0, common_1.Query)('month')),
+    (0, common_1.Get)('search'),
+    (0, roles_guard_1.Roles)('ADMIN'),
+    __param(0, (0, common_1.Query)('q')),
     __metadata("design:type", Function),
     __metadata("design:paramtypes", [String]),
-    __metadata("design:returntype", Promise)
-], EmployeeController.prototype, "getHolidays", null);
+    __metadata("design:returntype", void 0)
+], EmployeeController.prototype, "search", null);
+__decorate([
+    (0, common_1.Get)('agency/:agencyId'),
+    (0, roles_guard_1.Roles)('ADMIN'),
+    __param(0, (0, common_1.Param)('agencyId')),
+    __metadata("design:type", Function),
+    __metadata("design:paramtypes", [String]),
+    __metadata("design:returntype", void 0)
+], EmployeeController.prototype, "byAgency", null);
+__decorate([
+    (0, common_1.Get)(':id'),
+    __param(0, (0, common_1.Param)('id')),
+    __metadata("design:type", Function),
+    __metadata("design:paramtypes", [String]),
+    __metadata("design:returntype", void 0)
+], EmployeeController.prototype, "findOne", null);
+__decorate([
+    (0, common_1.Put)(':id'),
+    (0, roles_guard_1.Roles)('ADMIN'),
+    __param(0, (0, common_1.Param)('id')),
+    __param(1, (0, common_1.Body)()),
+    __metadata("design:type", Function),
+    __metadata("design:paramtypes", [String, employee_dto_1.UpdateEmployeeDto]),
+    __metadata("design:returntype", void 0)
+], EmployeeController.prototype, "update", null);
+__decorate([
+    (0, common_1.Delete)(':id'),
+    (0, roles_guard_1.Roles)('ADMIN'),
+    __param(0, (0, common_1.Param)('id')),
+    __metadata("design:type", Function),
+    __metadata("design:paramtypes", [String]),
+    __metadata("design:returntype", void 0)
+], EmployeeController.prototype, "deactivate", null);
 exports.EmployeeController = EmployeeController = __decorate([
-    (0, common_1.Controller)(),
+    (0, common_1.Controller)('employees'),
+    (0, common_1.UseGuards)(jwt_auth_guard_1.JwtAuthGuard, roles_guard_1.RolesGuard),
     __metadata("design:paramtypes", [employee_service_1.EmployeeService])
 ], EmployeeController);
 //# sourceMappingURL=employee.controller.js.map

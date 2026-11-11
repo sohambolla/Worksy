@@ -15,92 +15,113 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.AttendanceController = void 0;
 const common_1 = require("@nestjs/common");
 const attendance_service_1 = require("./attendance.service");
-const calendar_service_1 = require("./calendar.service");
 const jwt_auth_guard_1 = require("../auth/jwt-auth.guard");
+const roles_guard_1 = require("../auth/roles.guard");
+const class_validator_1 = require("class-validator");
+class MarkAttendanceDto {
+    date;
+    records;
+}
+__decorate([
+    (0, class_validator_1.IsString)(),
+    (0, class_validator_1.IsNotEmpty)(),
+    __metadata("design:type", String)
+], MarkAttendanceDto.prototype, "date", void 0);
+__decorate([
+    (0, class_validator_1.IsArray)(),
+    __metadata("design:type", Array)
+], MarkAttendanceDto.prototype, "records", void 0);
 let AttendanceController = class AttendanceController {
     attendanceService;
-    calendarService;
-    constructor(attendanceService, calendarService) {
+    constructor(attendanceService) {
         this.attendanceService = attendanceService;
-        this.calendarService = calendarService;
     }
-    async checkIn(req, dto) {
-        return this.attendanceService.checkIn(req.user.sub, dto);
+    mark(dto, req) {
+        const records = Array.isArray(dto?.records) ? dto.records : [];
+        return this.attendanceService.markAttendance(dto.date, records, req.user.username);
     }
-    async checkOut(req, dto) {
-        return this.attendanceService.checkOut(req.user.sub, dto);
+    getByDate(date) {
+        return this.attendanceService.getAttendanceByDate(date);
     }
-    async getToday(req) {
-        return this.attendanceService.getTodayAttendance(req.user.sub);
+    deleteRecord(id, req) {
+        return this.attendanceService.deleteAttendanceRecord(+id, req.user.username);
     }
-    async getCalendar(req, month) {
-        if (!month || !/^\d{4}-\d{2}$/.test(month)) {
-            const now = new Date();
-            month = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+    getHistory(employeeId, date) {
+        return this.attendanceService.getAttendanceHistory(+employeeId, date);
+    }
+    getMonthSummary(year, month) {
+        return this.attendanceService.getMonthSummary(+year, +month);
+    }
+    getEmployeeMonthly(employeeId, year, month, req) {
+        if (req.user.role === 'EMPLOYEE' && req.user.employee_id !== +employeeId) {
+            return { error: 'Forbidden', statusCode: 403 };
         }
-        const [year, m] = month.split('-').map(Number);
-        return this.calendarService.getCalendar(req.user.sub, year, m);
-    }
-    async getHistory(req, page, limit) {
-        return this.attendanceService.getHistory(req.user.sub, page ? parseInt(page) : 1, limit ? parseInt(limit) : 20);
-    }
-    async getByDate(req, date) {
-        return this.attendanceService.getAttendanceByDate(req.user.sub, date);
+        return this.attendanceService.getEmployeeMonthlyAttendance(+employeeId, +year, +month);
     }
 };
 exports.AttendanceController = AttendanceController;
 __decorate([
-    (0, common_1.Post)('check-in'),
-    __param(0, (0, common_1.Req)()),
-    __param(1, (0, common_1.Body)()),
+    (0, common_1.Post)('mark'),
+    (0, common_1.UseGuards)(roles_guard_1.RolesGuard),
+    (0, roles_guard_1.Roles)('ADMIN'),
+    __param(0, (0, common_1.Body)()),
+    __param(1, (0, common_1.Request)()),
     __metadata("design:type", Function),
-    __metadata("design:paramtypes", [Object, attendance_service_1.CheckInDto]),
-    __metadata("design:returntype", Promise)
-], AttendanceController.prototype, "checkIn", null);
+    __metadata("design:paramtypes", [MarkAttendanceDto, Object]),
+    __metadata("design:returntype", void 0)
+], AttendanceController.prototype, "mark", null);
 __decorate([
-    (0, common_1.Post)('check-out'),
-    __param(0, (0, common_1.Req)()),
-    __param(1, (0, common_1.Body)()),
+    (0, common_1.Get)('date/:date'),
+    (0, common_1.UseGuards)(roles_guard_1.RolesGuard),
+    (0, roles_guard_1.Roles)('ADMIN'),
+    __param(0, (0, common_1.Param)('date')),
     __metadata("design:type", Function),
-    __metadata("design:paramtypes", [Object, attendance_service_1.CheckOutDto]),
-    __metadata("design:returntype", Promise)
-], AttendanceController.prototype, "checkOut", null);
+    __metadata("design:paramtypes", [String]),
+    __metadata("design:returntype", void 0)
+], AttendanceController.prototype, "getByDate", null);
 __decorate([
-    (0, common_1.Get)('today'),
-    __param(0, (0, common_1.Req)()),
+    (0, common_1.Delete)('record/:id'),
+    (0, common_1.UseGuards)(roles_guard_1.RolesGuard),
+    (0, roles_guard_1.Roles)('ADMIN'),
+    __param(0, (0, common_1.Param)('id')),
+    __param(1, (0, common_1.Request)()),
     __metadata("design:type", Function),
-    __metadata("design:paramtypes", [Object]),
-    __metadata("design:returntype", Promise)
-], AttendanceController.prototype, "getToday", null);
+    __metadata("design:paramtypes", [String, Object]),
+    __metadata("design:returntype", void 0)
+], AttendanceController.prototype, "deleteRecord", null);
 __decorate([
-    (0, common_1.Get)('calendar'),
-    __param(0, (0, common_1.Req)()),
-    __param(1, (0, common_1.Query)('month')),
-    __metadata("design:type", Function),
-    __metadata("design:paramtypes", [Object, String]),
-    __metadata("design:returntype", Promise)
-], AttendanceController.prototype, "getCalendar", null);
-__decorate([
-    (0, common_1.Get)('history'),
-    __param(0, (0, common_1.Req)()),
-    __param(1, (0, common_1.Query)('page')),
-    __param(2, (0, common_1.Query)('limit')),
-    __metadata("design:type", Function),
-    __metadata("design:paramtypes", [Object, String, String]),
-    __metadata("design:returntype", Promise)
-], AttendanceController.prototype, "getHistory", null);
-__decorate([
-    (0, common_1.Get)(':date'),
-    __param(0, (0, common_1.Req)()),
+    (0, common_1.Get)('history/:employeeId/:date'),
+    (0, common_1.UseGuards)(roles_guard_1.RolesGuard),
+    (0, roles_guard_1.Roles)('ADMIN'),
+    __param(0, (0, common_1.Param)('employeeId')),
     __param(1, (0, common_1.Param)('date')),
     __metadata("design:type", Function),
-    __metadata("design:paramtypes", [Object, String]),
-    __metadata("design:returntype", Promise)
-], AttendanceController.prototype, "getByDate", null);
+    __metadata("design:paramtypes", [String, String]),
+    __metadata("design:returntype", void 0)
+], AttendanceController.prototype, "getHistory", null);
+__decorate([
+    (0, common_1.Get)('month-summary'),
+    (0, common_1.UseGuards)(roles_guard_1.RolesGuard),
+    (0, roles_guard_1.Roles)('ADMIN'),
+    __param(0, (0, common_1.Query)('year')),
+    __param(1, (0, common_1.Query)('month')),
+    __metadata("design:type", Function),
+    __metadata("design:paramtypes", [String, String]),
+    __metadata("design:returntype", void 0)
+], AttendanceController.prototype, "getMonthSummary", null);
+__decorate([
+    (0, common_1.Get)('employee/:employeeId/monthly'),
+    __param(0, (0, common_1.Param)('employeeId')),
+    __param(1, (0, common_1.Query)('year')),
+    __param(2, (0, common_1.Query)('month')),
+    __param(3, (0, common_1.Request)()),
+    __metadata("design:type", Function),
+    __metadata("design:paramtypes", [String, String, String, Object]),
+    __metadata("design:returntype", void 0)
+], AttendanceController.prototype, "getEmployeeMonthly", null);
 exports.AttendanceController = AttendanceController = __decorate([
     (0, common_1.Controller)('attendance'),
     (0, common_1.UseGuards)(jwt_auth_guard_1.JwtAuthGuard),
-    __metadata("design:paramtypes", [attendance_service_1.AttendanceService,
-        calendar_service_1.CalendarService])
+    __metadata("design:paramtypes", [attendance_service_1.AttendanceService])
 ], AttendanceController);
 //# sourceMappingURL=attendance.controller.js.map
