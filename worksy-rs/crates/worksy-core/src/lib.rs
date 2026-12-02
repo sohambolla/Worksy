@@ -1,10 +1,12 @@
 //! Worksy domain rules and storage. No UI.
 
 mod auth;
+mod calendar;
 mod db;
 pub mod models;
 
 pub use auth::{MIN_PASSWORD_LEN, Profile, Session};
+pub use calendar::{DayKind, days_in_month, is_weekly_off, next_month, nth_in_month, today};
 pub use db::{
     DB_FILE, Db, DoctorReport, Error, LATEST_VERSION, MigrateReport, Result, TABLES, backup,
     connect, data_dir, doctor, fingerprint, known_fingerprint, migrate, row_counts, schema_version,

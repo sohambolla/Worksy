@@ -1,5 +1,6 @@
-//! Rows of the 9 baseline tables, typed so that reading a row and writing it back stores
-//! exactly what TypeORM stored (see `oracle/README.md`, TypeORM sqlite storage formats).
+//! Rows of the 9 baseline tables and of `holidays` (migration 2), typed so that reading a row
+//! and writing it back stores exactly what TypeORM stored (see `oracle/README.md`, TypeORM
+//! sqlite storage formats).
 
 use chrono::{NaiveDate, NaiveDateTime};
 use rusqlite::types::{FromSql, FromSqlError, FromSqlResult, ToSql, ToSqlOutput, ValueRef};
@@ -44,6 +45,12 @@ text_time!(
     /// `date`, `date_of_joining`: `2026-11-10`.
     Date(NaiveDate) = "%Y-%m-%d"
 );
+impl Date {
+    pub fn year(self) -> i32 {
+        chrono::Datelike::year(&self.0)
+    }
+}
+
 text_time!(
     /// `created_at`, `updated_at` (SQLite `datetime('now')`, UTC): `2026-12-02 04:34:39`.
     DateTime(NaiveDateTime) = "%Y-%m-%d %H:%M:%S"
@@ -109,6 +116,10 @@ text_enum!(LeaveTransactionType {
 });
 text_enum!(FlagStatus { Open = "OPEN", UnderReview = "UNDER_REVIEW", Resolved = "RESOLVED" });
 text_enum!(ApprovalStatus { Pending = "PENDING", Approved = "APPROVED", Expired = "EXPIRED" });
+text_enum!(
+    /// Only `Standard` holidays are non-working; `Optional` ones stay working days.
+    HolidayKind { Standard = "STANDARD", Optional = "OPTIONAL" }
+);
 
 /// A table row type. `COLUMNS` lists every column of the table, in schema order.
 pub trait Table: Sized {
@@ -245,6 +256,16 @@ table!(AttendanceFlag = "attendance_flags" {
     created_at: DateTime,
     updated_at: DateTime,
 });
+
+table!(
+    /// Added by migration 2 (#10).
+    Holiday = "holidays" {
+        id: i64,
+        date: Date,
+        name: String,
+        kind: HolidayKind,
+    }
+);
 
 table!(
     /// No behaviour in the app; kept and migrated. `expires_at`/`approved_at` stay raw text
