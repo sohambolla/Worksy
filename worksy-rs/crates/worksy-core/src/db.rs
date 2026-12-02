@@ -459,6 +459,15 @@ pub fn start(data_dir: &Path) -> Result<Option<Db>> {
     Ok(Some(db))
 }
 
+/// Creates an empty database in `data_dir` (made with mode 0700) with the seeded `admin/admin`,
+/// who must change the password on first login. Refuses an existing database.
+pub fn start_empty(data_dir: &Path) -> Result<Db> {
+    create_private_dir(data_dir)?;
+    let db = Db::create(&data_dir.join(DB_FILE))?;
+    db.seed_admin()?;
+    Ok(db)
+}
+
 /// Copies the data dir's database to `backups/worksy-<UTC time>.sqlite` (the Windows app's
 /// naming) and keeps the newest 10 backups.
 pub fn backup(data_dir: &Path) -> Result<PathBuf> {

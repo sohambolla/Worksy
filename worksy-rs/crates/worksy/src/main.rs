@@ -49,17 +49,29 @@ fn spec() -> AppSpec<ui::State> {
     }
 }
 
-/// Opens the data dir's database (backing it up first) and runs the window.
-fn open_app(data_dir: Option<PathBuf>) -> worksy_core::Result<()> {
-    let data_dir = worksy_core::data_dir(data_dir)?;
-    let db = worksy_core::start(&data_dir)?;
+/// The window's first state: the data dir's database opened (backed up first), the first-run
+/// screen when there is none, or the refusal when it cannot be opened.
+fn initial_state(data_dir: Option<PathBuf>) -> ui::State {
+    let started = worksy_core::data_dir(data_dir).map(|dir| {
+        let db = worksy_core::start(&dir);
+        (dir, db)
+    });
+    let (dir, why) = match started {
+        Ok((dir, Ok(db))) => return ui::State::new(dir, db),
+        Ok((dir, Err(e))) => (dir, e),
+        Err(e) => (PathBuf::new(), e),
+    };
+    // Also on stderr, for a launch from a terminal.
+    eprintln!("worksy: {why}");
+    ui::State::refused(dir, why.to_string())
+}
+
+/// Runs the window. Errors show in it, since a launcher shows no terminal.
+fn open_app(data_dir: Option<PathBuf>) {
+    let state = initial_state(data_dir);
     rune::set_app_id("worksy");
     // Clap owns the command line, so Rune reads no flags from it.
-    App::new(spec())
-        .init(move || ui::State::new(data_dir, db))
-        .args(Vec::new())
-        .run();
-    Ok(())
+    App::new(spec()).init(move || state).args(Vec::new()).run();
 }
 
 fn run(command: Command, data_dir: Option<PathBuf>) -> worksy_core::Result<bool> {
@@ -87,7 +99,10 @@ fn main() -> ExitCode {
     let cli = Cli::parse();
     let result = match cli.command {
         Some(command) => run(command, cli.data_dir),
-        None => open_app(cli.data_dir).map(|()| true),
+        None => {
+            open_app(cli.data_dir);
+            Ok(true)
+        }
     };
     match result {
         Ok(true) => ExitCode::SUCCESS,
@@ -102,17 +117,41 @@ fn main() -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rune::{Env, TextEdit};
-    use ui::{Route, Section, State};
-    use worksy_core::Db;
+    use rune::{Env, FileDialogKind, Runtime, TextEdit};
+    use ui::{Import, Route, Section, State};
+    use worksy_core::{Db, MigrateReport};
 
-    /// Headless element tree of `state`'s window, compared with `src/snapshots/<name>.txt`.
-    /// `BLESS=1 cargo test` rewrites the snapshots.
-    fn assert_snapshot(name: &str, state: State) {
+    const FIXTURE: &str = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../../oracle/fixture.sqlite"
+    );
+
+    fn runtime(state: State) -> Runtime<State> {
         let mut rt = App::new(spec())
             .init(move || state)
             .headless_runtime((1280.0, 800.0), Env::new(false, 1.0));
         rt.frame(0.0);
+        rt
+    }
+
+    /// Clicks the element keyed `key` and draws the next frame at `t`.
+    fn click(rt: &mut Runtime<State>, key: &str, t: f64) {
+        let (x, y) = rt.find(key).unwrap_or_else(|| panic!("no element {key}"));
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(t);
+    }
+
+    fn read<T>(rt: &mut Runtime<State>, f: impl FnOnce(&State) -> T) -> T {
+        let mut out = None;
+        rt.update(|s, _| out = Some(f(s)));
+        out.unwrap()
+    }
+
+    /// Headless element tree of `state`'s window, compared with `src/snapshots/<name>.txt`.
+    /// `BLESS=1 cargo test` rewrites the snapshots.
+    fn assert_snapshot(name: &str, state: State) {
+        let mut rt = runtime(state);
         rt.settle_all();
         let tree: String = rt
             .elements()
@@ -148,9 +187,111 @@ mod tests {
     }
 
     #[test]
-    fn no_data_screen_when_there_is_no_database() {
-        let s = State::new(PathBuf::from("/nowhere"), None);
-        assert_eq!(s.route, Route::NoData);
+    fn first_run_screen_snapshot() {
+        let s = State::new(PathBuf::from("/home/admin/.local/share/worksy"), None);
+        assert_eq!(s.route, Route::FirstRun);
+        assert_snapshot("first_run", s);
+    }
+
+    #[test]
+    fn import_folder_through_the_dialog_then_sign_in() {
+        let tmp = tempfile::tempdir().unwrap();
+        let windows = tmp.path().join("windows");
+        std::fs::create_dir(&windows).unwrap();
+        std::fs::copy(FIXTURE, windows.join("worksy.sqlite")).unwrap();
+        let mut rt = runtime(initial_state(Some(tmp.path().join("data"))));
+        assert_eq!(read(&mut rt, |s| s.route), Route::FirstRun);
+
+        click(&mut rt, "import-folder", 0.1);
+        assert_eq!(
+            rt.file_dialog().map(|(kind, _)| kind),
+            Some(FileDialogKind::Folder)
+        );
+        rt.resolve_file_dialog(Some(windows)).unwrap();
+        rt.frame(0.2);
+        assert!(rt.find("importing").is_some(), "progress shows");
+
+        let mut t = 0.2;
+        while rt.find("continue").is_none() {
+            assert!(t < 60.0, "import did not finish");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            t += 0.1;
+            rt.frame(t);
+        }
+        assert!(rt.find("count-users").is_some(), "row counts show");
+        click(&mut rt, "continue", t + 0.1);
+        rt.update(|s, _| {
+            assert_eq!(s.route, Route::Login);
+            s.username = TextEdit::new("admin");
+            s.password = TextEdit::new("fixture");
+            s.login();
+            assert_eq!(s.route, Route::Shell(Section::Dashboard));
+        });
+    }
+
+    #[test]
+    fn failed_import_shows_the_error_and_the_choices_again() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut s = State::new(tmp.path().join("data"), None);
+        s.import(tmp.path().join("empty-folder"));
+        while !s.poll_import() {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        let Some(Import::Failed(e)) = &s.import else {
+            panic!("import should fail")
+        };
+        assert!(e.starts_with("no database at "), "{e}");
+        let rt = runtime(s);
+        assert!(rt.find("import-error").is_some());
+        assert!(rt.find("import-folder").is_some());
+    }
+
+    #[test]
+    fn imported_screen_snapshot() {
+        let mut s = State::new(PathBuf::from("/home/admin/.local/share/worksy"), None);
+        s.import = Some(Import::Done(MigrateReport {
+            source: PathBuf::from("/home/admin/Worksy/worksy.sqlite"),
+            target: PathBuf::from("/home/admin/.local/share/worksy/worksy.sqlite"),
+            replaced_backup: None,
+            schema_version: 1,
+            row_counts: worksy_core::TABLES.iter().map(|&t| (t, 3)).collect(),
+            backups_copied: 2,
+        }));
+        assert_snapshot("first_run_imported", s);
+    }
+
+    #[test]
+    fn start_empty_goes_to_the_seeded_admin_login() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut rt = runtime(initial_state(Some(tmp.path().join("data"))));
+        click(&mut rt, "start-empty", 0.1);
+        rt.update(|s, _| {
+            assert_eq!(s.route, Route::Login);
+            assert!(s.toast.is_some());
+            s.username = TextEdit::new("admin");
+            s.password = TextEdit::new("admin");
+            s.login();
+            assert_eq!(s.route, Route::ForcedChange);
+        });
+    }
+
+    #[test]
+    fn refused_database_shows_in_the_window() {
+        let tmp = tempfile::tempdir().unwrap();
+        let data = tmp.path().join("data");
+        std::fs::create_dir(&data).unwrap();
+        let db = Db::create(&data.join("worksy.sqlite")).unwrap();
+        db.conn().execute("CREATE TABLE stray (x)", []).unwrap();
+        drop(db);
+        let s = initial_state(Some(data));
+        assert_eq!(s.route, Route::Refused);
+        assert!(s.refused.as_ref().unwrap().contains("unknown schema"));
+
+        let s = State::refused(
+            PathBuf::from("/home/admin/.local/share/worksy"),
+            "unknown schema (fingerprint 00ff, user_version 0): this is not a Worksy database Worksy recognizes".into(),
+        );
+        assert_snapshot("refused", s);
     }
 
     #[test]
