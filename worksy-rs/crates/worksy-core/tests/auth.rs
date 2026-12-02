@@ -151,3 +151,22 @@ fn start_backs_up_keeps_ten_and_opens() {
     }
     assert_eq!(fs::read_dir(data.join("backups")).unwrap().count(), 10);
 }
+
+#[test]
+fn start_empty_seeds_admin_and_refuses_an_existing_database() {
+    let tmp = tempfile::tempdir().unwrap();
+    let data = tmp.path().join("new/data");
+    let db = worksy_core::start_empty(&data).unwrap();
+    assert!(db.login("admin", "admin").unwrap().must_change_password);
+    drop(db);
+    use std::os::unix::fs::PermissionsExt;
+    assert_eq!(
+        fs::metadata(&data).unwrap().permissions().mode() & 0o777,
+        0o700
+    );
+    assert!(
+        worksy_core::start(&data).unwrap().is_some(),
+        "opens afterwards"
+    );
+    assert!(refusal(worksy_core::start_empty(&data).map(drop)).ends_with("already exists"));
+}

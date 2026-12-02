@@ -1,10 +1,12 @@
 //! App state, routes and screens. The UI holds no business rules: it calls the core facade.
 
 use std::path::PathBuf;
+use std::sync::mpsc;
+use std::time::Duration;
 
-use rune::{Cx, El, TextEdit, Tx, col, row, text};
-use rune_kit::{Button, ButtonVariant, Field, Kit, Sidebar, SidebarRow, TextInput};
-use worksy_core::{Db, Profile, Session};
+use rune::{Cx, El, FileDialogOptions, FileDialogResult, TextEdit, Tx, col, row, text};
+use rune_kit::{Button, ButtonVariant, Field, Kit, Sidebar, SidebarRow, Spinner, TextInput};
+use worksy_core::{DB_FILE, Db, MigrateReport, Profile, Session};
 
 use crate::agencies;
 use crate::holidays::{self, Holidays};
@@ -64,12 +66,22 @@ impl Section {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Route {
-    /// No database in the data dir yet.
-    NoData,
+    /// No database in the data dir yet: import the Windows data or start empty.
+    FirstRun,
+    /// The database exists but was refused (unknown schema, failed integrity check, ...).
+    Refused,
     Login,
     /// The signed-in admin must pick a new password first.
     ForcedChange,
     Shell(Section),
+}
+
+/// A first-run import of the Windows data.
+pub enum Import {
+    /// `worksy_core::migrate` runs on a worker thread; it sends the opened database when done.
+    Running(mpsc::Receiver<worksy_core::Result<(MigrateReport, Db)>>),
+    Done(MigrateReport),
+    Failed(String),
 }
 
 /// What a confirm dialog runs when confirmed.
@@ -101,6 +113,10 @@ pub struct State {
     pub confirm: Option<Confirm>,
     pub holidays: Holidays,
     pub agencies: agencies::Page,
+    /// The first-run import, once started.
+    pub import: Option<Import>,
+    /// Why the database was refused, on [`Route::Refused`].
+    pub refused: Option<String>,
 }
 
 impl State {
@@ -109,7 +125,7 @@ impl State {
             route: if db.is_some() {
                 Route::Login
             } else {
-                Route::NoData
+                Route::FirstRun
             },
             data_dir,
             db,
@@ -128,6 +144,73 @@ impl State {
                 ..Holidays::default()
             },
             agencies: agencies::Page::default(),
+            import: None,
+            refused: None,
+        }
+    }
+
+    /// The app could not open the data dir's database; `why` is shown in the window.
+    pub fn refused(data_dir: PathBuf, why: String) -> State {
+        State {
+            route: Route::Refused,
+            refused: Some(why),
+            ..State::new(data_dir, None)
+        }
+    }
+
+    /// Imports the Windows data (`from` is the folder or the worksy.sqlite) in the background.
+    pub fn import(&mut self, from: PathBuf) {
+        let (send, recv) = mpsc::channel();
+        let data_dir = self.data_dir.clone();
+        std::thread::spawn(move || {
+            let result = worksy_core::migrate(&from, &data_dir, false).and_then(|report| {
+                let db = worksy_core::start(&data_dir)?.expect("migrate wrote the database");
+                Ok((report, db))
+            });
+            // The receiver is gone only when the app is closing.
+            let _ = send.send(result);
+        });
+        self.import = Some(Import::Running(recv));
+    }
+
+    /// Takes a finished import's result. Returns true when it finished.
+    pub fn poll_import(&mut self) -> bool {
+        let Some(Import::Running(recv)) = &self.import else {
+            return false;
+        };
+        let next = match recv.try_recv() {
+            Err(mpsc::TryRecvError::Empty) => return false,
+            Err(mpsc::TryRecvError::Disconnected) => {
+                Import::Failed("the import stopped unexpectedly".into())
+            }
+            Ok(Err(e)) => Import::Failed(e.to_string()),
+            Ok(Ok((report, db))) => {
+                self.db = Some(db);
+                Import::Done(report)
+            }
+        };
+        self.import = Some(next);
+        true
+    }
+
+    /// After a successful import, on to the login.
+    pub fn finish_import(&mut self) {
+        self.import = None;
+        self.route = Route::Login;
+    }
+
+    /// Creates an empty database with the seeded admin and goes to the login.
+    pub fn start_empty(&mut self) {
+        match worksy_core::start_empty(&self.data_dir) {
+            Ok(db) => {
+                self.db = Some(db);
+                self.import = None;
+                self.route = Route::Login;
+                self.toast = Some(Toast::info(
+                    "Empty database created. Sign in as admin with password admin, then choose your own.",
+                ));
+            }
+            Err(e) => self.import = Some(Import::Failed(e.to_string())),
         }
     }
 
@@ -249,15 +332,20 @@ impl State {
     }
 }
 
-/// Frame hook: times out the toast.
+/// Frame hook: takes a finished import and times out the toast.
 pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
-    widgets::poll_toast(&mut s.toast, now, tx)
+    let imported = s.poll_import();
+    if matches!(s.import, Some(Import::Running(_))) {
+        tx.wake_after(Duration::from_millis(100));
+    }
+    widgets::poll_toast(&mut s.toast, now, tx) || imported
 }
 
 pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let k = Kit::neutral(cx.system_dark());
     let body = match s.route {
-        Route::NoData => no_data(s, &k),
+        Route::FirstRun => first_run(s, &k),
+        Route::Refused => refused(s, &k),
         Route::Login => login(s, &k),
         Route::ForcedChange => forced_change(s, &k),
         Route::Shell(section) => shell(s, &k, section),
@@ -342,23 +430,151 @@ fn password_field(
         .build(k)
 }
 
-fn no_data(s: &State, k: &Kit) -> El {
-    panel(
-        "no-data",
-        vec![
-            heading(k, "title", "No Worksy data yet"),
-            muted(
+/// Asks for the Windows data with a native folder (`folder`) or file dialog, then imports it.
+fn pick_import(tx: &mut Tx, folder: bool) {
+    let answer = |s: &mut State, picked: FileDialogResult, _: &mut Tx| match picked {
+        Ok(Some(from)) => s.import(from),
+        Ok(None) => {}
+        Err(e) => s.import = Some(Import::Failed(e.to_string())),
+    };
+    let options = FileDialogOptions {
+        title: "Import Windows Worksy data".into(),
+        ..Default::default()
+    };
+    if folder {
+        tx.open_folder(options, answer);
+    } else {
+        tx.open_file(options.filter("Worksy database", &["sqlite"]), answer);
+    }
+}
+
+fn first_run(s: &State, k: &Kit) -> El {
+    let mut children = vec![heading(k, "title", "Welcome to Worksy")];
+    if !matches!(s.import, Some(Import::Done(_))) {
+        children.push(muted(
+            k,
+            "where",
+            format!("There is no database in {} yet.", s.data_dir.display()),
+        ));
+    }
+    match &s.import {
+        Some(Import::Running(_)) => {
+            children.push(
+                row()
+                    .key("importing")
+                    .w_full()
+                    .gap(8.0)
+                    .items_center()
+                    .child(Spinner::new().build(k))
+                    .child(muted(
+                        k,
+                        "importing-text",
+                        "Importing and checking your data…",
+                    )),
+            );
+            return panel("first-run", children);
+        }
+        Some(Import::Done(report)) => {
+            children.push(muted(
                 k,
-                "where",
-                format!("There is no database in {}.", s.data_dir.display()),
-            ),
-            muted(
-                k,
-                "how",
-                "Copy your Windows Worksy folder to this machine, run `worksy migrate --from <folder>`, then start Worksy again.",
-            ),
-        ],
-    )
+                "imported",
+                format!(
+                    "Imported {} into {}. Schema version {}; integrity and foreign keys ok; {} backup file(s) copied.",
+                    report.source.display(),
+                    report.target.display(),
+                    report.schema_version,
+                    report.backups_copied
+                ),
+            ));
+            let mut counts = col().key("row-counts").w_full().gap(4.0);
+            for (table, n) in &report.row_counts {
+                counts = counts.child(
+                    row()
+                        .key(format!("count-{table}"))
+                        .w_full()
+                        .child(
+                            text(table.to_string())
+                                .font(k.ty.body)
+                                .color(k.c.text_muted)
+                                .grow(1.0),
+                        )
+                        .child(text(n.to_string()).font(k.ty.body).color(k.c.text_base)),
+                );
+            }
+            children.push(counts);
+            children.push(
+                Button::new("Continue to sign in")
+                    .variant(ButtonVariant::Contrast)
+                    .on_press(|s: &mut State| s.finish_import())
+                    .build(k)
+                    .key("continue"),
+            );
+            return panel("first-run", children);
+        }
+        Some(Import::Failed(e)) => children.push(
+            text(e.clone())
+                .key("import-error")
+                .role("alert")
+                .font(k.ty.body)
+                .color(k.c.danger.fg)
+                .wrap()
+                .w_full(),
+        ),
+        None => {}
+    }
+    children.extend([
+        muted(
+            k,
+            "import-how",
+            "Copy your Windows Worksy folder to this machine and pick it. Its worksy.sqlite is copied and checked; the original is never changed.",
+        ),
+        Button::new("Import Windows folder…")
+            .variant(ButtonVariant::Contrast)
+            .on_press_tx(|_: &mut State, tx: &mut Tx| pick_import(tx, true))
+            .build(k)
+            .key("import-folder"),
+        Button::new("Import a worksy.sqlite file…")
+            .on_press_tx(|_: &mut State, tx: &mut Tx| pick_import(tx, false))
+            .build(k)
+            .key("import-file"),
+        muted(
+            k,
+            "empty-how",
+            "No Windows data? Start with an empty database and the admin account admin / admin.",
+        ),
+        Button::new("Start empty")
+            .variant(ButtonVariant::Ghost)
+            .on_press(|s: &mut State| s.start_empty())
+            .build(k)
+            .key("start-empty"),
+    ]);
+    panel("first-run", children)
+}
+
+fn refused(s: &State, k: &Kit) -> El {
+    let mut children = vec![heading(k, "title", "Worksy cannot open its database")];
+    children.extend(s.refused.as_ref().map(|why| {
+        text(why.clone())
+            .key("why")
+            .role("alert")
+            .font(k.ty.body)
+            .color(k.c.danger.fg)
+            .wrap()
+            .w_full()
+    }));
+    if !s.data_dir.as_os_str().is_empty() {
+        children.push(muted(
+            k,
+            "where",
+            format!("Database: {}", s.data_dir.join(DB_FILE).display()),
+        ));
+    }
+    children.push(muted(
+        k,
+        "how",
+        "Run `worksy doctor` in a terminal for a full check, then start Worksy again.",
+    ));
+    panel("refused", children)
 }
 
 fn login(s: &State, k: &Kit) -> El {
