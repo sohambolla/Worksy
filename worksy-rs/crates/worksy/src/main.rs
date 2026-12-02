@@ -76,7 +76,7 @@ fn initial_state(data_dir: Option<PathBuf>) -> ui::State {
 
 /// Runs the window. Errors show in it, since a launcher shows no terminal.
 fn open_app(data_dir: Option<PathBuf>) {
-    let state = initial_state(data_dir);
+    let state = initial_state(data_dir).with_settings(worksy_core::settings_file());
     rune::set_app_id("worksy");
     // Clap owns the command line, so Rune reads no flags from it.
     app().init(move || state).args(Vec::new()).run();
@@ -895,6 +895,133 @@ mod tests {
             panic!("dd asks first")
         };
         assert_eq!(id, want);
+    }
+
+    #[test]
+    fn shell_at_150_percent_snapshot() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut s = signed_in(tmp.path(), Section::Dashboard);
+        s.settings.zoom = 150;
+        assert_snapshot("shell_150", s);
+    }
+
+    fn zoom(rt: &mut Runtime<State>) -> u16 {
+        read(rt, |s| s.settings.zoom)
+    }
+
+    fn toast_text(rt: &mut Runtime<State>) -> Option<String> {
+        read(rt, |s| s.toast.as_ref().map(|t| t.text.clone()))
+    }
+
+    #[test]
+    fn zoom_keys_work_everywhere_save_and_restore() {
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("config/worksy/settings.toml");
+        let s = agencies_state(&tmp.path().join("data")).with_settings(Some(file.clone()));
+        let mut rt = runtime(s);
+        assert_eq!(zoom(&mut rt), 100);
+        assert!(!file.exists(), "nothing written until the zoom changes");
+
+        press(&mut rt, "Ctrl+=");
+        assert_eq!(zoom(&mut rt), 110);
+        assert_eq!(rt.zoom(), 1.1, "Rune's page zoom follows");
+        assert_eq!(toast_text(&mut rt).as_deref(), Some("Zoom 110%"));
+        assert!(rt.find("toast").is_some());
+
+        // In a text field (insert mode) the chords still zoom and type nothing.
+        press(&mut rt, "/");
+        press(&mut rt, "Ctrl++");
+        press(&mut rt, "Ctrl++");
+        press(&mut rt, "Ctrl+-");
+        assert_eq!(zoom(&mut rt), 120);
+        assert_eq!(read(&mut rt, |s| s.agencies.query.text.clone()), "");
+        press(&mut rt, "Esc");
+
+        // Over a dialog too.
+        press(&mut rt, "?");
+        press(&mut rt, "Ctrl+0");
+        assert_eq!(zoom(&mut rt), 100);
+        assert_eq!(read(&mut rt, |s| s.overlay), Some(keymap::Overlay::Help));
+        press(&mut rt, "Esc");
+
+        for _ in 0..5 {
+            press(&mut rt, "Ctrl+=");
+        }
+        assert!(
+            std::fs::read_to_string(&file)
+                .unwrap()
+                .contains("zoom = 150")
+        );
+        let restored = State::new(PathBuf::new(), None).with_settings(Some(file));
+        assert_eq!(restored.settings.zoom, 150);
+        assert_eq!(runtime(restored).zoom(), 1.5);
+    }
+
+    #[test]
+    fn profile_zoom_control() {
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("settings.toml");
+        let s = signed_in(tmp.path(), Section::Profile).with_settings(Some(file));
+        let mut rt = runtime(s);
+        click(&mut rt, "zoom-in", 0.1);
+        assert_eq!(zoom(&mut rt), 110);
+        rt.settle_all();
+        click(&mut rt, "zoom-in", 0.2);
+        assert_eq!(zoom(&mut rt), 120, "hit areas follow the zoom");
+        click(&mut rt, "zoom-out", 0.3);
+        assert_eq!(zoom(&mut rt), 110);
+        click(&mut rt, "zoom-reset", 0.4);
+        assert_eq!(zoom(&mut rt), 100);
+        assert_eq!(toast_text(&mut rt).as_deref(), Some("Zoom 100%"));
+    }
+
+    /// At 300% on a 1280×800 window (427×267 view points) every screen still lays out, and
+    /// the window scrolls to what doesn't fit; at 50% nothing reaches past the window.
+    #[test]
+    fn layout_holds_at_both_ends() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut s = signed_in(tmp.path(), Section::Profile);
+        s.settings.zoom = 50;
+        let rt = runtime(s);
+        let rects: Vec<_> = rt.elements().iter().map(|e| e.rect).collect();
+        assert!(
+            rects
+                .iter()
+                .all(|r| r[0] + r[2] <= 2560.5 && r[1] + r[3] <= 1600.5)
+        );
+
+        let big = tmp.path().join("big");
+        std::fs::create_dir(&big).unwrap();
+        let mut s = signed_in(&big, Section::Profile);
+        s.settings.zoom = 300;
+        let mut rt = runtime(s);
+        rt.settle_all();
+        // Bottom right of the profile page: off screen until the window scrolls.
+        let shown = |rt: &Runtime<State>| {
+            let r = rt.presented("zoom-reset").unwrap().0;
+            r[0] + r[2] <= 427.0 && r[1] + r[3] <= 267.0
+        };
+        assert!(!shown(&rt));
+        // Inner viewports scroll first, as in a browser; a few turns of the wheel get there.
+        for turn in 0..6 {
+            let (dx, dy) = if turn % 2 == 0 {
+                (0.0, -2000.0)
+            } else {
+                (-2000.0, 0.0)
+            };
+            rt.wheel_xy(380.0, 150.0, dx, dy);
+            for i in 0..8 {
+                rt.frame(f64::from(turn + 1) + f64::from(i) / 120.0);
+            }
+        }
+        rt.settle_all();
+        assert!(
+            shown(&rt),
+            "scrolled into view: {:?}",
+            rt.presented("zoom-reset")
+        );
+        click(&mut rt, "zoom-reset", 6.0);
+        assert_eq!(zoom(&mut rt), 100);
     }
 
     #[test]

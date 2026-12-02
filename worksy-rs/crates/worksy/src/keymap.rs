@@ -64,6 +64,9 @@ pub enum Cmd {
     PrevYear,
     NextYear,
     ThisYear,
+    ZoomIn,
+    ZoomOut,
+    ZoomReset,
 }
 
 /// One shortcut. `keys` is a sequence of key names: a typed character (`j`, `G` is Shift+G,
@@ -108,6 +111,14 @@ use Scope::*;
 pub const GLOBAL: &[Binding] = &[
     bind(&["?"], "Show these shortcuts", Global, Help),
     bind(&["Esc"], "Leave the field, close or cancel", Global, Escape),
+];
+
+/// Zoom works everywhere, dialogs and text fields too (Ctrl chords pass insert mode).
+pub const ZOOM: &[Binding] = &[
+    bind(&["Ctrl+="], "Zoom in", Global, ZoomIn),
+    bind(&["Ctrl++"], "Zoom in", Global, ZoomIn),
+    bind(&["Ctrl+-"], "Zoom out", Global, ZoomOut),
+    bind(&["Ctrl+0"], "Reset zoom", Global, ZoomReset),
 ];
 
 /// Global keys inside the signed-in shell.
@@ -188,6 +199,7 @@ fn screen_keys(s: &State) -> Vec<&'static [Binding]> {
 pub fn screen_bindings(s: &State) -> Vec<&'static Binding> {
     GLOBAL
         .iter()
+        .chain(ZOOM)
         .chain(screen_keys(s).into_iter().flatten())
         .collect()
 }
@@ -195,9 +207,9 @@ pub fn screen_bindings(s: &State) -> Vec<&'static Binding> {
 /// The keys that work right now: a dialog's, or the screen's.
 pub fn active(s: &State) -> Vec<&'static Binding> {
     if s.overlay.is_some() {
-        OVERLAY.iter().collect()
+        OVERLAY.iter().chain(ZOOM).collect()
     } else if s.confirm.is_some() {
-        DIALOG.iter().collect()
+        DIALOG.iter().chain(ZOOM).collect()
     } else {
         screen_bindings(s)
     }
@@ -355,6 +367,9 @@ fn run(s: &mut State, cmd: Cmd, tx: &mut Tx) {
             }
         }
         (Search, _) => s.overlay = Some(Overlay::Search),
+        (ZoomIn, _) => s.zoom(1),
+        (ZoomOut, _) => s.zoom(-1),
+        (ZoomReset, _) => s.zoom(0),
         (NextSection, Some(x)) => s.go(next_section(x, 1)),
         (PrevSection, Some(x)) => s.go(next_section(x, -1)),
         (Escape, _) => escape(s),
@@ -463,8 +478,8 @@ pub(crate) mod tests {
 
     /// Every table a screen can put together.
     const TABLES: &[&[Binding]] = &[
-        GLOBAL, SHELL, LIST, FILTER, GRID, DIALOG, OVERLAY, FIRST_RUN, IMPORTED, FORMS, AGENCIES,
-        HOLIDAYS,
+        GLOBAL, ZOOM, SHELL, LIST, FILTER, GRID, DIALOG, OVERLAY, FIRST_RUN, IMPORTED, FORMS,
+        AGENCIES, HOLIDAYS,
     ];
 
     /// No key (or sequence) in `set` is another's, or the start of another's.
@@ -525,5 +540,6 @@ pub(crate) mod tests {
         assert_eq!(LIST[2].keys_label(), "gg");
         assert_eq!(SHELL[2].keys_label(), "Ctrl+K");
         assert_eq!(GLOBAL[0].keys_label(), "?");
+        assert_eq!(ZOOM[1].keys_label(), "Ctrl++");
     }
 }

@@ -149,66 +149,78 @@ kit-root/root/shell/page/agencies-scroll/agencies/policy-list/policy-1/#4 role=t
 kit-root/root/shell/page/agencies-scroll/agencies/policy-list/policy-1/#5 role=text key=None text=Some("2026-11-11 08:37:33 UTC") rect=[1024.0, 442.0, 166.34375, 21.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
 kit-root/help-scrim role=group key=Some("help-scrim") text=None rect=[0.0, 0.0, 1280.0, 800.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.3 }
 kit-root/help-layer role=group key=Some("help-layer") text=None rect=[0.0, 0.0, 1280.0, 800.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/help-layer/help-dialog role=dialog key=Some("help-dialog") text=None rect=[400.0, 92.5, 480.0, 615.0] fill=Color { r: 0.8686838, g: 0.8799014, b: 0.903139, a: 1.0 }
-kit-root/help-layer/help-dialog/header role=group key=Some("header") text=None rect=[400.0, 92.5, 480.0, 50.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/help-layer/help-dialog/header/#0 role=group key=None text=None rect=[416.0, 108.5, 430.0, 16.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/help-layer/help-dialog/header/#0/#0 role=text key=None text=Some("Keyboard shortcuts") rect=[416.0, 108.5, 430.0, 16.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/help-layer/help-dialog/header/close role=button key=Some("close") text=None rect=[846.0, 106.5, 20.0, 20.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/help-layer/help-dialog/header/close/icon role=icon key=Some("icon") text=None rect=[848.0, 108.5, 16.0, 16.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/help-layer/help-dialog/body role=group key=Some("body") text=None rect=[400.0, 142.5, 480.0, 565.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/help-layer/help-dialog/body/help-list role=group key=Some("help-list") text=None rect=[400.0, 142.5, 480.0, 565.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/help-layer/help-dialog/body/help-list/help-scope-0 role=text key=Some("help-scope-0") text=Some("Everywhere") rect=[416.0, 150.5, 448.0, 20.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/help-layer/help-dialog/body/help-list/help-0 role=group key=Some("help-0") text=None rect=[416.0, 174.5, 448.0, 21.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/help-layer/help-dialog/body/help-list/help-0/#0 role=text key=None text=Some("?") rect=[416.0, 174.5, 96.0, 21.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/help-layer/help-dialog/body/help-list/help-0/label role=text key=Some("label") text=Some("Show these shortcuts") rect=[524.0, 174.5, 448.0, 21.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/help-layer/help-dialog/body/help-list/help-1 role=group key=Some("help-1") text=None rect=[416.0, 199.5, 448.0, 21.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/help-layer/help-dialog/body/help-list/help-1/#0 role=text key=None text=Some("Esc") rect=[416.0, 199.5, 96.0, 21.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/help-layer/help-dialog/body/help-list/help-1/label role=text key=Some("label") text=Some("Leave the field, close or cancel") rect=[524.0, 199.5, 448.0, 21.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/help-layer/help-dialog/body/help-list/help-2 role=group key=Some("help-2") text=None rect=[416.0, 224.5, 448.0, 21.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/help-layer/help-dialog/body/help-list/help-2/#0 role=text key=None text=Some("Shift+J") rect=[416.0, 224.5, 96.0, 21.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/help-layer/help-dialog/body/help-list/help-2/label role=text key=Some("label") text=Some("Next section") rect=[524.0, 224.5, 448.0, 21.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/help-layer/help-dialog/body/help-list/help-3 role=group key=Some("help-3") text=None rect=[416.0, 249.5, 448.0, 21.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/help-layer/help-dialog/body/help-list/help-3/#0 role=text key=None text=Some("Shift+K") rect=[416.0, 249.5, 96.0, 21.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/help-layer/help-dialog/body/help-list/help-3/label role=text key=Some("label") text=Some("Previous section") rect=[524.0, 249.5, 448.0, 21.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/help-layer/help-dialog/body/help-list/help-4 role=group key=Some("help-4") text=None rect=[416.0, 274.5, 448.0, 21.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/help-layer/help-dialog/body/help-list/help-4/#0 role=text key=None text=Some("Ctrl+K") rect=[416.0, 274.5, 96.0, 21.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/help-layer/help-dialog/body/help-list/help-4/label role=text key=Some("label") text=Some("Search") rect=[524.0, 274.5, 448.0, 21.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/help-layer/help-dialog/body/help-list/help-scope-5 role=text key=Some("help-scope-5") text=Some("Lists") rect=[416.0, 307.5, 448.0, 20.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/help-layer/help-dialog/body/help-list/help-5 role=group key=Some("help-5") text=None rect=[416.0, 331.5, 448.0, 21.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/help-layer/help-dialog/body/help-list/help-5/#0 role=text key=None text=Some("j") rect=[416.0, 331.5, 96.0, 21.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/help-layer/help-dialog/body/help-list/help-5/label role=text key=Some("label") text=Some("Next row") rect=[524.0, 331.5, 448.0, 21.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/help-layer/help-dialog/body/help-list/help-6 role=group key=Some("help-6") text=None rect=[416.0, 356.5, 448.0, 21.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/help-layer/help-dialog/body/help-list/help-6/#0 role=text key=None text=Some("k") rect=[416.0, 356.5, 96.0, 21.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/help-layer/help-dialog/body/help-list/help-6/label role=text key=Some("label") text=Some("Previous row") rect=[524.0, 356.5, 448.0, 21.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/help-layer/help-dialog/body/help-list/help-7 role=group key=Some("help-7") text=None rect=[416.0, 381.5, 448.0, 21.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/help-layer/help-dialog/body/help-list/help-7/#0 role=text key=None text=Some("gg") rect=[416.0, 381.5, 96.0, 21.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/help-layer/help-dialog/body/help-list/help-7/label role=text key=Some("label") text=Some("First row") rect=[524.0, 381.5, 448.0, 21.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/help-layer/help-dialog/body/help-list/help-8 role=group key=Some("help-8") text=None rect=[416.0, 406.5, 448.0, 21.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/help-layer/help-dialog/body/help-list/help-8/#0 role=text key=None text=Some("Shift+G") rect=[416.0, 406.5, 96.0, 21.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/help-layer/help-dialog/body/help-list/help-8/label role=text key=Some("label") text=Some("Last row") rect=[524.0, 406.5, 448.0, 21.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/help-layer/help-dialog/body/help-list/help-9 role=group key=Some("help-9") text=None rect=[416.0, 431.5, 448.0, 21.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/help-layer/help-dialog/body/help-list/help-9/#0 role=text key=None text=Some("Enter") rect=[416.0, 431.5, 96.0, 21.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/help-layer/help-dialog/body/help-list/help-9/label role=text key=Some("label") text=Some("Edit the selected row") rect=[524.0, 431.5, 448.0, 21.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/help-layer/help-dialog/body/help-list/help-10 role=group key=Some("help-10") text=None rect=[416.0, 456.5, 448.0, 21.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/help-layer/help-dialog/body/help-list/help-10/#0 role=text key=None text=Some("e") rect=[416.0, 456.5, 96.0, 21.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/help-layer/help-dialog/body/help-list/help-10/label role=text key=Some("label") text=Some("Edit the selected row") rect=[524.0, 456.5, 448.0, 21.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/help-layer/help-dialog/body/help-list/help-11 role=group key=Some("help-11") text=None rect=[416.0, 481.5, 448.0, 21.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/help-layer/help-dialog/body/help-list/help-11/#0 role=text key=None text=Some("n") rect=[416.0, 481.5, 96.0, 21.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/help-layer/help-dialog/body/help-list/help-11/label role=text key=Some("label") text=Some("New") rect=[524.0, 481.5, 448.0, 21.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/help-layer/help-dialog/body/help-list/help-12 role=group key=Some("help-12") text=None rect=[416.0, 506.5, 448.0, 21.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/help-layer/help-dialog/body/help-list/help-12/#0 role=text key=None text=Some("dd") rect=[416.0, 506.5, 96.0, 21.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/help-layer/help-dialog/body/help-list/help-12/label role=text key=Some("label") text=Some("Delete the selected row") rect=[524.0, 506.5, 448.0, 21.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/help-layer/help-dialog/body/help-list/help-13 role=group key=Some("help-13") text=None rect=[416.0, 531.5, 448.0, 21.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/help-layer/help-dialog/body/help-list/help-13/#0 role=text key=None text=Some("/") rect=[416.0, 531.5, 96.0, 21.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/help-layer/help-dialog/body/help-list/help-13/label role=text key=Some("label") text=Some("Search the list") rect=[524.0, 531.5, 448.0, 21.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/help-layer/help-dialog/body/help-list/help-scope-14 role=text key=Some("help-scope-14") text=Some("This screen") rect=[416.0, 564.5, 448.0, 20.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/help-layer/help-dialog/body/help-list/help-14 role=group key=Some("help-14") text=None rect=[416.0, 588.5, 448.0, 21.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/help-layer/help-dialog/body/help-list/help-14/#0 role=text key=None text=Some("p") rect=[416.0, 588.5, 96.0, 21.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/help-layer/help-dialog/body/help-list/help-14/label role=text key=Some("label") text=Some("Edit the selected agency's leave policy") rect=[524.0, 588.5, 448.0, 21.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/help-layer/help-dialog/body/help-list/help-scope-15 role=text key=Some("help-scope-15") text=Some("Dialogs") rect=[416.0, 621.5, 448.0, 20.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/help-layer/help-dialog/body/help-list/help-15 role=group key=Some("help-15") text=None rect=[416.0, 645.5, 448.0, 21.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/help-layer/help-dialog/body/help-list/help-15/#0 role=text key=None text=Some("y") rect=[416.0, 645.5, 96.0, 21.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/help-layer/help-dialog/body/help-list/help-15/label role=text key=Some("label") text=Some("Confirm") rect=[524.0, 645.5, 448.0, 21.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/help-layer/help-dialog/body/help-list/help-16 role=group key=Some("help-16") text=None rect=[416.0, 670.5, 448.0, 21.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/help-layer/help-dialog/body/help-list/help-16/#0 role=text key=None text=Some("Esc") rect=[416.0, 670.5, 96.0, 21.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/help-layer/help-dialog/body/help-list/help-16/label role=text key=Some("label") text=Some("Cancel") rect=[524.0, 670.5, 448.0, 21.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/help-layer/help-dialog role=dialog key=Some("help-dialog") text=None rect=[400.0, 42.5, 480.0, 715.0] fill=Color { r: 0.8686838, g: 0.8799014, b: 0.903139, a: 1.0 }
+kit-root/help-layer/help-dialog/header role=group key=Some("header") text=None rect=[400.0, 42.5, 480.0, 50.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/help-layer/help-dialog/header/#0 role=group key=None text=None rect=[416.0, 58.5, 430.0, 16.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/help-layer/help-dialog/header/#0/#0 role=text key=None text=Some("Keyboard shortcuts") rect=[416.0, 58.5, 430.0, 16.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/help-layer/help-dialog/header/close role=button key=Some("close") text=None rect=[846.0, 56.5, 20.0, 20.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/help-layer/help-dialog/header/close/icon role=icon key=Some("icon") text=None rect=[848.0, 58.5, 16.0, 16.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/help-layer/help-dialog/body role=group key=Some("body") text=None rect=[400.0, 92.5, 480.0, 665.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/help-layer/help-dialog/body/help-list role=group key=Some("help-list") text=None rect=[400.0, 92.5, 480.0, 665.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/help-layer/help-dialog/body/help-list/help-scope-0 role=text key=Some("help-scope-0") text=Some("Everywhere") rect=[416.0, 100.5, 448.0, 20.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/help-layer/help-dialog/body/help-list/help-0 role=group key=Some("help-0") text=None rect=[416.0, 124.5, 448.0, 21.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/help-layer/help-dialog/body/help-list/help-0/#0 role=text key=None text=Some("?") rect=[416.0, 124.5, 96.0, 21.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/help-layer/help-dialog/body/help-list/help-0/label role=text key=Some("label") text=Some("Show these shortcuts") rect=[524.0, 124.5, 448.0, 21.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/help-layer/help-dialog/body/help-list/help-1 role=group key=Some("help-1") text=None rect=[416.0, 149.5, 448.0, 21.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/help-layer/help-dialog/body/help-list/help-1/#0 role=text key=None text=Some("Esc") rect=[416.0, 149.5, 96.0, 21.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/help-layer/help-dialog/body/help-list/help-1/label role=text key=Some("label") text=Some("Leave the field, close or cancel") rect=[524.0, 149.5, 448.0, 21.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/help-layer/help-dialog/body/help-list/help-2 role=group key=Some("help-2") text=None rect=[416.0, 174.5, 448.0, 21.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/help-layer/help-dialog/body/help-list/help-2/#0 role=text key=None text=Some("Ctrl+=") rect=[416.0, 174.5, 96.0, 21.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/help-layer/help-dialog/body/help-list/help-2/label role=text key=Some("label") text=Some("Zoom in") rect=[524.0, 174.5, 448.0, 21.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/help-layer/help-dialog/body/help-list/help-3 role=group key=Some("help-3") text=None rect=[416.0, 199.5, 448.0, 21.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/help-layer/help-dialog/body/help-list/help-3/#0 role=text key=None text=Some("Ctrl++") rect=[416.0, 199.5, 96.0, 21.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/help-layer/help-dialog/body/help-list/help-3/label role=text key=Some("label") text=Some("Zoom in") rect=[524.0, 199.5, 448.0, 21.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/help-layer/help-dialog/body/help-list/help-4 role=group key=Some("help-4") text=None rect=[416.0, 224.5, 448.0, 21.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/help-layer/help-dialog/body/help-list/help-4/#0 role=text key=None text=Some("Ctrl+-") rect=[416.0, 224.5, 96.0, 21.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/help-layer/help-dialog/body/help-list/help-4/label role=text key=Some("label") text=Some("Zoom out") rect=[524.0, 224.5, 448.0, 21.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/help-layer/help-dialog/body/help-list/help-5 role=group key=Some("help-5") text=None rect=[416.0, 249.5, 448.0, 21.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/help-layer/help-dialog/body/help-list/help-5/#0 role=text key=None text=Some("Ctrl+0") rect=[416.0, 249.5, 96.0, 21.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/help-layer/help-dialog/body/help-list/help-5/label role=text key=Some("label") text=Some("Reset zoom") rect=[524.0, 249.5, 448.0, 21.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/help-layer/help-dialog/body/help-list/help-6 role=group key=Some("help-6") text=None rect=[416.0, 274.5, 448.0, 21.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/help-layer/help-dialog/body/help-list/help-6/#0 role=text key=None text=Some("Shift+J") rect=[416.0, 274.5, 96.0, 21.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/help-layer/help-dialog/body/help-list/help-6/label role=text key=Some("label") text=Some("Next section") rect=[524.0, 274.5, 448.0, 21.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/help-layer/help-dialog/body/help-list/help-7 role=group key=Some("help-7") text=None rect=[416.0, 299.5, 448.0, 21.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/help-layer/help-dialog/body/help-list/help-7/#0 role=text key=None text=Some("Shift+K") rect=[416.0, 299.5, 96.0, 21.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/help-layer/help-dialog/body/help-list/help-7/label role=text key=Some("label") text=Some("Previous section") rect=[524.0, 299.5, 448.0, 21.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/help-layer/help-dialog/body/help-list/help-8 role=group key=Some("help-8") text=None rect=[416.0, 324.5, 448.0, 21.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/help-layer/help-dialog/body/help-list/help-8/#0 role=text key=None text=Some("Ctrl+K") rect=[416.0, 324.5, 96.0, 21.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/help-layer/help-dialog/body/help-list/help-8/label role=text key=Some("label") text=Some("Search") rect=[524.0, 324.5, 448.0, 21.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/help-layer/help-dialog/body/help-list/help-scope-9 role=text key=Some("help-scope-9") text=Some("Lists") rect=[416.0, 357.5, 448.0, 20.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/help-layer/help-dialog/body/help-list/help-9 role=group key=Some("help-9") text=None rect=[416.0, 381.5, 448.0, 21.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/help-layer/help-dialog/body/help-list/help-9/#0 role=text key=None text=Some("j") rect=[416.0, 381.5, 96.0, 21.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/help-layer/help-dialog/body/help-list/help-9/label role=text key=Some("label") text=Some("Next row") rect=[524.0, 381.5, 448.0, 21.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/help-layer/help-dialog/body/help-list/help-10 role=group key=Some("help-10") text=None rect=[416.0, 406.5, 448.0, 21.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/help-layer/help-dialog/body/help-list/help-10/#0 role=text key=None text=Some("k") rect=[416.0, 406.5, 96.0, 21.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/help-layer/help-dialog/body/help-list/help-10/label role=text key=Some("label") text=Some("Previous row") rect=[524.0, 406.5, 448.0, 21.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/help-layer/help-dialog/body/help-list/help-11 role=group key=Some("help-11") text=None rect=[416.0, 431.5, 448.0, 21.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/help-layer/help-dialog/body/help-list/help-11/#0 role=text key=None text=Some("gg") rect=[416.0, 431.5, 96.0, 21.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/help-layer/help-dialog/body/help-list/help-11/label role=text key=Some("label") text=Some("First row") rect=[524.0, 431.5, 448.0, 21.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/help-layer/help-dialog/body/help-list/help-12 role=group key=Some("help-12") text=None rect=[416.0, 456.5, 448.0, 21.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/help-layer/help-dialog/body/help-list/help-12/#0 role=text key=None text=Some("Shift+G") rect=[416.0, 456.5, 96.0, 21.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/help-layer/help-dialog/body/help-list/help-12/label role=text key=Some("label") text=Some("Last row") rect=[524.0, 456.5, 448.0, 21.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/help-layer/help-dialog/body/help-list/help-13 role=group key=Some("help-13") text=None rect=[416.0, 481.5, 448.0, 21.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/help-layer/help-dialog/body/help-list/help-13/#0 role=text key=None text=Some("Enter") rect=[416.0, 481.5, 96.0, 21.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/help-layer/help-dialog/body/help-list/help-13/label role=text key=Some("label") text=Some("Edit the selected row") rect=[524.0, 481.5, 448.0, 21.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/help-layer/help-dialog/body/help-list/help-14 role=group key=Some("help-14") text=None rect=[416.0, 506.5, 448.0, 21.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/help-layer/help-dialog/body/help-list/help-14/#0 role=text key=None text=Some("e") rect=[416.0, 506.5, 96.0, 21.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/help-layer/help-dialog/body/help-list/help-14/label role=text key=Some("label") text=Some("Edit the selected row") rect=[524.0, 506.5, 448.0, 21.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/help-layer/help-dialog/body/help-list/help-15 role=group key=Some("help-15") text=None rect=[416.0, 531.5, 448.0, 21.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/help-layer/help-dialog/body/help-list/help-15/#0 role=text key=None text=Some("n") rect=[416.0, 531.5, 96.0, 21.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/help-layer/help-dialog/body/help-list/help-15/label role=text key=Some("label") text=Some("New") rect=[524.0, 531.5, 448.0, 21.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/help-layer/help-dialog/body/help-list/help-16 role=group key=Some("help-16") text=None rect=[416.0, 556.5, 448.0, 21.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/help-layer/help-dialog/body/help-list/help-16/#0 role=text key=None text=Some("dd") rect=[416.0, 556.5, 96.0, 21.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/help-layer/help-dialog/body/help-list/help-16/label role=text key=Some("label") text=Some("Delete the selected row") rect=[524.0, 556.5, 448.0, 21.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/help-layer/help-dialog/body/help-list/help-17 role=group key=Some("help-17") text=None rect=[416.0, 581.5, 448.0, 21.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/help-layer/help-dialog/body/help-list/help-17/#0 role=text key=None text=Some("/") rect=[416.0, 581.5, 96.0, 21.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/help-layer/help-dialog/body/help-list/help-17/label role=text key=Some("label") text=Some("Search the list") rect=[524.0, 581.5, 448.0, 21.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/help-layer/help-dialog/body/help-list/help-scope-18 role=text key=Some("help-scope-18") text=Some("This screen") rect=[416.0, 614.5, 448.0, 20.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/help-layer/help-dialog/body/help-list/help-18 role=group key=Some("help-18") text=None rect=[416.0, 638.5, 448.0, 21.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/help-layer/help-dialog/body/help-list/help-18/#0 role=text key=None text=Some("p") rect=[416.0, 638.5, 96.0, 21.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/help-layer/help-dialog/body/help-list/help-18/label role=text key=Some("label") text=Some("Edit the selected agency's leave policy") rect=[524.0, 638.5, 448.0, 21.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/help-layer/help-dialog/body/help-list/help-scope-19 role=text key=Some("help-scope-19") text=Some("Dialogs") rect=[416.0, 671.5, 448.0, 20.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/help-layer/help-dialog/body/help-list/help-19 role=group key=Some("help-19") text=None rect=[416.0, 695.5, 448.0, 21.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/help-layer/help-dialog/body/help-list/help-19/#0 role=text key=None text=Some("y") rect=[416.0, 695.5, 96.0, 21.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/help-layer/help-dialog/body/help-list/help-19/label role=text key=Some("label") text=Some("Confirm") rect=[524.0, 695.5, 448.0, 21.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/help-layer/help-dialog/body/help-list/help-20 role=group key=Some("help-20") text=None rect=[416.0, 720.5, 448.0, 21.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/help-layer/help-dialog/body/help-list/help-20/#0 role=text key=None text=Some("Esc") rect=[416.0, 720.5, 96.0, 21.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/help-layer/help-dialog/body/help-list/help-20/label role=text key=Some("label") text=Some("Cancel") rect=[524.0, 720.5, 448.0, 21.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
