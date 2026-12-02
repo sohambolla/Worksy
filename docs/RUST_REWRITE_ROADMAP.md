@@ -1,0 +1,284 @@
+# Worksy Rust Rewrite Roadmap (Rune UI)
+
+## Goal
+
+Replace the Windows Electron desktop app (React/Vite frontend + NestJS/sql.js backend) with a single
+native Rust binary using [Rune](https://github.com/anomalyco/rune), pinned to `dev` @
+`e3e98b7d72e963ada34c47f5640b8115ba0d5866`.
+
+Targets:
+
+- Native Linux binary for Arch Linux / Omarchy (Hyprland, Wayland) first. Windows/macOS stay possible through Rune but are not in scope.
+- One process: no Node.js, no Electron, no webview, no local HTTP server.
+- Lower memory use and faster startup than Electron.
+- Open existing Windows data (`%APPDATA%\Worksy\worksy.sqlite`) without data loss.
+- Keep all current business behavior: attendance, paid-leave ledger, leave balances, flags, exports.
+
+Scope (decided 2026-12-01): admin-only desktop app. Mobile is not used, so the employee portal,
+mobile app, HTTP API and hosted Postgres API are all out of scope. No new features.
+
+## Current system map
+
+| Area | Location | Responsibility |
+|---|---|---|
+| Desktop shell | `web/electron/main.cjs` | spawns backend on `127.0.0.1`, opens window, backs up DB on start (keeps 10) |
+| Frontend | `web/src` (React/Vite) | admin + employee UI |
+| Backend/API | `backend/src` (NestJS, 47 routes) | auth, agencies, employees, attendance, leaves, flags, exports |
+| Shared types | `shared/types.ts` | DTOs and string-union enums |
+| Desktop data | `%APPDATA%\Worksy\worksy.sqlite` (sql.js, `synchronize: true`) | all desktop state |
+| Server data | Postgres via `backend/src/migrations/1793577600000-initial-production-schema.ts` | production API state |
+| Mobile | `mobile/` (git submodule, Expo) | not used; out of scope |
+
+Domain modules to port (line counts show where the risk is):
+
+- `backend/src/attendance` (~500 lines) — marking, deletion, history, summaries, paid-leave reconciliation
+- `backend/src/leave` (~660 lines) — balances, projections, adjustments, opening-balance import
+- `backend/src/export` (~240 lines) — Excel reports (exceljs)
+- `backend/src/employee` — CRUD, Excel import/template, username generation, photo validation (base64 data URL ≤ 100 KB, or URL)
+- `backend/src/agency` — CRUD, leave policy
+- `backend/src/flag` — attendance flags
+- `backend/src/auth` — admin login, password change, profile (employee logins are mobile-only, so not ported)
+- `backend/src/seed` — admin bootstrap (`admin/admin`, forced password change)
+
+## New requirements (beyond parity)
+
+Full detail is in GitHub issue #1.
+
+- **Monthly report columns:** Total Days, Present (includes on-site), Half Day, Weekly Off, Paid Leave, Comp Off, Holiday, Absent, Payable Days.
+  - Payable = Total − Absent.
+  - Absent = loss-of-pay days: absences, the uncovered 0.5 of each half day, PL or comp-off days taken beyond the balance, and unmarked working days.
+- **Paid leave over balance** is no longer rejected. It is saved but counted as loss of pay.
+- **Weekly offs** are automatic: Sundays plus the 2nd and 4th Saturdays (banking calendar). The 1st, 3rd and 5th Saturdays are working days.
+- **Holidays** are stored in a table, seeded from the current 2026 list, and editable. An employee's attendance record overrides the calendar.
+- **Comp-off ledger:** credits are manual. A comp-off day is paid while there is balance, and is loss of pay after that.
+- **UI:** previous/next day and month navigation with keyboard shortcuts. The monthly grid has a frozen date row and frozen name columns.
+- **Exports** can be scoped to all employees, selected agencies, selected employees or one individual.
+- **Leave carry-forward** is set per agency policy. A month rule (carry or lapse at month end, optional cap) and a year rule (carry or lapse, optional cap) are set separately. Lapsed days are recorded as `LAPSE` ledger entries, and existing policies keep today's behaviour.
+
+## Key corrections to the earlier draft
+
+1. **The desktop schema is not the migration file.** Desktop mode uses TypeORM `sqljs` with
+   `synchronize: true` (`backend/src/app.module.ts`), so the SQLite schema is generated from
+   `backend/src/entities/*.ts`. The migration file is Postgres DDL (`SERIAL`, `timestamp`, `now()`) and
+   is only used by the hosted API. Source of truth for Rust = `sqlite3 worksy.sqlite .schema` from a
+   real Windows DB.
+2. **No JWT in a native single-process app.** There is no network boundary. Use an in-memory
+   `Session { user_id }` and allow only `ADMIN` users to log in. Keep bcrypt to verify existing hashes.
+   Employee `users` rows are kept untouched in the DB.
+3. **"Importer" is mostly a file copy.** The old file is plain SQLite. Since the Rust app uses the
+   same schema, migration = copy + verify + apply any new Rust migrations. No row-by-row copy, no
+   `sqlite_sequence` rewrite.
+4. **Rune patch list was incomplete.** Rune's root `Cargo.toml` also patches `accesskit_unix`
+   (Linux accessibility). Copy the patch block from the pinned rev, not from the README.
+5. **Fewer crates.** Seven crates is too many for a small attendance app. Two are enough (below).
+6. **No mobile, no employee portal.** Mobile is unused, so the desktop app is admin-only and needs no server.
+
+## Architecture
+
+```text
+worksy-rs/
+  Cargo.toml            # workspace + Rune [patch.crates-io]
+  crates/
+    worksy-core/        # domain rules, SQLite repo (rusqlite), xlsx import/export, migrate. No UI.
+    worksy/             # binary: Rune UI + CLI subcommands (migrate, backup, doctor)
+  migrations/           # 0001_baseline.sql = frozen schema from a real Windows DB
+  packaging/            # PKGBUILD, .desktop, icon
+```
+
+Split `worksy-core` further only when a second consumer appears (for example an Axum server).
+
+### Rune dependency pin
+
+Cargo does not apply a dependency's `[patch]`, so the workspace root must repeat Rune's patches at
+the same rev. Copy the list from the pinned `Cargo.toml` (`[patch.crates-io]`), mapping each `path =
+"vendor/x"` to the git rev:
+
+```toml
+[workspace.dependencies]
+rune = { git = "https://github.com/anomalyco/rune", rev = "e3e98b7d72e963ada34c47f5640b8115ba0d5866" }
+rune-kit = { git = "https://github.com/anomalyco/rune", rev = "e3e98b7d72e963ada34c47f5640b8115ba0d5866" }
+
+[patch.crates-io]
+winit = { git = "https://github.com/anomalyco/rune", rev = "e3e98b7d72e963ada34c47f5640b8115ba0d5866" }
+sctk-adwaita = { git = "https://github.com/anomalyco/rune", rev = "e3e98b7d72e963ada34c47f5640b8115ba0d5866" }
+parley_engine = { git = "https://github.com/anomalyco/rune", rev = "e3e98b7d72e963ada34c47f5640b8115ba0d5866" }
+wgpu-hal = { git = "https://github.com/anomalyco/rune", rev = "e3e98b7d72e963ada34c47f5640b8115ba0d5866" }
+naga = { git = "https://github.com/anomalyco/rune", rev = "e3e98b7d72e963ada34c47f5640b8115ba0d5866" }
+accesskit_windows = { git = "https://github.com/anomalyco/rune", rev = "e3e98b7d72e963ada34c47f5640b8115ba0d5866" }
+accesskit_macos = { git = "https://github.com/anomalyco/rune", rev = "e3e98b7d72e963ada34c47f5640b8115ba0d5866" }
+accesskit_atspi_common = { git = "https://github.com/anomalyco/rune", rev = "e3e98b7d72e963ada34c47f5640b8115ba0d5866" }
+accesskit_unix = { git = "https://github.com/anomalyco/rune", rev = "e3e98b7d72e963ada34c47f5640b8115ba0d5866" }
+```
+
+Notes:
+
+- Rune is pre-release (`0.0.1`, MIT). On crates.io it ships as `rune-ui` (lib name `rune`). The
+  crates.io crate called `rune` is an unrelated scripting language, so always use the git dependency.
+- Use Rune's `scripts/check_rune_pins.py` in CI so every Rune line keeps the same rev.
+- Upstream does not take PRs; bugs go in as issues. Budget for working around gaps locally.
+- Linux rendering is wgpu over **Vulkan**. Target machines need a working Vulkan driver (`vulkan-radeon`, `vulkan-intel` or `nvidia-utils`).
+
+### Other crates
+
+- `rusqlite` (feature `bundled`) — sync is fine for a desktop app
+- `bcrypt` — verify existing hashes unchanged
+- `calamine` (read xlsx) + `rust_xlsxwriter` (write xlsx)
+- `chrono`, `serde`, `anyhow`/`thiserror`, `tracing`
+- `clap` for the CLI subcommands
+
+Dropped: `jsonwebtoken`, `tokio`, `uuid` (PKs are integer autoincrement), `sqlx`.
+
+## Data strategy
+
+### Baseline schema
+
+1. Get a real `worksy.sqlite` from Windows (see steps below).
+2. Dump it with `sqlite3 worksy.sqlite .schema` and commit it as `migrations/0001_baseline.sql`.
+3. Record a schema fingerprint (normalized `sqlite_master` SQL hash). On open, the Rust app
+   refuses any DB whose fingerprint matches no known version.
+4. Track Rust migrations in `PRAGMA user_version`. Baseline = 1.
+
+Things to check in the dump: TypeORM's sqlite date/time text formats, booleans stored as `0/1`,
+string enums stored as `varchar`, and float columns (leave balances). Rust types must round-trip
+these exactly. Golden tests read and write each one.
+
+Tables (9): `users`, `agencies`, `agency_leave_policies`, `employees`, `attendance_records`,
+`attendance_history`, `leave_transactions`, `attendance_flags`, `attendance_report_approvals`.
+
+### `worksy migrate`
+
+```bash
+worksy migrate --from /path/to/Worksy/worksy.sqlite   # or --data-dir /path/to/Worksy
+```
+
+1. Find the source. Defaults: `$WORKSY_DATA_DIR`, then `$XDG_DATA_HOME/worksy` (`~/.local/share/worksy`).
+2. Run `PRAGMA integrity_check` and `PRAGMA foreign_key_check` on the source. Abort on failure.
+3. Check the schema fingerprint is the known baseline.
+4. Refuse if the target DB exists, unless `--force`. With `--force`, back up the target first.
+5. Copy the file with `VACUUM INTO` (consistent copy, never touches the source).
+6. Apply pending Rust migrations in one transaction.
+7. Print row counts per table and re-run the integrity and FK checks.
+8. Copy `backups/` across if present.
+
+The first-run screen in the UI calls the same function.
+
+### Runtime
+
+- Data dir `~/.local/share/worksy/` (mode `0700`): `worksy.sqlite`, `backups/`, `logs/`.
+- `PRAGMA journal_mode=WAL`, `foreign_keys=ON`.
+- Back up on start, keep 10 (same as Electron).
+- Attendance marking and paid-leave reconciliation each run in one transaction.
+
+### Windows → Linux steps
+
+1. **Close Worksy on Windows first.** sql.js keeps the DB in memory and rewrites the whole file on save, so a copy made while it runs may be stale or partial.
+2. Copy `%APPDATA%\Worksy` (at least `worksy.sqlite`, ideally `backups/` too).
+3. Move it to Linux (USB, scp, shared folder).
+4. Run `worksy migrate --data-dir /path/to/copied/Worksy`.
+5. Start the app, log in as admin, check the row counts against the old app.
+
+## Phases
+
+Built as vertical slices: each phase ends with something usable on real data.
+
+### Phase 0 — Spike and oracle (1 week)
+
+- Hello-world Rune window on Omarchy (Hyprland). Check: Wayland window, HiDPI, keyboard input,
+  text field, scrolling list, headless `--snap`/`--tree` output.
+- Check which `rune-kit` widgets exist: table/grid, date picker, modal, toast, file dialog
+  (XDG portal), dropdown. List what has to be built by hand. **Go/no-go on Rune here.**
+- Get a real Windows DB. Commit an anonymized copy as a test fixture.
+- Run the Jest specs. Save their inputs/outputs as JSON golden files for the Rust tests:
+  `attendance.service.spec.ts`, `leave.service.spec.ts`, `employee.service.spec.ts`, `seed.service.spec.ts`.
+- Feature inventory of the admin screens in `web/src` (one row per user action). Skip employee-portal screens.
+
+### Phase 1 — Data foundation (1–2 weeks)
+
+- Workspace, CI (`fmt`, `clippy -D warnings`, `test`, Rune pin check).
+- `0001_baseline.sql`, fingerprint check, `user_version` migrations.
+- `worksy migrate`, `worksy backup`, `worksy doctor` (integrity + FK + fingerprint).
+- Read models for every table. Test: fixture DB loads, all rows round-trip unchanged.
+
+Done when: the real Windows DB migrates on Linux and `doctor` passes.
+
+### Phase 2 — Domain core (2–3 weeks)
+
+Port in risk order, each with golden tests from Phase 0:
+
+1. Paid-leave reconciliation and attendance marking rules (highest risk)
+2. Leave balances, projections, accrual and carry-forward, adjustments
+3. Attendance flags
+4. Employee username generation, photo and date validation
+5. Auth: bcrypt verify, admin seed, password change, admin-only login
+
+Done when: every Jest golden case passes in Rust.
+
+### Phase 3 — UI shell (2 weeks)
+
+- One `App` state struct, routes as an enum. Split per feature only if it gets hard to follow.
+- Login, forced password change, admin shell with sidebar.
+- Shared parts: table, date picker, modal, toast, confirm dialog.
+- Light/dark from the system setting (Rune reads it over D-Bus). Following the Omarchy theme is optional, later.
+- `Ctrl+K` search.
+
+Done when: login → admin shell → logout works on the real DB, with headless tree snapshots in CI.
+
+### Phase 4 — Feature screens (4–5 weeks)
+
+In order of daily use:
+
+0. Calendar: weekly-off rule + holidays table/screen
+1. Attendance by date (mark, delete, history, day navigation)
+2. Employees (CRUD, photo)
+3. Leave management, balances, opening-balance import
+4. Monthly grid (frozen panes) + pay calculation, dashboard, comp-off ledger
+5. Agencies and leave policy
+6. Flag review (report approvals: table kept, no UI — unused in current app)
+
+Done when: each screen matches the old app on the same DB (manual checklist below).
+
+### Phase 5 — Excel (1–2 weeks)
+
+- Employee import and opening-balance import (calamine) using the existing `Employee-Import-Template.xlsx` as a fixture.
+- Template generation and every export (rust_xlsxwriter), with export scope (all, agencies, employees, individual) and the new attendance columns.
+- Native file dialogs through the XDG portal (`xdg-desktop-portal-hyprland`/`-gtk` on Omarchy).
+
+Done when: old templates parse, and exports open in LibreOffice and Excel with the same columns as the old exports.
+
+### Phase 6 — Packaging and cutover (1 week)
+
+- Release build (`lto = "thin"`, `strip = true`).
+- `PKGBUILD` that installs to `/usr/bin/worksy`, plus a `.desktop` file and icon, so it shows in the Omarchy launcher.
+- Hyprland: check tiling and floating, and decide whether to turn off Rune's client-side title bar (default feature `wayland-csd-title`), since Omarchy draws no decorations.
+- Mark Electron as legacy.
+
+Rough total: **12–16 weeks** for one developer.
+
+## Testing
+
+- Golden tests: Jest inputs/outputs replayed against `worksy-core`.
+- DB tests: fixture DB → migrate → round-trip → `doctor`.
+- UI: Rune headless `--tree` snapshots for key screens. Use `--snap` PNGs only for manual review, since pixel output can differ between GPUs.
+- Manual checklist on the real DB: admin login and password change, create agency and policy,
+  create and import employees, mark attendance, paid-leave deduction, leave balances, flags, every export.
+
+## Risks
+
+| Risk | Mitigation |
+|---|---|
+| Rune is pre-release, no upstream PRs | Pin rev, spike first (Phase 0 go/no-go), keep UI code thin |
+| Missing Rune widgets (date picker, table) | Find gaps in Phase 0 and budget time |
+| Schema mismatch with sql.js DB | Baseline from a real DB dump, fingerprint check, round-trip tests |
+| Business logic regressions | Golden tests from Jest before porting |
+| Vulkan missing on target machine | Note in install docs and `worksy doctor` |
+| Data loss in migration | Source is read-only, `VACUUM INTO`, refuse overwrite, back up |
+
+## Open decisions
+
+- **Rune go/no-go:** after the Phase 0 spike.
+- **Unused backend code:** once cut over, `backend/`, `web/`, `mobile/`, the APKs and `cloudflared.exe` can leave this repo.
+
+## Next steps
+
+1. Phase 0 spike on Omarchy.
+2. Copy a real `worksy.sqlite` from Windows (app closed) and dump its schema.
