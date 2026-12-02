@@ -19,3 +19,17 @@ web/.env.*
 backend/worksy.sqlite
 backend/worksy.sqlite-*
 *.sqlite-journal
+
+# Raw production DB copies for the oracle fixture (never commit)
+oracle/raw/
+/worksy.sqlite
+/worksy.sqlite-*
+
+# Build outputs and binaries (mobile is unused; APKs and tools stay out of git)
+*.apk
+*.apk.zip
+apk-contents/
+cloudflared.exe
+
+# Rust
+target/
