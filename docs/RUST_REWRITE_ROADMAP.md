@@ -174,6 +174,9 @@ The first-run screen in the UI calls the same function.
 
 ### Windows → Linux steps
 
+The admin-facing version, with package install and Vulkan drivers, is
+[`worksy-rs/packaging/INSTALL.md`](../worksy-rs/packaging/INSTALL.md).
+
 1. **Close Worksy on Windows first.** sql.js keeps the DB in memory and rewrites the whole file on save, so a copy made while it runs may be stale or partial.
 2. Copy `%APPDATA%\Worksy` (at least `worksy.sqlite`, ideally `backups/` too).
 3. Move it to Linux (USB, scp, shared folder).

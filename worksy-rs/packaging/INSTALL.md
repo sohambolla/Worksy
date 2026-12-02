@@ -69,7 +69,14 @@ Worksy also backs up its database every time it starts.
 
 ## Hyprland
 
-The window's Wayland app id (Hyprland `class`) is `worksy`. Worksy draws no title bar of its own,
-the same as other native apps under Hyprland.
+The window's Wayland app id (Hyprland `class`) is `worksy`, and the desktop entry's
+`StartupWMClass` matches it. Worksy is built without Rune's client-side title bar
+(`wayland-csd-title` off), so it looks like other native apps: tiled or floating, the window shows
+only Hyprland's border, no title bar.
 
-HYPRLAND_NOTES
+No window rule is needed. If you want Worksy to always open floating at its default size, add this
+to `~/.config/hypr/hyprland.lua` (Omarchy, Hyprland 0.56 Lua config):
+
+```lua
+o.window("^worksy$", { float = true, center = true, size = { 1280, 800 } })
+```
