@@ -249,11 +249,20 @@ Every key goes through the one keymap in `crates/worksy/src/keymap.rs` (`App::on
 
 1. **Pick the bindings.** A list screen takes the shared `LIST` table (j/k, gg/G, Enter/e, n, dd) and `FILTER` (`/`) if it has a search field. A grid adds `GRID` (h/l). A time view adds Shift+H/L and `t`, as the holiday screen does for years. Other actions go in a screen table: `bind(&["p"], "Edit the selected agency's leave policy", Screen, Cmd::Policy)`. Add a `Cmd` variant when no existing one fits.
 2. **Register them** in `keymap::screen_keys` for the screen's route. Shell screens include `SHELL`, so Shift+J/K and Ctrl+K keep working.
-3. **Handle the commands.** Keep a `keymap::Cursor` in the screen's state and call `cursor.step(cmd, rows, cols)` for the moves. Use `cursor.pick(&items)` for the selected row and `cursor.on(i, len)` to highlight it. Send the rest from `keymap::run` to a `State::<screen>_key(cmd, tx)` method. Deletes call the screen's `ask_delete_*` so they go through the shared confirm dialog. `n` and edit focus their first field with `tx.focus(key, true)`, so the form opens in insert mode.
+3. **Handle the commands.** Keep a `keymap::Cursor` in the screen's state and call `cursor.step(cmd, rows, cols)` for the moves. Use `cursor.pick(&items)` for the selected row, pass `cursor.row` to the screen's `DataTable::selection` to highlight it, and after a move call `tx.scroll_into_view_in(<table key>, <row id>)` so the row scrolls into view. Send the rest from `keymap::run` to a `State::<screen>_key(cmd, tx)` method. Deletes call the screen's `ask_delete_*` so they go through the shared confirm dialog. `n` and edit focus their first field with `tx.focus(key, true)`, so the form opens in insert mode.
 4. **Esc.** If the screen has a form, close it in `keymap::escape`. The first Esc leaves the text field, and the second closes the form.
 5. **Tests.** Add the screen to `every_screen` in `main.rs`. The clash test and the `?` overlay test then cover it. Add a short flow test that presses the new keys.
 
 Text fields are insert mode: only Ctrl chords and Esc reach the keymap there. The zoom keys (`ZOOM`: Ctrl+=, Ctrl++, Ctrl+-, Ctrl+0) are global and stay on over dialogs too. Sequences time out after `SEQUENCE_SECONDS` (1 s), and the waiting key shows next to the brand in the sidebar.
+
+#### List screens
+
+Every list of records is a `DataTable` inside a `Panel` (`crates/worksy/src/widgets.rs`). No hand-built row layouts.
+
+- **Panel** (`widgets::panel`): a section title, its row count, an optional toolbar on the right (`widgets::search`, a filter `Select`, the primary button) and a thin border. Each list on a page gets its own panel, so two lists never blur together.
+- **DataTable** (on rune-kit's `Table`): `DataTable::new(key, (get, get_mut), len, row_id)`, then `.column(id, title, width, align)` (width 0 shares the free width; numbers and dates take `Align::End` and `Cell::mono()` for tabular digits), `.cells(...)`, `.actions(width, ...)` for the fixed actions column of `widgets::row_button` ghost buttons, `.selection(cursor.row, pick)` for the keymap's row, and `.empty(note)`. It draws the header row, 1 px row dividers and a bordered container; past 12 rows it scrolls under a sticky header, and too-narrow windows scroll it sideways. Keep a `TableState` for each table in the screen's state.
+- **Theme tokens** (`widgets::tokens`): border, divider, header background and selected row, set for light and dark. `widgets::kit` puts them into the kit, so fields, selects and checkboxes show their edges and fields get a 2 px focus ring.
+- Keep it minimal: thin dividers, no zebra striping, no shadows. Check new screens in both themes at 100% and 200% zoom.
 
 ### Phase 5 — Excel (1–2 weeks)
 

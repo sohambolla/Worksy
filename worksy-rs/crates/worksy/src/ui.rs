@@ -4,15 +4,19 @@ use std::path::PathBuf;
 use std::sync::mpsc;
 use std::time::Duration;
 
-use rune::{Cx, El, FileDialogOptions, FileDialogResult, ScrollSpec, TextEdit, Tx, col, row, text};
-use rune_kit::{Button, ButtonVariant, Field, Kit, Sidebar, SidebarRow, Spinner, TextInput};
+use rune::{
+    Align, Cx, El, FileDialogOptions, FileDialogResult, ScrollSpec, TextEdit, Tx, col, row, text,
+};
+use rune_kit::{
+    Button, ButtonVariant, Cell, Field, Kit, Sidebar, SidebarRow, Spinner, TableState, TextInput,
+};
 use worksy_core::{DB_FILE, Db, MigrateReport, Profile, Session, Settings};
 
 use crate::agencies;
 use crate::employees;
 use crate::holidays::{self, Holidays};
 use crate::keymap::{self, Overlay, Pending};
-use crate::widgets::{self, Confirm, Toast};
+use crate::widgets::{self, Confirm, DataTable, Toast};
 
 /// Shell sections, one per feature area of spec #1, in sidebar order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -122,6 +126,8 @@ pub struct State {
     pub images: Option<rune::ImageCache>,
     /// The first-run import, once started.
     pub import: Option<Import>,
+    /// The imported row counts' table.
+    pub counts: TableState,
     /// Why the database was refused, on [`Route::Refused`].
     pub refused: Option<String>,
     /// The open help or search overlay.
@@ -162,6 +168,7 @@ impl State {
             employees: employees::Page::default(),
             images: None,
             import: None,
+            counts: TableState::default(),
             refused: None,
             overlay: None,
             pending: None,
@@ -399,7 +406,7 @@ const PAGE_MIN: (f32, f32) = (488.0, 480.0);
 pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     // Rune's page zoom: text, spacing, icons and hit areas scale together.
     cx.zoom(f32::from(s.settings.zoom) / 100.0);
-    let k = Kit::neutral(cx.system_dark());
+    let k = widgets::kit(cx.system_dark());
     let mut layer = Vec::new();
     let body = match s.route {
         Route::FirstRun => first_run(s, &k),
@@ -545,21 +552,28 @@ fn first_run(s: &State, k: &Kit) -> El {
                     report.backups_copied
                 ),
             ));
-            let mut counts = col().key("row-counts").w_full().gap(4.0);
-            for (table, n) in &report.row_counts {
-                counts = counts.child(
-                    row()
-                        .key(format!("count-{table}"))
-                        .w_full()
-                        .child(
-                            text(table.to_string())
-                                .font(k.ty.body)
-                                .color(k.c.text_muted)
-                                .grow(1.0),
-                        )
-                        .child(text(n.to_string()).font(k.ty.body).color(k.c.text_base)),
-                );
+            fn counts(s: &State) -> &[(&'static str, i64)] {
+                match &s.import {
+                    Some(Import::Done(r)) => &r.row_counts,
+                    _ => &[],
+                }
             }
+            let counts = DataTable::new(
+                "row-counts",
+                (|s| &s.counts, |s| &mut s.counts),
+                |s| counts(s).len(),
+                |s, i| format!("count-{}", counts(s)[i].0),
+            )
+            .column("table", "Table", 0.0, Align::Start)
+            .column("rows", "Rows", 90.0, Align::End)
+            .cells(|s, i, col| {
+                let (table, n) = counts(s)[i];
+                match col {
+                    "table" => Cell::text(table),
+                    _ => Cell::text(n.to_string()).mono(),
+                }
+            })
+            .build(s, k);
             children.push(counts);
             children.push(
                 Button::new("Continue to sign in")

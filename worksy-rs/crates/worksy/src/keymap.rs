@@ -267,11 +267,6 @@ impl Cursor {
     pub fn pick<'a, T>(&self, items: &'a [T]) -> Option<&'a T> {
         items.get(self.row.min(items.len().saturating_sub(1)))
     }
-
-    /// Whether row `i` of `len` is the selected one.
-    pub fn on(&self, i: usize, len: usize) -> bool {
-        i == self.row.min(len.saturating_sub(1))
-    }
 }
 
 /// The name a key goes by in [`Binding::keys`], or `None` for keys the keymap never binds.
@@ -532,7 +527,6 @@ pub(crate) mod tests {
         // The list shrank under the cursor.
         let c = Cursor { row: 9, col: 0 };
         assert_eq!(c.pick(&[1, 2]), Some(&2));
-        assert!(c.on(1, 2));
         assert_eq!(c.pick::<i32>(&[]), None);
     }
 

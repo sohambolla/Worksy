@@ -1,12 +1,14 @@
 //! The holiday screen: holidays by year; add, rename, move and remove.
 
-use rune::{El, ScrollSpec, TextEdit, Tx, col, row, text};
-use rune_kit::{Badge, BadgeVariant, Button, ButtonVariant, Checkbox, Field, Kit, TextInput};
+use rune::{Align, El, ScrollSpec, TextEdit, Tx, col, row};
+use rune_kit::{
+    Button, ButtonVariant, Cell, Checkbox, Field, Kit, SegmentedControl, TableState, TextInput,
+};
 use worksy_core::models::{Date, Holiday, HolidayKind};
 
 use crate::keymap::{Cmd, Cursor};
 use crate::ui::{Action, State, error_line, heading, muted};
-use crate::widgets::{Confirm, Toast};
+use crate::widgets::{Confirm, DataTable, Toast, panel, row_button};
 
 /// The holiday screen's state.
 #[derive(Default)]
@@ -20,6 +22,7 @@ pub struct Holidays {
     pub optional: bool,
     /// The selected holiday, for the list keys.
     pub cursor: Cursor,
+    pub table: TableState,
 }
 
 impl State {
@@ -40,6 +43,10 @@ impl State {
         self.holidays.name = TextEdit::new(h.name.clone());
         self.holidays.optional = h.kind == HolidayKind::Optional;
         self.holidays.editing = Some(id);
+        // The row being edited is the selected one.
+        if let Some(i) = self.holidays.list.iter().position(|h| h.id == id) {
+            self.holidays.cursor.row = i;
+        }
         self.form_error = None;
     }
 
@@ -100,6 +107,9 @@ impl State {
     pub fn holiday_key(&mut self, cmd: Cmd, tx: &mut Tx) {
         let h = &mut self.holidays;
         if h.cursor.step(cmd, h.list.len(), 1) {
+            if let Some(x) = h.cursor.pick(&h.list) {
+                tx.scroll_into_view_in("holiday-table", format!("holiday-{}", x.id));
+            }
             return;
         }
         let year = h.year;
@@ -135,32 +145,20 @@ impl State {
     }
 }
 
+/// The year switcher: last year, this one and next, as a segmented control.
 fn year_bar(s: &State, k: &Kit) -> El {
     let year = s.holidays.year;
-    row()
+    let labels = [year - 1, year, year + 1].map(|y| y.to_string());
+    SegmentedControl::new(&labels, Some(1))
+        .label("Year")
+        .fit()
+        .on_pick(move |s: &mut State, i: usize, _: &mut Tx| {
+            if i != 1 {
+                s.show_holidays(year + i as i32 - 1);
+            }
+        })
+        .build(k)
         .key("year-bar")
-        .gap(8.0)
-        .items_center()
-        .child(
-            Button::new(format!("‹ {}", year - 1))
-                .variant(ButtonVariant::Ghost)
-                .on_press(move |s: &mut State| s.show_holidays(year - 1))
-                .build(k)
-                .key("year-prev"),
-        )
-        .child(
-            text(year.to_string())
-                .key("year")
-                .font(k.ty.ui_medium)
-                .color(k.c.text_base),
-        )
-        .child(
-            Button::new(format!("{} ›", year + 1))
-                .variant(ButtonVariant::Ghost)
-                .on_press(move |s: &mut State| s.show_holidays(year + 1))
-                .build(k)
-                .key("year-next"),
-        )
 }
 
 fn form(s: &State, k: &Kit) -> El {
@@ -242,70 +240,52 @@ fn form(s: &State, k: &Kit) -> El {
     form
 }
 
-fn holiday_row(h: &Holiday, editing: bool, selected: bool, k: &Kit) -> El {
-    let id = h.id;
-    let (kind, variant) = match h.kind {
-        HolidayKind::Standard => ("Holiday", BadgeVariant::Accent),
-        HolidayKind::Optional => ("Optional", BadgeVariant::Subtle),
-    };
-    let cell = |t: String, w: f32| text(t).font(k.ty.body).color(k.c.text_base).w(w);
-    let mut r = row()
-        .key(format!("holiday-{id}"))
-        .w_full()
-        .gap(12.0)
-        .py(4.0)
-        .items_center()
-        .child(cell(h.date.to_string(), 96.0))
-        .child(cell(h.date.0.format("%a").to_string(), 36.0))
-        .child(
-            text(h.name.clone())
-                .font(k.ty.body)
-                .color(k.c.text_base)
-                .grow(1.0),
-        )
-        .child(Badge::new(kind).variant(variant).build(k))
-        .child(
-            Button::new("Edit")
-                .variant(ButtonVariant::Ghost)
-                .on_press(move |s: &mut State| s.edit_holiday(id))
-                .build(k)
-                .key("edit"),
-        )
-        .child(
-            Button::new("Remove")
-                .variant(ButtonVariant::Ghost)
-                .on_press(move |s: &mut State| s.ask_remove_holiday(id))
-                .build(k)
-                .key("remove"),
-        );
-    if editing {
-        r = r.fill(k.c.layer_02);
-    } else if selected {
-        r = r.fill(k.c.layer_01);
-    }
-    r
+fn holiday_table(s: &State, k: &Kit) -> El {
+    let h = &s.holidays;
+    DataTable::new(
+        "holiday-table",
+        (|s| &s.holidays.table, |s| &mut s.holidays.table),
+        |s| s.holidays.list.len(),
+        |s, i| format!("holiday-{}", s.holidays.list[i].id),
+    )
+    .column("date", "Date", 110.0, Align::End)
+    .column("day", "Day", 60.0, Align::Start)
+    .column("name", "Name", 0.0, Align::Start)
+    .column("kind", "Kind", 110.0, Align::Start)
+    .cells(|s, i, col| {
+        let h = &s.holidays.list[i];
+        match col {
+            "date" => Cell::text(h.date.to_string()).mono(),
+            "day" => Cell::text(h.date.0.format("%a").to_string()).muted(),
+            "name" => Cell::text(&h.name),
+            _ => Cell::text(match h.kind {
+                HolidayKind::Standard => "Holiday",
+                HolidayKind::Optional => "Optional",
+            }),
+        }
+    })
+    .actions(160.0, |s, i, k| {
+        let id = s.holidays.list[i].id;
+        vec![
+            row_button(k, "edit", "Edit", move |s| s.edit_holiday(id)),
+            row_button(k, "remove", "Remove", move |s| s.ask_remove_holiday(id)),
+        ]
+    })
+    .selection(h.cursor.row, |s, i| s.holidays.cursor.row = i)
+    .empty(format!("No holidays in {}.", h.year))
+    .build(s, k)
 }
 
 pub fn page(s: &State, k: &Kit) -> El {
     let h = &s.holidays;
-    let list = if h.list.is_empty() {
-        muted(k, "holiday-empty", format!("No holidays in {}.", h.year))
+    let form_title = if h.editing.is_some() {
+        "Edit holiday"
     } else {
-        col().key("holiday-rows").w_full().children(
-            h.list
-                .iter()
-                .enumerate()
-                .map(|(i, x)| {
-                    holiday_row(x, h.editing == Some(x.id), h.cursor.on(i, h.list.len()), k)
-                })
-                .collect::<Vec<_>>(),
-        )
+        "Add holiday"
     };
-    col()
+    let page = col()
         .key("holidays")
         .w_full()
-        .grow(1.0)
-        .min_h(0.0)
         .gap(16.0)
         .child(heading(k, "page-title", "Holidays & weekly offs"))
         .child(muted(
@@ -313,15 +293,20 @@ pub fn page(s: &State, k: &Kit) -> El {
             "holiday-rule",
             "Every Sunday and the 2nd and 4th Saturdays are weekly offs. Holidays are non-working days; optional holidays stay working days.",
         ))
-        .child(year_bar(s, k))
-        .child(form(s, k))
-        .child(
-            col()
-                .key("holiday-list")
-                .w_full()
-                .grow(1.0)
-                .min_h(0.0)
-                .scroll(ScrollSpec { stick_bottom: false })
-                .child(list),
-        )
+        .child(panel(k, "holiday-form-panel", form_title, None, Vec::new(), form(s, k)))
+        .child(panel(
+            k,
+            "holiday-panel",
+            format!("Holidays {}", h.year),
+            Some(h.list.len()),
+            vec![year_bar(s, k)],
+            holiday_table(s, k),
+        ));
+    col()
+        .key("holidays-scroll")
+        .w_full()
+        .h_full()
+        .min_h(0.0)
+        .scroll(ScrollSpec::default())
+        .child(page)
 }

@@ -1112,6 +1112,61 @@ mod tests {
     }
 
     #[test]
+    fn empty_table_snapshot() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut s = holiday_state(tmp.path());
+        s.show_holidays(2031);
+        assert!(s.holidays.list.is_empty());
+        assert_snapshot("holidays_empty", s);
+    }
+
+    /// j/k, G and gg move the highlighted row, scrolling it into the table's view; a click on
+    /// a row moves the keymap's selection too.
+    #[test]
+    fn table_selection_follows_keys_and_clicks() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut rt = runtime(holiday_state(tmp.path()));
+        let selected = Some(widgets::tokens(&widgets::kit(false)).selected);
+        let row = |rt: &mut Runtime<State>, i: usize| {
+            let id = read(rt, |s| s.holidays.list[i].id);
+            format!("holiday-{id}")
+        };
+        // The fill once its transition has run.
+        let fill = |rt: &mut Runtime<State>, key: &str, t: f64| {
+            rt.frame(t);
+            rt.elements()
+                .iter()
+                .find(|e| e.key.as_deref() == Some(key))
+                .map(|e| e.fill)
+        };
+
+        press(&mut rt, "j");
+        press(&mut rt, "j");
+        let (first, third) = (row(&mut rt, 0), row(&mut rt, 2));
+        assert_eq!(fill(&mut rt, &third, 1.0), selected);
+        assert_ne!(fill(&mut rt, &first, 1.0), selected);
+
+        // 25 rows, 12 in view: G scrolls the last one in under the header.
+        press(&mut rt, "G");
+        assert_eq!(read(&mut rt, |s| s.holidays.cursor.row), 24);
+        let last = row(&mut rt, 24);
+        assert_eq!(fill(&mut rt, &last, 2.0), selected);
+        rt.settle_all();
+        let table = rt.presented("holiday-table").unwrap().0;
+        let shown = rt.presented(&last).expect("last row mounted").0;
+        assert!(shown[1] >= table[1] && shown[1] + shown[3] <= table[1] + table[3] + 0.5);
+
+        press(&mut rt, "g");
+        press(&mut rt, "g");
+        rt.settle_all();
+        let second = row(&mut rt, 1);
+        click(&mut rt, &second, 3.0);
+        assert_eq!(read(&mut rt, |s| s.holidays.cursor.row), 1);
+        rt.pointer_move(0.0, 0.0);
+        assert_eq!(fill(&mut rt, &second, 4.0), selected);
+    }
+
+    #[test]
     fn shell_at_150_percent_snapshot() {
         let tmp = tempfile::tempdir().unwrap();
         let mut s = signed_in(tmp.path(), Section::Dashboard);

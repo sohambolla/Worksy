@@ -2,16 +2,16 @@
 //! the agency picker and photo. The rules live in core.
 
 use rune::{
-    El, FileDialogOptions, FileDialogResult, Image, ScrollSpec, SurfaceFit, TextEdit, Tx, col, el,
-    row, text,
+    Align, El, FileDialogOptions, FileDialogResult, Image, ScrollSpec, SurfaceFit, TextEdit, Tx,
+    col, el, row, text,
 };
-use rune_kit::{Button, ButtonVariant, Field, Kit, Select, TextInput};
+use rune_kit::{Button, ButtonVariant, Cell, Field, Kit, Select, TableState, TextInput};
 use worksy_core::models::Agency;
 use worksy_core::{EmployeeInput, ListedEmployee};
 
 use crate::keymap::{Cmd, Cursor};
 use crate::ui::{Action, State, error_line, heading, muted};
-use crate::widgets::{Confirm, Toast};
+use crate::widgets::{Confirm, DataTable, Toast, panel, row_button, search};
 
 /// The filter option for every agency.
 const ALL: &str = "All agencies";
@@ -47,6 +47,7 @@ pub struct Page {
     /// Who was created last and their username, until the next create.
     pub created: Option<String>,
     pub cursor: Cursor,
+    pub table: TableState,
 }
 
 impl Page {
@@ -206,6 +207,9 @@ impl State {
     pub fn employee_key(&mut self, cmd: Cmd, tx: &mut Tx) {
         let p = &mut self.employees;
         if p.cursor.step(cmd, p.list.len(), 1) {
+            if let Some(e) = p.cursor.pick(&p.list) {
+                tx.scroll_into_view_in("employee-table", format!("employee-{}", e.employee.id));
+            }
             return;
         }
         match cmd {
@@ -273,10 +277,6 @@ fn input(
         .build(k)
 }
 
-fn small(k: &Kit, t: impl Into<String>, w: f32) -> El {
-    text(t.into()).font(k.ty.body).color(k.c.text_base).w(w)
-}
-
 /// Opens or closes `which` drop-down.
 fn toggle(s: &mut State, which: Picker) {
     let p = &mut s.employees.picker;
@@ -299,36 +299,28 @@ pub fn page(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
             s.filter_employees(id);
         })
         .build(k, layer);
-    let mut page = col()
-        .key("employees")
-        .w_full()
-        .gap(16.0)
-        .child(heading(k, "page-title", "Employees"))
-        .child(
-            row()
-                .key("employee-toolbar")
-                .w_full()
-                .gap(8.0)
-                .items_center()
-                .child(
-                    TextInput::new(&p.query)
-                        .label("Search employees")
-                        .placeholder("Search name, email or phone")
-                        .width(Some(320.0))
-                        .on_edit(|s: &mut State| &mut s.employees.query)
-                        .on_change(|s: &mut State, _: &mut Tx| s.load_employees())
-                        .build(k)
-                        .key("employee-search"),
-                )
-                .child(filter)
-                .child(
-                    Button::new("Add employee")
-                        .variant(ButtonVariant::Contrast)
-                        .on_press(|s: &mut State| s.open_employee_form(None))
-                        .build(k)
-                        .key("add-employee"),
-                ),
-        );
+    let tools = vec![
+        search(
+            k,
+            "employee-search",
+            "Search name, email or phone",
+            &p.query,
+            |s| &mut s.employees.query,
+            State::load_employees,
+        ),
+        filter,
+        Button::new("Add employee")
+            .variant(ButtonVariant::Contrast)
+            .on_press(|s: &mut State| s.open_employee_form(None))
+            .build(k)
+            .key("add-employee"),
+    ];
+    let mut page =
+        col()
+            .key("employees")
+            .w_full()
+            .gap(16.0)
+            .child(heading(k, "page-title", "Employees"));
     if let Some(note) = &p.created {
         page = page.child(
             text(note.clone())
@@ -343,7 +335,14 @@ pub fn page(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
     if let Some(id) = p.form {
         page = page.child(form_panel(s, k, id, layer));
     }
-    page = page.child(list(s, k));
+    page = page.child(panel(
+        k,
+        "employee-panel",
+        "Employees",
+        Some(p.list.len()),
+        tools,
+        table(s, k),
+    ));
     col()
         .key("employees-scroll")
         .w_full()
@@ -482,55 +481,46 @@ fn form_panel(s: &State, k: &Kit, id: Option<i64>, layer: &mut Vec<El>) -> El {
         )
 }
 
-fn list(s: &State, k: &Kit) -> El {
+fn table(s: &State, k: &Kit) -> El {
     let p = &s.employees;
-    let mut list = col().key("employee-list").w_full().gap(4.0);
-    if p.list.is_empty() {
-        let note = if p.query.text.trim().is_empty() && p.agency.is_none() {
-            "No employees yet. Add one to get started."
-        } else {
-            "No employees match the search."
-        };
-        return list.child(muted(k, "employees-empty", note));
-    }
-    for (i, l) in p.list.iter().enumerate() {
+    let empty = if p.query.text.trim().is_empty() && p.agency.is_none() {
+        "No employees yet. Add one to get started."
+    } else {
+        "No employees match the search."
+    };
+    DataTable::new(
+        "employee-table",
+        (|s| &s.employees.table, |s| &mut s.employees.table),
+        |s| s.employees.list.len(),
+        |s, i| format!("employee-{}", s.employees.list[i].employee.id),
+    )
+    .column("name", "Name", 0.0, Align::Start)
+    .column("agency", "Agency", 140.0, Align::Start)
+    .column("email", "Email", 0.0, Align::Start)
+    .column("phone", "Phone", 120.0, Align::End)
+    .column("username", "Username", 140.0, Align::Start)
+    .cells(|s, i, col| {
+        let l = &s.employees.list[i];
         let e = &l.employee;
-        let key = format!("employee-{}", e.id);
-        let (edit, del) = (l.clone(), l.clone());
-        let mut line = row();
-        if p.cursor.on(i, p.list.len()) {
-            line = line.fill(k.c.layer_01);
+        match col {
+            "name" => Cell::text(&e.full_name),
+            "agency" => Cell::text(&l.agency_name),
+            "email" => Cell::text(&e.email),
+            "phone" => Cell::text(&e.phone).mono(),
+            _ => Cell::text(l.username.clone().unwrap_or_default()).muted(),
         }
-        list = list.child(
-            line.key(key.clone())
-                .w_full()
-                .gap(8.0)
-                .items_center()
-                .child(small(k, e.full_name.clone(), 180.0))
-                .child(small(k, l.agency_name.clone(), 120.0))
-                .child(small(k, e.email.clone(), 220.0))
-                .child(small(k, e.phone.clone(), 100.0))
-                .child(
-                    text(l.username.clone().unwrap_or_default())
-                        .font(k.ty.body)
-                        .color(k.c.text_muted)
-                        .grow(1.0),
-                )
-                .child(
-                    Button::new("Edit")
-                        .variant(ButtonVariant::Ghost)
-                        .on_press(move |s: &mut State| s.open_employee_form(Some(&edit)))
-                        .build(k)
-                        .key(format!("{key}-edit")),
-                )
-                .child(
-                    Button::new("Delete")
-                        .variant(ButtonVariant::Ghost)
-                        .on_press(move |s: &mut State| s.ask_delete_employee(&del))
-                        .build(k)
-                        .key(format!("{key}-delete")),
-                ),
-        );
-    }
-    list
+    })
+    .actions(150.0, |s, i, k| {
+        let l = &s.employees.list[i];
+        let (edit, del) = (l.clone(), l.clone());
+        vec![
+            row_button(k, "edit", "Edit", move |s| {
+                s.open_employee_form(Some(&edit))
+            }),
+            row_button(k, "delete", "Delete", move |s| s.ask_delete_employee(&del)),
+        ]
+    })
+    .selection(p.cursor.row, |s, i| s.employees.cursor.row = i)
+    .empty(empty)
+    .build(s, k)
 }
