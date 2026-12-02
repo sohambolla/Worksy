@@ -35,6 +35,7 @@ enum Command {
 
 mod agencies;
 mod holidays;
+mod keymap;
 mod ui;
 mod vulkan;
 mod widgets;
@@ -49,6 +50,11 @@ fn spec() -> AppSpec<ui::State> {
             ui::view,
         )
     }
+}
+
+/// The app with its keymap, which sees every key first.
+fn app() -> App<ui::State> {
+    App::new(spec()).on_key_capture(keymap::on_key)
 }
 
 /// The window's first state: the data dir's database opened (backed up first), the first-run
@@ -73,7 +79,7 @@ fn open_app(data_dir: Option<PathBuf>) {
     let state = initial_state(data_dir);
     rune::set_app_id("worksy");
     // Clap owns the command line, so Rune reads no flags from it.
-    App::new(spec()).init(move || state).args(Vec::new()).run();
+    app().init(move || state).args(Vec::new()).run();
 }
 
 fn run(command: Command, data_dir: Option<PathBuf>) -> worksy_core::Result<bool> {
@@ -129,7 +135,7 @@ mod tests {
     );
 
     fn runtime(state: State) -> Runtime<State> {
-        let mut rt = App::new(spec())
+        let mut rt = app()
             .init(move || state)
             .headless_runtime((1280.0, 800.0), Env::new(false, 1.0));
         rt.frame(0.0);
@@ -479,7 +485,7 @@ mod tests {
     fn toast_closes_itself() {
         let mut s = State::new(PathBuf::from("/nowhere"), None);
         s.toast = Some(widgets::Toast::info("Saved"));
-        let mut rt = App::new(spec())
+        let mut rt = app()
             .init(move || s)
             .headless_runtime((1280.0, 800.0), Env::new(false, 1.0));
         rt.frame(0.0);
@@ -614,5 +620,291 @@ mod tests {
         let mut s = agencies_state(tmp.path());
         s.ask_delete_agency(&agency(&s, "Agency 4"));
         assert_snapshot("agency_delete_confirm", s);
+    }
+
+    /// Presses the key `name` names in the keymap (`j`, `G`, `Esc`, `Ctrl+K`) and draws a
+    /// frame 50 ms later.
+    fn press(rt: &mut Runtime<State>, name: &str) {
+        use rune::{Key, KeyEvent, Mods};
+        let ev = match name {
+            "Esc" => KeyEvent::from(Key::Escape),
+            "Enter" => KeyEvent::from(Key::Enter),
+            chord if chord.starts_with("Ctrl+") => KeyEvent {
+                key: Key::Command(chord[5..].to_ascii_lowercase().chars().next().unwrap()),
+                mods: Mods {
+                    cmd: true,
+                    ctrl: true,
+                    ..Mods::default()
+                },
+            },
+            c => KeyEvent {
+                key: Key::Text(c.into()),
+                mods: Mods {
+                    shift: c.chars().all(|c| c.is_ascii_uppercase() || c == '?'),
+                    ..Mods::default()
+                },
+            },
+        };
+        rt.key(ev);
+        rt.frame(0.05);
+    }
+
+    fn signed_in(dir: &std::path::Path, section: Section) -> State {
+        let mut s = fresh_state(dir);
+        s.session = Some(worksy_core::Session {
+            user_id: 1,
+            username: "admin".into(),
+            must_change_password: false,
+        });
+        s.go(section);
+        s
+    }
+
+    /// One state per screen (and first-run step) there is.
+    fn every_screen(dir: &std::path::Path) -> Vec<State> {
+        let mut screens = vec![
+            State::new(dir.join("none"), None),
+            State::refused(dir.join("none"), "unknown schema".into()),
+            fresh_state(&dir.join("login")),
+            forced_state(&dir.join("forced")),
+        ];
+        let mut done = State::new(dir.join("none"), None);
+        done.import = Some(Import::Done(MigrateReport {
+            source: PathBuf::from("/w/worksy.sqlite"),
+            target: PathBuf::from("/l/worksy.sqlite"),
+            replaced_backup: None,
+            schema_version: 1,
+            row_counts: vec![],
+            backups_copied: 0,
+        }));
+        screens.push(done);
+        for (i, section) in Section::ALL.into_iter().enumerate() {
+            let d = dir.join(format!("shell-{i}"));
+            std::fs::create_dir_all(&d).unwrap();
+            screens.push(signed_in(&d, section));
+        }
+        screens
+    }
+
+    #[test]
+    fn no_two_actions_on_a_screen_share_a_key() {
+        let tmp = tempfile::tempdir().unwrap();
+        for dir in ["login", "forced"] {
+            std::fs::create_dir(tmp.path().join(dir)).unwrap();
+        }
+        for mut s in every_screen(tmp.path()) {
+            let what = format!("{:?}", s.route);
+            keymap::tests::assert_no_clash(&what, &keymap::active(&s));
+            s.confirm = Some(widgets::Confirm {
+                title: String::new(),
+                body: String::new(),
+                verb: String::new(),
+                action: ui::Action::Logout,
+            });
+            keymap::tests::assert_no_clash("dialog", &keymap::active(&s));
+        }
+    }
+
+    #[test]
+    fn help_lists_every_action_on_the_screen() {
+        let tmp = tempfile::tempdir().unwrap();
+        for dir in ["login", "forced"] {
+            std::fs::create_dir(tmp.path().join(dir)).unwrap();
+        }
+        for s in every_screen(tmp.path()) {
+            let what = format!("{:?}", s.route);
+            let want: Vec<_> = keymap::screen_bindings(&s)
+                .into_iter()
+                .map(|b| (b.keys_label(), b.label))
+                .collect();
+            let mut rt = runtime(s);
+            press(&mut rt, "?");
+            rt.settle_all();
+            let shown: Vec<String> = rt
+                .elements()
+                .iter()
+                .filter_map(|e| e.text.clone())
+                .collect();
+            for (keys, label) in want {
+                assert!(shown.contains(&keys), "{what}: help lacks {keys}");
+                assert!(
+                    shown.iter().any(|t| t == label),
+                    "{what}: help lacks {label}"
+                );
+            }
+            press(&mut rt, "Esc");
+            assert_eq!(
+                read(&mut rt, |s| s.overlay),
+                None,
+                "{what}: Esc closes help"
+            );
+        }
+    }
+
+    #[test]
+    fn help_overlay_snapshot() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut s = agencies_state(tmp.path());
+        s.overlay = Some(keymap::Overlay::Help);
+        assert_snapshot("help_agencies", s);
+    }
+
+    #[test]
+    fn keys_move_sections_rows_and_delete_through_the_confirm() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut rt = runtime(agencies_state(tmp.path()));
+        let route = |rt: &mut Runtime<State>| read(rt, |s| s.route);
+
+        press(&mut rt, "J");
+        assert_eq!(route(&mut rt), Route::Shell(Section::Leave));
+        press(&mut rt, "K");
+        press(&mut rt, "K");
+        assert_eq!(route(&mut rt), Route::Shell(Section::Employees));
+        press(&mut rt, "J");
+        assert_eq!(route(&mut rt), Route::Shell(Section::Agencies));
+        // Wraps both ways.
+        rt.update(|s, _| s.go(Section::Profile));
+        press(&mut rt, "J");
+        assert_eq!(route(&mut rt), Route::Shell(Section::Dashboard));
+        press(&mut rt, "K");
+        assert_eq!(route(&mut rt), Route::Shell(Section::Profile));
+        rt.update(|s, _| s.go(Section::Agencies));
+
+        press(&mut rt, "j");
+        press(&mut rt, "j");
+        press(&mut rt, "k");
+        assert_eq!(read(&mut rt, |s| s.agencies.cursor.row), 1);
+        press(&mut rt, "G");
+        assert_eq!(read(&mut rt, |s| s.agencies.cursor.row), 3);
+        press(&mut rt, "g");
+        assert!(
+            rt.find("pending-keys").is_some(),
+            "g waits for its next key"
+        );
+        press(&mut rt, "g");
+        assert!(read(&mut rt, |s| s.pending.is_none()));
+        assert_eq!(read(&mut rt, |s| s.agencies.cursor.row), 0);
+        press(&mut rt, "j");
+
+        press(&mut rt, "d");
+        press(&mut rt, "d");
+        let asked = read(&mut rt, |s| s.confirm.as_ref().map(|c| c.action.clone()));
+        let Some(ui::Action::DeleteAgency(id, name)) = asked else {
+            panic!("dd asks first: {asked:?}")
+        };
+        assert_eq!(name, "Agency 4");
+        // Shortcuts behind the dialog are off.
+        press(&mut rt, "j");
+        assert_eq!(read(&mut rt, |s| s.agencies.cursor.row), 1);
+        press(&mut rt, "y");
+        rt.update(|s, _| {
+            assert!(s.confirm.is_none());
+            assert!(s.agencies.agencies.iter().all(|a| a.id != id), "deleted");
+        });
+
+        // Esc cancels the next one.
+        press(&mut rt, "d");
+        press(&mut rt, "d");
+        assert!(read(&mut rt, |s| s.confirm.is_some()));
+        press(&mut rt, "Esc");
+        assert!(read(&mut rt, |s| s.confirm.is_none()));
+        assert_eq!(read(&mut rt, |s| s.agencies.agencies.len()), 3);
+    }
+
+    #[test]
+    fn a_sequence_times_out_after_a_second() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut rt = runtime(agencies_state(tmp.path()));
+        press(&mut rt, "d");
+        assert!(rt.find("pending-keys").is_some());
+        rt.frame(1.2);
+        assert!(rt.find("pending-keys").is_none(), "the indicator goes");
+        press(&mut rt, "d");
+        assert!(
+            read(&mut rt, |s| s.confirm.is_none()),
+            "a late d starts over"
+        );
+    }
+
+    #[test]
+    fn a_text_field_is_insert_mode() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut rt = runtime(agencies_state(tmp.path()));
+        press(&mut rt, "/");
+        for c in ["9", "j", "J", "d", "d"] {
+            press(&mut rt, c);
+        }
+        rt.update(|s, _| {
+            assert_eq!(s.agencies.query.text, "9jJdd", "letters type");
+            assert_eq!(s.route, Route::Shell(Section::Agencies));
+            assert!(s.confirm.is_none() && s.pending.is_none());
+        });
+        // Ctrl chords still work.
+        press(&mut rt, "Ctrl+K");
+        assert_eq!(read(&mut rt, |s| s.overlay), Some(keymap::Overlay::Search));
+        press(&mut rt, "Esc");
+        assert_eq!(read(&mut rt, |s| s.overlay), None);
+
+        // Esc leaves the field; keys are shortcuts again.
+        rt.update(|s, _| {
+            s.agencies.query = TextEdit::new("");
+            s.load_agencies();
+        });
+        press(&mut rt, "/");
+        press(&mut rt, "Esc");
+        press(&mut rt, "j");
+        rt.update(|s, _| {
+            assert_eq!(s.agencies.query.text, "");
+            assert_eq!(s.agencies.cursor.row, 1);
+        });
+
+        // n opens the form in insert mode; Esc leaves the field, Esc again closes the form.
+        press(&mut rt, "n");
+        press(&mut rt, "A");
+        rt.update(|s, _| assert_eq!(s.agencies.name.text, "A"));
+        press(&mut rt, "Esc");
+        assert!(read(&mut rt, |s| s.agencies.form.is_some()));
+        press(&mut rt, "Esc");
+        assert!(read(&mut rt, |s| s.agencies.form.is_none()));
+    }
+
+    #[test]
+    fn holiday_keys() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut rt = runtime(holiday_state(tmp.path()));
+        press(&mut rt, "L");
+        assert_eq!(read(&mut rt, |s| s.holidays.year), 2027);
+        press(&mut rt, "H");
+        press(&mut rt, "j");
+        press(&mut rt, "e");
+        rt.update(|s, _| {
+            assert_eq!(s.holidays.year, 2026);
+            assert_eq!(s.holidays.editing, Some(s.holidays.list[1].id));
+        });
+        press(&mut rt, "Esc");
+        press(&mut rt, "Esc");
+        assert_eq!(read(&mut rt, |s| s.holidays.editing), None);
+        press(&mut rt, "d");
+        press(&mut rt, "d");
+        let asked = read(&mut rt, |s| {
+            s.confirm
+                .as_ref()
+                .map(|c| (c.action.clone(), s.holidays.list[1].id))
+        });
+        let Some((ui::Action::RemoveHoliday(id), want)) = asked else {
+            panic!("dd asks first")
+        };
+        assert_eq!(id, want);
+    }
+
+    #[test]
+    fn login_keys() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut rt = runtime(fresh_state(tmp.path()));
+        press(&mut rt, "i");
+        for c in "admin".chars() {
+            press(&mut rt, &c.to_string());
+        }
+        assert_eq!(read(&mut rt, |s| s.username.text.clone()), "admin");
     }
 }

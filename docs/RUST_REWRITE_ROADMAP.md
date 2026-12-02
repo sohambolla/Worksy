@@ -243,6 +243,18 @@ In order of daily use:
 
 Done when: each screen matches the old app on the same DB (manual checklist below).
 
+#### Adding shortcuts to a screen
+
+Every key goes through the one keymap in `crates/worksy/src/keymap.rs` (`App::on_key_capture`). Screens never read keys themselves.
+
+1. **Pick the bindings.** A list screen takes the shared `LIST` table (j/k, gg/G, Enter/e, n, dd) and `FILTER` (`/`) if it has a search field. A grid adds `GRID` (h/l). A time view adds Shift+H/L and `t`, as the holiday screen does for years. Other actions go in a screen table: `bind(&["p"], "Edit the selected agency's leave policy", Screen, Cmd::Policy)`. Add a `Cmd` variant when no existing one fits.
+2. **Register them** in `keymap::screen_keys` for the screen's route. Shell screens include `SHELL`, so Shift+J/K and Ctrl+K keep working.
+3. **Handle the commands.** Keep a `keymap::Cursor` in the screen's state and call `cursor.step(cmd, rows, cols)` for the moves. Use `cursor.pick(&items)` for the selected row and `cursor.on(i, len)` to highlight it. Send the rest from `keymap::run` to a `State::<screen>_key(cmd, tx)` method. Deletes call the screen's `ask_delete_*` so they go through the shared confirm dialog. `n` and edit focus their first field with `tx.focus(key, true)`, so the form opens in insert mode.
+4. **Esc.** If the screen has a form, close it in `keymap::escape`. The first Esc leaves the text field, and the second closes the form.
+5. **Tests.** Add the screen to `every_screen` in `main.rs`. The clash test and the `?` overlay test then cover it. Add a short flow test that presses the new keys.
+
+Text fields are insert mode: only Ctrl chords and Esc reach the keymap there. Sequences time out after `SEQUENCE_SECONDS` (1 s), and the waiting key shows next to the brand in the sidebar.
+
 ### Phase 5 — Excel (1–2 weeks)
 
 - Employee import and opening-balance import (calamine) using the existing `Employee-Import-Template.xlsx` as a fixture.
