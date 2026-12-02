@@ -1,5 +1,5 @@
 //! Loads every `oracle/golden/**/*.json` case and checks its shape, and replays the areas
-//! that core implements so far (`seed`, `calendar`).
+//! that core implements so far (`seed`, `calendar`, `employee`).
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -341,4 +341,133 @@ fn calendar_cases() {
             assert_eq!(got, expected, "{} {:?}", case.name, step.args);
         }
     }
+}
+
+/// The golden `input` object as the facade's input.
+fn employee_input(v: &Value) -> worksy_core::EmployeeInput {
+    let s = |k: &str| v.get(k).and_then(Value::as_str).unwrap_or("").to_owned();
+    worksy_core::EmployeeInput {
+        full_name: s("full_name"),
+        email: s("email"),
+        phone: s("phone"),
+        agency_id: v.get("agency_id").and_then(Value::as_i64),
+        agency_name: s("agency_name"),
+        agency_number: s("agency_number"),
+        date_of_joining: s("date_of_joining"),
+        profile_photo: s("profile_photo"),
+    }
+}
+
+/// `table`'s rows with the golden columns only, `active`-style flags as JSON booleans.
+/// `users.password` becomes the candidate that verifies against `password_hash`.
+fn state_rows(db: &worksy_core::Db, table: &str, want: &[Row]) -> Vec<Row> {
+    let cols: Vec<&String> = want.first().map(|r| r.keys().collect()).unwrap_or_default();
+    let mut stmt = db
+        .conn()
+        .prepare(&format!("SELECT * FROM \"{table}\" ORDER BY id"))
+        .unwrap();
+    let names: Vec<String> = stmt.column_names().map(str::to_owned).collect();
+    let mut rows = stmt.query([]).unwrap();
+    let mut out = Vec::new();
+    while let Some(r) = rows.next().unwrap() {
+        let mut row = Row::new();
+        for (i, name) in names.iter().enumerate() {
+            let v: rusqlite::types::Value = r.get(i).unwrap();
+            let v = match v {
+                rusqlite::types::Value::Null => Value::Null,
+                rusqlite::types::Value::Integer(n) => n.into(),
+                rusqlite::types::Value::Real(f) => f.into(),
+                rusqlite::types::Value::Text(t) => t.into(),
+                rusqlite::types::Value::Blob(_) => panic!("blob in {table}.{name}"),
+            };
+            row.insert(name.clone(), v);
+        }
+        out.push(row);
+    }
+    out.into_iter()
+        .zip(want)
+        .map(|(row, w)| {
+            cols.iter()
+                .map(|&c| {
+                    let v = match c.as_str() {
+                        "password" => {
+                            let hash = row["password_hash"].as_str().unwrap();
+                            let candidate = w[c].as_str().unwrap_or("");
+                            if bcrypt::verify(candidate, hash).unwrap_or(false) {
+                                w[c].clone()
+                            } else {
+                                Value::Null
+                            }
+                        }
+                        _ => match (&w[c], &row[c]) {
+                            (Value::Bool(_), Value::Number(n)) => (n.as_i64() == Some(1)).into(),
+                            (_, v) => v.clone(),
+                        },
+                    };
+                    (c.clone(), v)
+                })
+                .collect()
+        })
+        .collect()
+}
+
+/// `employee/01`-`06` replayed through the facade. `07`-`10` are the Excel template and
+/// import, which come with #18. None is superseded.
+#[test]
+fn employee_cases() {
+    let tmp = tempfile::tempdir().unwrap();
+    let cases: Vec<_> = load_golden()
+        .into_iter()
+        .filter(|(_, c)| c.area == "employee")
+        .collect();
+    assert_eq!(cases.len(), 10);
+    let mut replayed = 0;
+    for (_, case) in cases {
+        assert!(case.superseded_by.is_none(), "{}", case.name);
+        if case
+            .steps
+            .iter()
+            .any(|s| s.call == "import_employees" || s.call == "employee_import_template")
+        {
+            continue;
+        }
+        let db = setup_db(
+            &case.setup,
+            &tmp.path().join(format!("{}.sqlite", case.name)),
+        );
+        for step in &case.steps {
+            let input = employee_input(&step.args["input"]);
+            let got = match step.call.as_str() {
+                "validate_employee" => {
+                    let errors: Vec<Value> = input
+                        .validate()
+                        .into_iter()
+                        .map(|e| serde_json::json!({ "field": e.field, "messages": [e.message] }))
+                        .collect();
+                    Ok(serde_json::json!({ "errors": errors }))
+                }
+                "create_employee" => db
+                    .create_employee(&input)
+                    .map(|_| Value::from("ok"))
+                    .map_err(|e| e.to_string()),
+                other => panic!("{}: unexpected call {other}", case.name),
+            };
+            match &step.expect {
+                Expect::Result(want) => assert_eq!(got.as_ref(), Ok(want), "{}", case.name),
+                Expect::Error(want) => assert_eq!(got.as_ref(), Err(want), "{}", case.name),
+            }
+        }
+        for (table, want) in case.expect_state.iter().flatten() {
+            assert_eq!(&state_rows(&db, table, want), want, "{} {table}", case.name);
+            let count: i64 = db
+                .conn()
+                .query_row(&format!("SELECT count(*) FROM \"{table}\""), [], |r| {
+                    r.get(0)
+                })
+                .unwrap();
+            assert_eq!(count as usize, want.len(), "{} {table} rows", case.name);
+        }
+        replayed += 1;
+    }
+    assert_eq!(replayed, 6);
 }

@@ -6,7 +6,7 @@ use crate::db::{Db, Error, Result};
 use crate::models::{DateTime, Employee, User, UserRole};
 
 /// The old backend's bcrypt cost; existing hashes keep theirs.
-const BCRYPT_COST: u32 = 10;
+pub(crate) const BCRYPT_COST: u32 = 10;
 /// The old backend's `ChangePasswordDto` minimum.
 pub const MIN_PASSWORD_LEN: usize = 4;
 

@@ -9,6 +9,7 @@ use rune_kit::{Button, ButtonVariant, Field, Kit, Sidebar, SidebarRow, Spinner, 
 use worksy_core::{DB_FILE, Db, MigrateReport, Profile, Session, Settings};
 
 use crate::agencies;
+use crate::employees;
 use crate::holidays::{self, Holidays};
 use crate::keymap::{self, Overlay, Pending};
 use crate::widgets::{self, Confirm, Toast};
@@ -92,6 +93,8 @@ pub enum Action {
     RemoveHoliday(i64),
     /// Delete the agency (id, name).
     DeleteAgency(i64, String),
+    /// Delete the employee (id, name).
+    DeleteEmployee(i64, String),
 }
 
 pub struct State {
@@ -114,6 +117,9 @@ pub struct State {
     pub confirm: Option<Confirm>,
     pub holidays: Holidays,
     pub agencies: agencies::Page,
+    pub employees: employees::Page,
+    /// Decodes photo previews. Made in `AppSpec::setup`, so `None` until the window runs.
+    pub images: Option<rune::ImageCache>,
     /// The first-run import, once started.
     pub import: Option<Import>,
     /// Why the database was refused, on [`Route::Refused`].
@@ -153,6 +159,8 @@ impl State {
                 ..Holidays::default()
             },
             agencies: agencies::Page::default(),
+            employees: employees::Page::default(),
+            images: None,
             import: None,
             refused: None,
             overlay: None,
@@ -336,6 +344,10 @@ impl State {
             self.agencies.form = None;
             self.load_agencies();
         }
+        if section == Section::Employees {
+            self.close_employee_form();
+            self.load_employees();
+        }
         if section == Section::Profile {
             let profile = self.session.as_ref().map(|s| self.db().profile(s));
             match profile {
@@ -367,6 +379,7 @@ impl State {
             }
             Action::RemoveHoliday(id) => self.remove_holiday(id),
             Action::DeleteAgency(id, name) => self.delete_agency(id, &name),
+            Action::DeleteEmployee(id, name) => self.delete_employee(id, &name),
         }
     }
 }
@@ -387,12 +400,13 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     // Rune's page zoom: text, spacing, icons and hit areas scale together.
     cx.zoom(f32::from(s.settings.zoom) / 100.0);
     let k = Kit::neutral(cx.system_dark());
+    let mut layer = Vec::new();
     let body = match s.route {
         Route::FirstRun => first_run(s, &k),
         Route::Refused => refused(s, &k),
         Route::Login => login(s, &k),
         Route::ForcedChange => forced_change(s, &k),
-        Route::Shell(section) => shell(s, &k, section),
+        Route::Shell(section) => shell(s, &k, section, &mut layer),
     };
     let base = col()
         .key("root")
@@ -401,7 +415,6 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .fill(k.c.bg_base)
         .scroll_xy()
         .child(body);
-    let mut layer = Vec::new();
     widgets::confirm(s, &k, &mut layer);
     keymap::overlay(s, &k, &mut layer);
     widgets::toast(s, &k, &mut layer);
@@ -695,7 +708,7 @@ fn forced_change(s: &State, k: &Kit) -> El {
     panel("forced-change", children)
 }
 
-fn shell(s: &State, k: &Kit, current: Section) -> El {
+fn shell(s: &State, k: &Kit, current: Section, layer: &mut Vec<El>) -> El {
     let mut nav = Sidebar::new()
         .label("Sections")
         .header_padding(16.0, 8.0)
@@ -753,6 +766,7 @@ fn shell(s: &State, k: &Kit, current: Section) -> El {
             .child(profile(s, k)),
         Section::Calendar => holidays::page(s, k),
         Section::Agencies => agencies::page(s, k),
+        Section::Employees => employees::page(s, k, layer),
         other => col()
             .key("placeholder")
             .gap(8.0)
