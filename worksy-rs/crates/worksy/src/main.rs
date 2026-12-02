@@ -33,6 +33,7 @@ enum Command {
     Backup,
 }
 
+mod agencies;
 mod ui;
 mod vulkan;
 mod widgets;
@@ -259,5 +260,136 @@ mod tests {
         rt.update(|s, _| assert!(s.toast.is_some(), "still up after 1 s"));
         rt.frame(5.0);
         rt.update(|s, _| assert!(s.toast.is_none(), "gone after 4 s"));
+    }
+
+    const FIXTURE: &str = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../../oracle/fixture.sqlite"
+    );
+
+    /// Signed in on a copy of the fixture, on the agencies page.
+    fn agencies_state(dir: &std::path::Path) -> State {
+        let report = worksy_core::migrate(std::path::Path::new(FIXTURE), dir, false).unwrap();
+        let mut s = State::new(dir.to_path_buf(), Some(Db::open(&report.target).unwrap()));
+        s.username = TextEdit::new("admin");
+        s.password = TextEdit::new("fixture");
+        s.login();
+        s.go(Section::Agencies);
+        s
+    }
+
+    fn agency(s: &State, name: &str) -> worksy_core::models::Agency {
+        s.agencies
+            .agencies
+            .iter()
+            .find(|a| a.name == name)
+            .cloned()
+            .unwrap()
+    }
+
+    #[test]
+    fn agencies_list_snapshot() {
+        let tmp = tempfile::tempdir().unwrap();
+        let s = agencies_state(tmp.path());
+        assert_eq!(s.agencies.agencies.len(), 4);
+        assert_eq!(s.agencies.policies.len(), 7);
+        assert_snapshot("agencies", s);
+    }
+
+    #[test]
+    fn agency_search_filters_the_list() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut s = agencies_state(tmp.path());
+        s.agencies.query = TextEdit::new("cy 9");
+        s.load_agencies();
+        let names: Vec<_> = s.agencies.agencies.iter().map(|a| &a.name).collect();
+        assert_eq!(names, ["Agency 9"]);
+    }
+
+    #[test]
+    fn agency_edit_screen_snapshot() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut s = agencies_state(tmp.path());
+        let a = agency(&s, "Agency 3");
+        s.open_agency_form(Some(&a));
+        assert_eq!(s.agencies.name.text, "Agency 3");
+        s.agencies.name = TextEdit::new("Agency 4");
+        s.save_agency_form();
+        assert_eq!(
+            s.form_error.as_deref(),
+            Some("Agency \"Agency 4\" already exists")
+        );
+        assert_snapshot("agency_edit", s);
+    }
+
+    #[test]
+    fn policy_edit_screen_snapshot() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut s = agencies_state(tmp.path());
+        let a = agency(&s, "Agency 3");
+        s.open_policy_form(&a);
+        assert_eq!(s.agencies.leaves_per_month.text, "1.25");
+        assert!(s.agencies.carry_forward);
+        s.agencies.end_month = TextEdit::new("13");
+        s.save_agency_form();
+        assert_eq!(
+            s.form_error.as_deref(),
+            Some("Leave year months must be from 1 to 12")
+        );
+        s.agencies.end_month = TextEdit::new("abc");
+        s.save_agency_form();
+        assert_eq!(
+            s.form_error.as_deref(),
+            Some("Leave year end month must be a number")
+        );
+        assert_snapshot("policy_edit", s);
+    }
+
+    #[test]
+    fn create_agency_then_policy_then_delete() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut s = agencies_state(tmp.path());
+        s.open_agency_form(None);
+        s.agencies.name = TextEdit::new(" Acme ");
+        s.save_agency_form();
+        assert_eq!(s.form_error, None);
+        let acme = agency(&s, "Acme");
+        assert!(
+            matches!(&s.agencies.form, Some(agencies::Form::Policy { agency_id, policy_id: None, .. }) if *agency_id == acme.id),
+            "a new agency goes on to its policy"
+        );
+        s.agencies.leaves_per_month = TextEdit::new("1.5");
+        s.save_agency_form();
+        assert_eq!(s.agencies.form, None);
+        let p = s.db().active_policy(acme.id).unwrap().unwrap();
+        assert_eq!(p.leaves_per_month, 1.5);
+
+        // Editing the policy changes it in place.
+        s.open_policy_form(&acme);
+        s.agencies.carry_forward = false;
+        s.save_agency_form();
+        let edited = s.db().active_policy(acme.id).unwrap().unwrap();
+        assert_eq!((edited.id, edited.carry_forward), (p.id, false));
+
+        s.ask_delete_agency(&acme);
+        let confirm = s.confirm.take().expect("delete asks first");
+        assert!(s.agencies.agencies.iter().any(|a| a.id == acme.id));
+        s.run(confirm.action);
+        assert!(s.agencies.agencies.iter().all(|a| a.id != acme.id));
+
+        // An agency with active employees stays, with the reason in a toast.
+        s.ask_delete_agency(&agency(&s, "Agency 6"));
+        let confirm = s.confirm.take().unwrap();
+        s.run(confirm.action);
+        assert!(s.toast.as_ref().unwrap().error);
+        assert!(s.agencies.agencies.iter().any(|a| a.name == "Agency 6"));
+    }
+
+    #[test]
+    fn agency_delete_confirm_snapshot() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut s = agencies_state(tmp.path());
+        s.ask_delete_agency(&agency(&s, "Agency 4"));
+        assert_snapshot("agency_delete_confirm", s);
     }
 }
