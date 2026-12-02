@@ -1,0 +1,567 @@
+//! App state, routes and screens. The UI holds no business rules: it calls the core facade.
+
+use std::path::PathBuf;
+
+use rune::{Cx, El, TextEdit, Tx, col, row, text};
+use rune_kit::{Button, ButtonVariant, Field, Kit, Sidebar, SidebarRow, TextInput};
+use worksy_core::{Db, Profile, Session};
+
+use crate::widgets::{self, Confirm, Toast};
+
+/// Shell sections, one per feature area of spec #1, in sidebar order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Section {
+    Dashboard,
+    Attendance,
+    Monthly,
+    Employees,
+    Agencies,
+    Leave,
+    CompOffs,
+    Calendar,
+    Flags,
+    Exports,
+    Profile,
+}
+
+impl Section {
+    pub const ALL: [Section; 11] = [
+        Section::Dashboard,
+        Section::Attendance,
+        Section::Monthly,
+        Section::Employees,
+        Section::Agencies,
+        Section::Leave,
+        Section::CompOffs,
+        Section::Calendar,
+        Section::Flags,
+        Section::Exports,
+        Section::Profile,
+    ];
+
+    pub fn title(self) -> &'static str {
+        match self {
+            Section::Dashboard => "Dashboard",
+            Section::Attendance => "Attendance",
+            Section::Monthly => "Monthly report",
+            Section::Employees => "Employees",
+            Section::Agencies => "Agencies & leave policies",
+            Section::Leave => "Leave",
+            Section::CompOffs => "Comp offs",
+            Section::Calendar => "Holidays & weekly offs",
+            Section::Flags => "Flags",
+            Section::Exports => "Exports",
+            Section::Profile => "Profile",
+        }
+    }
+
+    fn key(self) -> String {
+        format!("nav-{self:?}").to_lowercase()
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Route {
+    /// No database in the data dir yet.
+    NoData,
+    Login,
+    /// The signed-in admin must pick a new password first.
+    ForcedChange,
+    Shell(Section),
+}
+
+/// What a confirm dialog runs when confirmed.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Action {
+    Logout,
+}
+
+pub struct State {
+    pub data_dir: PathBuf,
+    pub db: Option<Db>,
+    pub route: Route,
+    /// The signed-in admin, in memory only.
+    pub session: Option<Session>,
+    /// Loaded when the profile page opens.
+    pub profile: Option<Profile>,
+    pub username: TextEdit,
+    /// The login password. Kept until a forced change is done, as its "current password".
+    pub password: TextEdit,
+    pub current_password: TextEdit,
+    pub new_password: TextEdit,
+    pub repeat_password: TextEdit,
+    /// The open form's error, shown under it.
+    pub form_error: Option<String>,
+    pub toast: Option<Toast>,
+    pub confirm: Option<Confirm>,
+}
+
+impl State {
+    pub fn new(data_dir: PathBuf, db: Option<Db>) -> State {
+        State {
+            route: if db.is_some() {
+                Route::Login
+            } else {
+                Route::NoData
+            },
+            data_dir,
+            db,
+            session: None,
+            profile: None,
+            username: TextEdit::default(),
+            password: TextEdit::default(),
+            current_password: TextEdit::default(),
+            new_password: TextEdit::default(),
+            repeat_password: TextEdit::default(),
+            form_error: None,
+            toast: None,
+            confirm: None,
+        }
+    }
+
+    fn db(&self) -> &Db {
+        self.db
+            .as_ref()
+            .expect("screens past login have a database")
+    }
+
+    fn clear_passwords(&mut self) {
+        for f in [
+            &mut self.password,
+            &mut self.current_password,
+            &mut self.new_password,
+            &mut self.repeat_password,
+        ] {
+            f.clear();
+        }
+    }
+
+    pub fn login(&mut self) {
+        match self.db().login(&self.username.text, &self.password.text) {
+            Ok(session) => {
+                self.form_error = None;
+                self.route = if session.must_change_password {
+                    Route::ForcedChange
+                } else {
+                    Route::Shell(Section::Dashboard)
+                };
+                if !session.must_change_password {
+                    self.password.clear();
+                }
+                self.session = Some(session);
+            }
+            Err(e) => self.form_error = Some(e.to_string()),
+        }
+    }
+
+    /// Changes the password from `current`, checking the two new entries match.
+    fn change_password(&mut self, current: String) -> bool {
+        if self.new_password.text != self.repeat_password.text {
+            self.form_error = Some("The new passwords do not match".into());
+            return false;
+        }
+        let mut session = self.session.clone().expect("signed in");
+        match self
+            .db()
+            .change_password(&mut session, &current, &self.new_password.text)
+        {
+            Ok(()) => {
+                self.session = Some(session);
+                self.form_error = None;
+                self.clear_passwords();
+                self.toast = Some(Toast::info("Password changed"));
+                true
+            }
+            Err(e) => {
+                self.form_error = Some(e.to_string());
+                false
+            }
+        }
+    }
+
+    pub fn finish_forced_change(&mut self) {
+        if self.change_password(self.password.text.clone()) {
+            self.go(Section::Dashboard);
+        }
+    }
+
+    pub fn change_own_password(&mut self) {
+        if self.change_password(self.current_password.text.clone()) {
+            self.go(Section::Profile);
+        }
+    }
+
+    pub fn go(&mut self, section: Section) {
+        self.form_error = None;
+        self.route = Route::Shell(section);
+        if section == Section::Profile {
+            let profile = self.session.as_ref().map(|s| self.db().profile(s));
+            match profile {
+                Some(Ok(p)) => self.profile = Some(p),
+                Some(Err(e)) => self.toast = Some(Toast::error(e.to_string())),
+                None => {}
+            }
+        }
+    }
+
+    pub fn ask_logout(&mut self) {
+        self.confirm = Some(Confirm {
+            title: "Log out?".into(),
+            body: "You will need your password to sign in again.".into(),
+            verb: "Log out".into(),
+            action: Action::Logout,
+        });
+    }
+
+    pub fn run(&mut self, action: Action) {
+        match action {
+            Action::Logout => {
+                self.session = None;
+                self.profile = None;
+                self.form_error = None;
+                self.clear_passwords();
+                self.route = Route::Login;
+                self.toast = Some(Toast::info("Logged out"));
+            }
+        }
+    }
+}
+
+/// Frame hook: times out the toast.
+pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
+    widgets::poll_toast(&mut s.toast, now, tx)
+}
+
+pub fn view(s: &State, cx: &mut Cx<State>) -> El {
+    let k = Kit::neutral(cx.system_dark());
+    let body = match s.route {
+        Route::NoData => no_data(s, &k),
+        Route::Login => login(s, &k),
+        Route::ForcedChange => forced_change(s, &k),
+        Route::Shell(section) => shell(s, &k, section),
+    };
+    let base = col()
+        .key("root")
+        .w_full()
+        .h_full()
+        .fill(k.c.bg_base)
+        .child(body);
+    let mut layer = Vec::new();
+    widgets::confirm(s, &k, &mut layer);
+    widgets::toast(s, &k, &mut layer);
+    rune_kit::root(base, layer)
+}
+
+fn heading(k: &Kit, key: &str, t: impl Into<String>) -> El {
+    text(t.into())
+        .key(key)
+        .font(
+            rune::TextStyle {
+                size: 20.0,
+                ..k.ty.ui_medium
+            }
+            .lh(28.0),
+        )
+        .color(k.c.text_base)
+}
+
+fn muted(k: &Kit, key: &str, t: impl Into<String>) -> El {
+    text(t.into())
+        .key(key)
+        .font(k.ty.body)
+        .color(k.c.text_muted)
+        .wrap()
+        .w_full()
+}
+
+/// A centred column for the pre-shell screens.
+fn panel(key: &str, children: Vec<El>) -> El {
+    col()
+        .key("center")
+        .w_full()
+        .h_full()
+        .center()
+        .child(col().key(key).w(360.0).gap(16.0).children(children))
+}
+
+fn error_line(s: &State, k: &Kit) -> Option<El> {
+    let e = s.form_error.as_ref()?;
+    Some(
+        text(e.clone())
+            .key("form-error")
+            .role("alert")
+            .font(k.ty.body)
+            .color(k.c.danger.fg)
+            .wrap()
+            .w_full(),
+    )
+}
+
+fn password_field(
+    k: &Kit,
+    key: &str,
+    label: &str,
+    edit: &TextEdit,
+    lens: fn(&mut State) -> &mut TextEdit,
+    submit: fn(&mut State),
+) -> El {
+    Field::new()
+        .label(label)
+        .control(
+            TextInput::new(edit)
+                .label(label)
+                .secure()
+                .width(None)
+                .on_edit(lens)
+                .on_submit(move |s: &mut State, _: &mut Tx| submit(s))
+                .build(k)
+                .key(key),
+        )
+        .build(k)
+}
+
+fn no_data(s: &State, k: &Kit) -> El {
+    panel(
+        "no-data",
+        vec![
+            heading(k, "title", "No Worksy data yet"),
+            muted(
+                k,
+                "where",
+                format!("There is no database in {}.", s.data_dir.display()),
+            ),
+            muted(
+                k,
+                "how",
+                "Copy your Windows Worksy folder to this machine, run `worksy migrate --from <folder>`, then start Worksy again.",
+            ),
+        ],
+    )
+}
+
+fn login(s: &State, k: &Kit) -> El {
+    let mut children = vec![
+        heading(k, "title", "Worksy"),
+        muted(k, "subtitle", "Sign in with your admin account."),
+        Field::new()
+            .label("Username")
+            .control(
+                TextInput::new(&s.username)
+                    .label("Username")
+                    .width(None)
+                    .on_edit(|s: &mut State| &mut s.username)
+                    .on_submit(|s: &mut State, _: &mut Tx| s.login())
+                    .build(k)
+                    .key("username"),
+            )
+            .build(k),
+        password_field(
+            k,
+            "password",
+            "Password",
+            &s.password,
+            |s| &mut s.password,
+            State::login,
+        ),
+    ];
+    children.extend(error_line(s, k));
+    children.push(
+        Button::new("Sign in")
+            .variant(ButtonVariant::Contrast)
+            .on_press(|s: &mut State| s.login())
+            .build(k)
+            .key("sign-in"),
+    );
+    panel("login", children)
+}
+
+fn forced_change(s: &State, k: &Kit) -> El {
+    let mut children = vec![
+        heading(k, "title", "Choose a new password"),
+        muted(
+            k,
+            "subtitle",
+            "You are signed in with a temporary password. Pick your own to continue.",
+        ),
+        password_field(
+            k,
+            "new-password",
+            "New password",
+            &s.new_password,
+            |s| &mut s.new_password,
+            State::finish_forced_change,
+        ),
+        password_field(
+            k,
+            "repeat-password",
+            "Repeat new password",
+            &s.repeat_password,
+            |s| &mut s.repeat_password,
+            State::finish_forced_change,
+        ),
+    ];
+    children.extend(error_line(s, k));
+    children.push(
+        Button::new("Save password")
+            .variant(ButtonVariant::Contrast)
+            .on_press(|s: &mut State| s.finish_forced_change())
+            .build(k)
+            .key("save-password"),
+    );
+    panel("forced-change", children)
+}
+
+fn shell(s: &State, k: &Kit, current: Section) -> El {
+    let mut nav = Sidebar::new()
+        .label("Sections")
+        .header_padding(16.0, 8.0)
+        .header(
+            text("Worksy")
+                .key("brand")
+                .font(k.ty.ui_medium)
+                .color(k.c.text_base),
+        );
+    for section in Section::ALL {
+        nav = nav.child(
+            SidebarRow::new(section.title())
+                .selected(section == current)
+                .on_select(move |s: &mut State, _: &mut Tx| s.go(section))
+                .build(k)
+                .key(section.key()),
+        );
+    }
+    let user = s.session.as_ref().map_or("", |u| u.username.as_str());
+    nav = nav.footer(
+        row()
+            .key("account")
+            .w_full()
+            .items_center()
+            .gap(8.0)
+            .child(
+                text(user.to_owned())
+                    .key("user")
+                    .font(k.ty.ui)
+                    .color(k.c.text_muted)
+                    .grow(1.0),
+            )
+            .child(
+                Button::new("Log out")
+                    .variant(ButtonVariant::Ghost)
+                    .on_press(|s: &mut State| s.ask_logout())
+                    .build(k)
+                    .key("logout"),
+            ),
+    );
+    let page = match current {
+        Section::Profile => profile(s, k),
+        other => col()
+            .key("placeholder")
+            .gap(8.0)
+            .child(heading(k, "page-title", other.title()))
+            .child(muted(
+                k,
+                "page-note",
+                "This section arrives in a later release.",
+            )),
+    };
+    row()
+        .key("shell")
+        .w_full()
+        .h_full()
+        .child(
+            col()
+                .key("nav")
+                .w(232.0)
+                .h_full()
+                .fill(k.c.layer_01)
+                .child(nav.build(k)),
+        )
+        .child(
+            col()
+                .key("page")
+                .grow(1.0)
+                .h_full()
+                .padding(32.0)
+                .child(page),
+        )
+}
+
+fn profile(s: &State, k: &Kit) -> El {
+    let mut page =
+        col()
+            .key("profile")
+            .w(420.0)
+            .gap(16.0)
+            .child(heading(k, "page-title", "Profile"));
+    if let Some(p) = &s.profile {
+        let line = |key: &str, label: &str, value: String| {
+            row()
+                .key(key)
+                .gap(8.0)
+                .child(
+                    text(label.to_owned())
+                        .font(k.ty.body)
+                        .color(k.c.text_muted)
+                        .w(120.0),
+                )
+                .child(text(value).font(k.ty.body).color(k.c.text_base))
+        };
+        page = page
+            .child(line("profile-username", "Username", p.username.clone()))
+            .child(line("profile-role", "Role", p.role.as_str().to_owned()))
+            .child(line(
+                "profile-created",
+                "Created",
+                format!("{} UTC", p.created_at),
+            ))
+            .child(line(
+                "profile-updated",
+                "Last changed",
+                format!("{} UTC", p.updated_at),
+            ));
+        if let Some(name) = &p.employee_name {
+            page = page.child(line("profile-employee", "Employee", name.clone()));
+        }
+    }
+    page = page
+        .child(
+            text("Change password")
+                .key("change-title")
+                .font(k.ty.ui_medium)
+                .color(k.c.text_base)
+                .mt(16.0),
+        )
+        .child(password_field(
+            k,
+            "current-password",
+            "Current password",
+            &s.current_password,
+            |s| &mut s.current_password,
+            State::change_own_password,
+        ))
+        .child(password_field(
+            k,
+            "new-password",
+            "New password",
+            &s.new_password,
+            |s| &mut s.new_password,
+            State::change_own_password,
+        ))
+        .child(password_field(
+            k,
+            "repeat-password",
+            "Repeat new password",
+            &s.repeat_password,
+            |s| &mut s.repeat_password,
+            State::change_own_password,
+        ));
+    if let Some(e) = error_line(s, k) {
+        page = page.child(e);
+    }
+    page.child(
+        Button::new("Change password")
+            .on_press(|s: &mut State| s.change_own_password())
+            .build(k)
+            .key("change-password"),
+    )
+}

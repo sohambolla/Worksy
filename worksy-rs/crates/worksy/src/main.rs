@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
-use rune::{AppSpec, Cx, El, col, tok};
+use rune::{App, AppSpec};
 
 #[derive(Parser)]
 #[command(version = worksy_core::version(), about = "Worksy attendance and leave. With no command, opens the app.")]
@@ -33,19 +33,33 @@ enum Command {
     Backup,
 }
 
-#[derive(Default)]
-struct State;
+mod ui;
+mod vulkan;
+mod widgets;
 
-fn view(_: &State, cx: &mut Cx<State>) -> El {
-    col()
-        .key("root")
-        .w_full()
-        .h_full()
-        .fill(tok::theme(cx.system_dark()).bg)
+fn spec() -> AppSpec<ui::State> {
+    AppSpec {
+        poll: Some(ui::poll),
+        ..AppSpec::new(
+            "Worksy",
+            (1280.0, 800.0),
+            || ui::State::new(PathBuf::new(), None),
+            ui::view,
+        )
+    }
 }
 
-fn spec() -> AppSpec<State> {
-    AppSpec::new("Worksy", (1280.0, 800.0), State::default, view)
+/// Opens the data dir's database (backing it up first) and runs the window.
+fn open_app(data_dir: Option<PathBuf>) -> worksy_core::Result<()> {
+    let data_dir = worksy_core::data_dir(data_dir)?;
+    let db = worksy_core::start(&data_dir)?;
+    rune::set_app_id("worksy");
+    // Clap owns the command line, so Rune reads no flags from it.
+    App::new(spec())
+        .init(move || ui::State::new(data_dir, db))
+        .args(Vec::new())
+        .run();
+    Ok(())
 }
 
 fn run(command: Command, data_dir: Option<PathBuf>) -> worksy_core::Result<bool> {
@@ -58,7 +72,12 @@ fn run(command: Command, data_dir: Option<PathBuf>) -> worksy_core::Result<bool>
         Command::Doctor => {
             let report = worksy_core::doctor(&data_dir)?;
             println!("{report}");
-            return Ok(report.healthy());
+            let vulkan = vulkan::devices();
+            match &vulkan {
+                Ok(devices) => println!("ok   vulkan       {}", devices.join(", ")),
+                Err(e) => println!("FAIL vulkan       {e}"),
+            }
+            return Ok(report.healthy() && vulkan.is_ok());
         }
     }
     Ok(true)
@@ -66,11 +85,11 @@ fn run(command: Command, data_dir: Option<PathBuf>) -> worksy_core::Result<bool>
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
-    let Some(command) = cli.command else {
-        rune::run(spec());
-        return ExitCode::SUCCESS;
+    let result = match cli.command {
+        Some(command) => run(command, cli.data_dir),
+        None => open_app(cli.data_dir).map(|()| true),
     };
-    match run(command, cli.data_dir) {
+    match result {
         Ok(true) => ExitCode::SUCCESS,
         Ok(false) => ExitCode::FAILURE,
         Err(e) => {
@@ -83,30 +102,162 @@ fn main() -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rune::{App, Env};
+    use rune::{Env, TextEdit};
+    use ui::{Route, Section, State};
+    use worksy_core::Db;
 
-    const SNAPSHOT: &str = "src/snapshots/empty_window.txt";
-
-    /// Headless element tree of the empty window. `BLESS=1 cargo test` rewrites the snapshot.
-    #[test]
-    fn empty_window_tree_matches_snapshot() {
-        assert_eq!(spec().title, "Worksy");
-        let mut rt = App::new(spec()).headless_runtime((1280.0, 800.0), Env::new(false, 1.0));
+    /// Headless element tree of `state`'s window, compared with `src/snapshots/<name>.txt`.
+    /// `BLESS=1 cargo test` rewrites the snapshots.
+    fn assert_snapshot(name: &str, state: State) {
+        let mut rt = App::new(spec())
+            .init(move || state)
+            .headless_runtime((1280.0, 800.0), Env::new(false, 1.0));
         rt.frame(0.0);
+        rt.settle_all();
         let tree: String = rt
             .elements()
             .iter()
             .map(|e| {
                 format!(
-                    "{} role={} key={:?} rect={:?} fill={:?}\n",
-                    e.path, e.role, e.key, e.rect, e.fill
+                    "{} role={} key={:?} text={:?} rect={:?} fill={:?}\n",
+                    e.path, e.role, e.key, e.text, e.rect, e.fill
                 )
             })
             .collect();
-        let path = format!("{}/{SNAPSHOT}", env!("CARGO_MANIFEST_DIR"));
+        let path = format!("{}/src/snapshots/{name}.txt", env!("CARGO_MANIFEST_DIR"));
         if std::env::var_os("BLESS").is_some() {
             std::fs::write(&path, &tree).unwrap();
         }
-        assert_eq!(tree, std::fs::read_to_string(&path).unwrap_or_default());
+        assert_eq!(
+            tree,
+            std::fs::read_to_string(&path).unwrap_or_default(),
+            "{name} snapshot"
+        );
+    }
+
+    /// A fresh database with the seeded admin/admin.
+    fn fresh_state(dir: &std::path::Path) -> State {
+        let db = Db::create(&dir.join("worksy.sqlite")).unwrap();
+        db.seed_admin().unwrap();
+        State::new(dir.to_path_buf(), Some(db))
+    }
+
+    #[test]
+    fn app_title() {
+        assert_eq!(spec().title, "Worksy");
+    }
+
+    #[test]
+    fn no_data_screen_when_there_is_no_database() {
+        let s = State::new(PathBuf::from("/nowhere"), None);
+        assert_eq!(s.route, Route::NoData);
+    }
+
+    #[test]
+    fn login_screen_snapshot() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut s = fresh_state(tmp.path());
+        s.username = TextEdit::new("admin");
+        s.password = TextEdit::new("wrong");
+        s.login();
+        assert_eq!(s.route, Route::Login);
+        assert_eq!(
+            s.form_error.as_deref(),
+            Some("Invalid username or password")
+        );
+        s.password = TextEdit::default();
+        assert_snapshot("login", s);
+    }
+
+    /// Signs in as the seeded admin, who must change the password.
+    fn forced_state(dir: &std::path::Path) -> State {
+        let mut s = fresh_state(dir);
+        s.username = TextEdit::new("admin");
+        s.password = TextEdit::new("admin");
+        s.login();
+        assert_eq!(s.route, Route::ForcedChange);
+        s
+    }
+
+    #[test]
+    fn forced_change_screen_snapshot() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut s = forced_state(tmp.path());
+        s.new_password = TextEdit::new("s3cret");
+        s.repeat_password = TextEdit::new("other");
+        s.finish_forced_change();
+        assert_eq!(s.route, Route::ForcedChange);
+        assert_eq!(
+            s.form_error.as_deref(),
+            Some("The new passwords do not match")
+        );
+        s.new_password = TextEdit::default();
+        s.repeat_password = TextEdit::default();
+        assert_snapshot("forced_change", s);
+    }
+
+    #[test]
+    fn forced_change_then_shell_then_logout() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut s = forced_state(tmp.path());
+        s.new_password = TextEdit::new("s3cret");
+        s.repeat_password = TextEdit::new("s3cret");
+        s.finish_forced_change();
+        assert_eq!(s.route, Route::Shell(Section::Dashboard));
+        assert!(!s.session.as_ref().unwrap().must_change_password);
+        assert!(s.password.text.is_empty(), "login password cleared");
+        assert!(s.toast.is_some());
+
+        s.go(Section::Profile);
+        assert_eq!(s.profile.as_ref().unwrap().username, "admin");
+        s.go(Section::Dashboard);
+
+        s.ask_logout();
+        let confirm = s.confirm.clone().expect("logout asks first");
+        assert_eq!(
+            s.route,
+            Route::Shell(Section::Dashboard),
+            "nothing happens before confirming"
+        );
+        s.confirm = None;
+        s.run(confirm.action);
+        assert_eq!(s.route, Route::Login);
+        assert!(s.session.is_none());
+
+        s.username = TextEdit::new("admin");
+        s.password = TextEdit::new("s3cret");
+        s.login();
+        assert_eq!(s.route, Route::Shell(Section::Dashboard));
+        s.toast = None;
+        assert_snapshot("shell", s);
+    }
+
+    #[test]
+    fn logout_confirm_dialog_snapshot() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut s = fresh_state(tmp.path());
+        s.session = Some(worksy_core::Session {
+            user_id: 1,
+            username: "admin".into(),
+            must_change_password: false,
+        });
+        s.route = Route::Shell(Section::Attendance);
+        s.ask_logout();
+        assert_snapshot("logout_confirm", s);
+    }
+
+    #[test]
+    fn toast_closes_itself() {
+        let mut s = State::new(PathBuf::from("/nowhere"), None);
+        s.toast = Some(widgets::Toast::info("Saved"));
+        let mut rt = App::new(spec())
+            .init(move || s)
+            .headless_runtime((1280.0, 800.0), Env::new(false, 1.0));
+        rt.frame(0.0);
+        assert!(rt.find("toast").is_some());
+        rt.frame(1.0);
+        rt.update(|s, _| assert!(s.toast.is_some(), "still up after 1 s"));
+        rt.frame(5.0);
+        rt.update(|s, _| assert!(s.toast.is_none(), "gone after 4 s"));
     }
 }

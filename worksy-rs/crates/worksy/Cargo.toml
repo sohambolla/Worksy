@@ -7,4 +7,9 @@ publish.workspace = true
 [dependencies]
 worksy-core.workspace = true
 rune = { workspace = true, features = ["accessibility", "dbus", "embedded-fonts"] }
+rune-kit.workspace = true
 clap = { version = "4.6.10", features = ["derive"] }
+ash = "0.38.0"
+
+[dev-dependencies]
+tempfile = "3.27.0"

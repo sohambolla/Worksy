@@ -1,5 +1,5 @@
-//! Loads every `oracle/golden/**/*.json` case and checks its shape. Replaying the cases
-//! against the facade comes in later tickets.
+//! Loads every `oracle/golden/**/*.json` case and checks its shape, and replays the areas
+//! that core implements so far (`seed`).
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -170,6 +170,110 @@ fn every_golden_case_parses_and_has_the_documented_shape() {
                 worksy_core::TABLES.contains(&table.as_str()),
                 "{at}: expect_state table {table}"
             );
+        }
+    }
+}
+
+/// An empty baseline database at `path` filled with the case's setup tables.
+/// `users.password` is plain text and stored as its bcrypt hash.
+pub fn setup_db(setup: &Setup, path: &Path) -> worksy_core::Db {
+    let Setup::Tables {
+        agencies,
+        policies,
+        employees,
+        users,
+        attendance_records,
+        leave_transactions,
+    } = setup
+    else {
+        panic!("fixture setups open a copy of oracle/fixture.sqlite instead");
+    };
+    let db = worksy_core::Db::create(path).unwrap();
+    let tables = [
+        ("agencies", agencies),
+        ("agency_leave_policies", policies),
+        ("employees", employees),
+        ("users", users),
+        ("attendance_records", attendance_records),
+        ("leave_transactions", leave_transactions),
+    ];
+    for (table, rows) in tables {
+        for row in rows {
+            let mut cols = Vec::new();
+            let mut values = Vec::new();
+            for (col, v) in row {
+                let (col, v) = match (col.as_str(), v) {
+                    ("password", Value::String(p)) => {
+                        ("password_hash", bcrypt::hash(p, 4).unwrap().into())
+                    }
+                    _ => (col.as_str(), sql_value(v)),
+                };
+                cols.push(format!("\"{col}\""));
+                values.push(v);
+            }
+            let marks = vec!["?"; cols.len()].join(", ");
+            let sql = format!(
+                "INSERT INTO \"{table}\" ({}) VALUES ({marks})",
+                cols.join(", ")
+            );
+            db.conn()
+                .execute(&sql, rusqlite::params_from_iter(values))
+                .unwrap();
+        }
+    }
+    db
+}
+
+fn sql_value(v: &Value) -> rusqlite::types::Value {
+    use rusqlite::types::Value as Sql;
+    match v {
+        Value::Null => Sql::Null,
+        Value::Bool(b) => Sql::Integer(i64::from(*b)),
+        Value::Number(n) => n
+            .as_i64()
+            .map_or_else(|| Sql::Real(n.as_f64().unwrap()), Sql::Integer),
+        Value::String(s) => Sql::Text(s.clone()),
+        other => panic!("no SQL value for {other}"),
+    }
+}
+
+/// `seed/*` are all superseded by US 7: no production mode, `admin`/`admin` with a forced
+/// change when no admin exists, and an existing admin left as it is. So each case checks
+/// that rule on its own setup instead of its recorded `expect`/`expect_state`.
+#[test]
+fn seed_cases_follow_us_7() {
+    use worksy_core::models::{User, UserRole};
+    let tmp = tempfile::tempdir().unwrap();
+    let cases: Vec<_> = load_golden()
+        .into_iter()
+        .filter(|(_, c)| c.area == "seed")
+        .collect();
+    assert_eq!(cases.len(), 3);
+    for (path, case) in cases {
+        assert_eq!(
+            case.superseded_by.as_deref(),
+            Some("US 7"),
+            "{}",
+            path.display()
+        );
+        let db = setup_db(
+            &case.setup,
+            &tmp.path().join(format!("{}.sqlite", case.name)),
+        );
+        let before = db.all::<User>().unwrap();
+        let had_admin = before.iter().any(|u| u.role == UserRole::Admin);
+
+        assert_eq!(db.seed_admin().unwrap(), !had_admin, "{}", case.name);
+
+        let after = db.all::<User>().unwrap();
+        if had_admin {
+            assert_eq!(after, before, "{}: existing admin changed", case.name);
+            let s = db.login("admin", "admin").unwrap();
+            assert!(!s.must_change_password, "{}", case.name);
+        } else {
+            assert_eq!(after.len(), before.len() + 1, "{}", case.name);
+            let s = db.login("admin", "admin").unwrap();
+            assert!(s.must_change_password, "{}", case.name);
         }
     }
 }

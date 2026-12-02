@@ -289,14 +289,19 @@ impl Db {
 
     /// Every row of `T`'s table, by id.
     pub fn all<T: Table>(&self) -> Result<Vec<T>> {
+        self.select("1", [])
+    }
+
+    /// The rows of `T`'s table matching the SQL condition `filter`, by id.
+    pub fn select<T: Table>(&self, filter: &str, params: impl rusqlite::Params) -> Result<Vec<T>> {
         let sql = format!(
-            "SELECT {} FROM \"{}\" ORDER BY id",
+            "SELECT {} FROM \"{}\" WHERE {filter} ORDER BY id",
             quoted(T::COLUMNS),
             T::NAME
         );
-        let mut stmt = self.conn.prepare(&sql)?;
+        let mut stmt = self.conn.prepare_cached(&sql)?;
         let rows = stmt
-            .query_map([], T::from_row)?
+            .query_map(params, T::from_row)?
             .collect::<rusqlite::Result<_>>()?;
         Ok(rows)
     }
@@ -442,6 +447,18 @@ pub fn migrate(from: &Path, data_dir: &Path, force: bool) -> Result<MigrateRepor
     })
 }
 
+/// Opens the data dir's database for the app: backs it up first (keeping the newest 10),
+/// opens it and seeds the admin. `None` when there is no database yet.
+pub fn start(data_dir: &Path) -> Result<Option<Db>> {
+    if !data_dir.join(DB_FILE).is_file() {
+        return Ok(None);
+    }
+    backup(data_dir)?;
+    let db = Db::open(&data_dir.join(DB_FILE))?;
+    db.seed_admin()?;
+    Ok(Some(db))
+}
+
 /// Copies the data dir's database to `backups/worksy-<UTC time>.sqlite` (the Windows app's
 /// naming) and keeps the newest 10 backups.
 pub fn backup(data_dir: &Path) -> Result<PathBuf> {
@@ -476,7 +493,7 @@ pub fn backup(data_dir: &Path) -> Result<PathBuf> {
     Ok(path)
 }
 
-/// Health of the data dir's database and the graphics driver.
+/// Health of the data dir's database.
 #[derive(Debug)]
 pub struct DoctorReport {
     pub database: PathBuf,
@@ -484,16 +501,11 @@ pub struct DoctorReport {
     pub foreign_key_violations: usize,
     /// The schema version, or why the schema is not recognized.
     pub schema: std::result::Result<u32, String>,
-    /// Vulkan device names, or why Vulkan is unavailable.
-    pub vulkan: std::result::Result<Vec<String>, String>,
 }
 
 impl DoctorReport {
     pub fn healthy(&self) -> bool {
-        self.integrity == "ok"
-            && self.foreign_key_violations == 0
-            && self.schema.is_ok()
-            && self.vulkan.is_ok()
+        self.integrity == "ok" && self.foreign_key_violations == 0 && self.schema.is_ok()
     }
 }
 
@@ -514,17 +526,13 @@ impl fmt::Display for DoctorReport {
             self.foreign_key_violations
         )?;
         match &self.schema {
-            Ok(v) => writeln!(f, "ok   schema       version {v} (latest {LATEST_VERSION})")?,
-            Err(e) => writeln!(f, "FAIL schema       {e}")?,
-        }
-        match &self.vulkan {
-            Ok(devices) => write!(f, "ok   vulkan       {}", devices.join(", ")),
-            Err(e) => write!(f, "FAIL vulkan       {e}"),
+            Ok(v) => write!(f, "ok   schema       version {v} (latest {LATEST_VERSION})"),
+            Err(e) => write!(f, "FAIL schema       {e}"),
         }
     }
 }
 
-/// Checks the data dir's database (without migrating it) and Vulkan.
+/// Checks the data dir's database without migrating it.
 pub fn doctor(data_dir: &Path) -> Result<DoctorReport> {
     let database = data_dir.join(DB_FILE);
     if !database.is_file() {
@@ -538,42 +546,8 @@ pub fn doctor(data_dir: &Path) -> Result<DoctorReport> {
         integrity: integrity(&conn)?,
         foreign_key_violations: foreign_key_violations(&conn)?,
         schema: schema_version(&conn).map_err(|e| e.to_string()),
-        vulkan: vulkan_devices(),
         database,
     })
-}
-
-/// Names of the Vulkan devices the loader finds.
-pub fn vulkan_devices() -> std::result::Result<Vec<String>, String> {
-    use ash::vk;
-    // SAFETY: loads the system Vulkan loader; the instance is destroyed before returning.
-    unsafe {
-        let entry = ash::Entry::load()
-            .map_err(|e| format!("no Vulkan loader (install vulkan-icd-loader): {e}"))?;
-        let app = vk::ApplicationInfo::default().api_version(vk::API_VERSION_1_1);
-        let instance = entry
-            .create_instance(
-                &vk::InstanceCreateInfo::default().application_info(&app),
-                None,
-            )
-            .map_err(|e| format!("cannot create a Vulkan instance (no driver installed?): {e}"))?;
-        let devices = instance.enumerate_physical_devices().map(|ds| {
-            ds.into_iter()
-                .map(|d| {
-                    let props = instance.get_physical_device_properties(d);
-                    props
-                        .device_name_as_c_str()
-                        .map_or_else(|_| "?".into(), |n| n.to_string_lossy().into_owned())
-                })
-                .collect::<Vec<_>>()
-        });
-        instance.destroy_instance(None);
-        match devices {
-            Ok(d) if !d.is_empty() => Ok(d),
-            Ok(_) => Err("no Vulkan device found".into()),
-            Err(e) => Err(format!("cannot list Vulkan devices: {e}")),
-        }
-    }
 }
 
 #[cfg(test)]
