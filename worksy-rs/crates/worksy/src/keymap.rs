@@ -1,0 +1,529 @@
+//! The one keymap: every shortcut (keys, label, scope), and the one key handler that runs
+//! them. Screens add their keys to [`screen_keys`] and handle their commands in [`run`];
+//! nothing else in the app reads keys. See "Adding shortcuts to a screen" in the roadmap.
+
+use rune::{El, Key, KeyEvent, Tx, col, row, text};
+use rune_kit::{Dialog, Kit};
+
+use crate::ui::{Import, Route, Section, State, muted};
+
+/// Seconds the first key of a sequence (the `g` of `gg`) waits for the next one.
+pub const SEQUENCE_SECONDS: f64 = 1.0;
+
+/// Where a binding applies.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Scope {
+    Global,
+    Screen,
+    List,
+    #[allow(dead_code, reason = "no grid until the monthly grid (#11)")]
+    Grid,
+    Dialog,
+}
+
+impl Scope {
+    fn title(self) -> &'static str {
+        match self {
+            Scope::Global => "Everywhere",
+            Scope::Screen => "This screen",
+            Scope::List => "Lists",
+            Scope::Grid => "Grids",
+            Scope::Dialog => "Dialogs",
+        }
+    }
+}
+
+/// What a binding does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Cmd {
+    NextSection,
+    PrevSection,
+    Search,
+    Help,
+    Escape,
+    Down,
+    Up,
+    #[allow(dead_code, reason = "no grid until the monthly grid (#11)")]
+    Left,
+    #[allow(dead_code, reason = "no grid until the monthly grid (#11)")]
+    Right,
+    First,
+    Last,
+    Filter,
+    Open,
+    New,
+    Delete,
+    Confirm,
+    /// Focus the screen's first text field (vim's `i`).
+    Insert,
+    ImportFolder,
+    ImportFile,
+    StartEmpty,
+    Continue,
+    Policy,
+    PrevYear,
+    NextYear,
+    ThisYear,
+}
+
+/// One shortcut. `keys` is a sequence of key names: a typed character (`j`, `G` is Shift+G,
+/// `?`), `Esc`, `Enter`, or `Ctrl+K`.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Binding {
+    pub keys: &'static [&'static str],
+    pub label: &'static str,
+    pub scope: Scope,
+    pub cmd: Cmd,
+}
+
+const fn bind(
+    keys: &'static [&'static str],
+    label: &'static str,
+    scope: Scope,
+    cmd: Cmd,
+) -> Binding {
+    Binding {
+        keys,
+        label,
+        scope,
+        cmd,
+    }
+}
+
+impl Binding {
+    /// How the help overlay writes the keys: `Shift+J`, `gg`, `Ctrl+K`.
+    pub fn keys_label(&self) -> String {
+        match self.keys {
+            [k] if k.len() == 1 && k.chars().all(|c| c.is_ascii_uppercase()) => {
+                format!("Shift+{k}")
+            }
+            keys => keys.concat(),
+        }
+    }
+}
+
+use Cmd::*;
+use Scope::*;
+
+pub const GLOBAL: &[Binding] = &[
+    bind(&["?"], "Show these shortcuts", Global, Help),
+    bind(&["Esc"], "Leave the field, close or cancel", Global, Escape),
+];
+
+/// Global keys inside the signed-in shell.
+pub const SHELL: &[Binding] = &[
+    bind(&["J"], "Next section", Global, NextSection),
+    bind(&["K"], "Previous section", Global, PrevSection),
+    bind(&["Ctrl+K"], "Search", Global, Search),
+];
+
+pub const LIST: &[Binding] = &[
+    bind(&["j"], "Next row", List, Down),
+    bind(&["k"], "Previous row", List, Up),
+    bind(&["g", "g"], "First row", List, First),
+    bind(&["G"], "Last row", List, Last),
+    bind(&["Enter"], "Edit the selected row", List, Open),
+    bind(&["e"], "Edit the selected row", List, Open),
+    bind(&["n"], "New", List, New),
+    bind(&["d", "d"], "Delete the selected row", List, Delete),
+];
+
+pub const FILTER: &[Binding] = &[bind(&["/"], "Search the list", List, Filter)];
+
+/// Grids move left and right too, on top of [`LIST`]. For the monthly grid.
+#[allow(dead_code, reason = "no grid until the monthly grid (#11)")]
+pub const GRID: &[Binding] = &[
+    bind(&["h"], "Previous column", Grid, Left),
+    bind(&["l"], "Next column", Grid, Right),
+];
+
+pub const DIALOG: &[Binding] = &[
+    bind(&["y"], "Confirm", Dialog, Confirm),
+    bind(&["Esc"], "Cancel", Dialog, Escape),
+];
+
+/// The help and search overlays only close.
+const OVERLAY: &[Binding] = &[
+    bind(&["?"], "Close", Dialog, Help),
+    bind(&["Esc"], "Close", Dialog, Escape),
+];
+
+const FIRST_RUN: &[Binding] = &[
+    bind(&["o"], "Import Windows folder", Screen, ImportFolder),
+    bind(&["f"], "Import a worksy.sqlite file", Screen, ImportFile),
+    bind(&["s"], "Start empty", Screen, StartEmpty),
+];
+const IMPORTED: &[Binding] = &[bind(&["c"], "Continue to sign in", Screen, Continue)];
+const FORMS: &[Binding] = &[bind(&["i"], "Go to the first field", Screen, Insert)];
+const AGENCIES: &[Binding] = &[bind(
+    &["p"],
+    "Edit the selected agency's leave policy",
+    Screen,
+    Policy,
+)];
+const HOLIDAYS: &[Binding] = &[
+    bind(&["H"], "Previous year", Screen, PrevYear),
+    bind(&["L"], "Next year", Screen, NextYear),
+    bind(&["t"], "This year", Screen, ThisYear),
+];
+
+/// The current screen's own keys, past the global ones.
+fn screen_keys(s: &State) -> Vec<&'static [Binding]> {
+    match s.route {
+        Route::FirstRun => match s.import {
+            None | Some(Import::Failed(_)) => vec![FIRST_RUN],
+            Some(Import::Done(_)) => vec![IMPORTED],
+            Some(Import::Running(_)) => vec![],
+        },
+        Route::Refused => vec![],
+        Route::Login | Route::ForcedChange => vec![FORMS],
+        Route::Shell(Section::Profile) => vec![SHELL, FORMS],
+        Route::Shell(Section::Agencies) => vec![SHELL, LIST, FILTER, AGENCIES],
+        Route::Shell(Section::Calendar) => vec![SHELL, LIST, HOLIDAYS],
+        Route::Shell(_) => vec![SHELL],
+    }
+}
+
+/// Every action on the current screen, ignoring any open dialog: what `?` lists.
+pub fn screen_bindings(s: &State) -> Vec<&'static Binding> {
+    GLOBAL
+        .iter()
+        .chain(screen_keys(s).into_iter().flatten())
+        .collect()
+}
+
+/// The keys that work right now: a dialog's, or the screen's.
+pub fn active(s: &State) -> Vec<&'static Binding> {
+    if s.overlay.is_some() {
+        OVERLAY.iter().collect()
+    } else if s.confirm.is_some() {
+        DIALOG.iter().collect()
+    } else {
+        screen_bindings(s)
+    }
+}
+
+/// The help and search overlays.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Overlay {
+    Help,
+    /// Placeholder until global search (#16).
+    Search,
+}
+
+/// The start of a sequence, waiting for its next key.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Pending {
+    pub keys: Vec<String>,
+    /// When the first key came, on the frame clock.
+    pub at: f64,
+}
+
+/// A selected row (and column, in a grid) that j/k/h/l/gg/G move.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct Cursor {
+    pub row: usize,
+    pub col: usize,
+}
+
+impl Cursor {
+    /// Moves for `cmd` within `rows` × `cols`. False for a command that isn't a move.
+    pub fn step(&mut self, cmd: Cmd, rows: usize, cols: usize) -> bool {
+        let (last_row, last_col) = (rows.saturating_sub(1), cols.saturating_sub(1));
+        self.row = self.row.min(last_row);
+        self.col = self.col.min(last_col);
+        match cmd {
+            Down => self.row = (self.row + 1).min(last_row),
+            Up => self.row = self.row.saturating_sub(1),
+            Right => self.col = (self.col + 1).min(last_col),
+            Left => self.col = self.col.saturating_sub(1),
+            First => self.row = 0,
+            Last => self.row = last_row,
+            _ => return false,
+        }
+        true
+    }
+
+    /// The selected item, kept in range when the list shrank.
+    pub fn pick<'a, T>(&self, items: &'a [T]) -> Option<&'a T> {
+        items.get(self.row.min(items.len().saturating_sub(1)))
+    }
+
+    /// Whether row `i` of `len` is the selected one.
+    pub fn on(&self, i: usize, len: usize) -> bool {
+        i == self.row.min(len.saturating_sub(1))
+    }
+}
+
+/// The name a key goes by in [`Binding::keys`], or `None` for keys the keymap never binds.
+fn key_name(ev: &KeyEvent) -> Option<String> {
+    let m = ev.mods;
+    match &ev.key {
+        Key::Command(c) if !m.alt && !m.logo => Some(format!("Ctrl+{}", c.to_ascii_uppercase())),
+        Key::Text(t) if !m.cmd && !m.ctrl && !m.alt && !m.logo && t.chars().count() == 1 => {
+            Some(t.clone())
+        }
+        Key::Escape => Some("Esc".into()),
+        Key::Enter if m == Default::default() => Some("Enter".into()),
+        _ => None,
+    }
+}
+
+/// The window's key hook (`App::on_key_capture`), so it sees keys before any control.
+pub fn on_key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
+    let Some(name) = key_name(ev) else {
+        return false;
+    };
+    // Insert mode: a text field types every key but Ctrl chords; Esc leaves it.
+    if tx.text_focused() {
+        if name == "Esc" {
+            s.pending = None;
+            tx.blur();
+            return true;
+        }
+        if !name.starts_with("Ctrl+") {
+            return false;
+        }
+    }
+    // A focused button takes its own Enter.
+    if name == "Enter" && tx.focused().is_some() {
+        return false;
+    }
+    let now = tx.clock();
+    let mut keys = s
+        .pending
+        .take()
+        .filter(|p| now < p.at + SEQUENCE_SECONDS)
+        .map_or_else(Vec::new, |p| p.keys);
+    keys.push(name.clone());
+    if !press(s, keys, now, tx) && name != "Esc" {
+        // `gj`: drop the dead `g` and try `j` on its own.
+        return press(s, vec![name], now, tx);
+    }
+    true
+}
+
+/// Runs the binding `keys` names, or waits for the rest of a sequence. False when nothing
+/// starts with `keys`.
+fn press(s: &mut State, keys: Vec<String>, now: f64, tx: &mut Tx) -> bool {
+    let active = active(s);
+    let same =
+        |b: &Binding, n: usize| b.keys.len() >= n && b.keys.iter().zip(&keys).all(|(a, b)| a == b);
+    if let Some(b) = active
+        .iter()
+        .find(|b| b.keys.len() == keys.len() && same(b, keys.len()))
+    {
+        run(s, b.cmd, tx);
+        return true;
+    }
+    if active.iter().any(|b| same(b, keys.len())) {
+        s.pending = Some(Pending { keys, at: now });
+        tx.wake_at(now + SEQUENCE_SECONDS);
+        return true;
+    }
+    false
+}
+
+/// Frame hook: a sequence left half-typed times out. Returns true when it did.
+pub fn poll(s: &mut State, now: f64) -> bool {
+    let expired = s
+        .pending
+        .as_ref()
+        .is_some_and(|p| now >= p.at + SEQUENCE_SECONDS);
+    if expired {
+        s.pending = None;
+    }
+    expired
+}
+
+fn next_section(current: Section, by: isize) -> Section {
+    let all = Section::ALL;
+    let i = all.iter().position(|&x| x == current).unwrap_or(0) as isize;
+    all[(i + by).rem_euclid(all.len() as isize) as usize]
+}
+
+fn run(s: &mut State, cmd: Cmd, tx: &mut Tx) {
+    let section = match s.route {
+        Route::Shell(section) => Some(section),
+        _ => None,
+    };
+    match (cmd, section) {
+        (Help, _) => {
+            s.overlay = match s.overlay {
+                Some(Overlay::Help) => None,
+                _ => Some(Overlay::Help),
+            }
+        }
+        (Search, _) => s.overlay = Some(Overlay::Search),
+        (NextSection, Some(x)) => s.go(next_section(x, 1)),
+        (PrevSection, Some(x)) => s.go(next_section(x, -1)),
+        (Escape, _) => escape(s),
+        (Confirm, _) => {
+            if let Some(c) = s.confirm.take() {
+                s.run(c.action);
+            }
+        }
+        (ImportFolder, _) => crate::ui::pick_import(tx, true),
+        (ImportFile, _) => crate::ui::pick_import(tx, false),
+        (StartEmpty, _) => s.start_empty(),
+        (Continue, _) => s.finish_import(),
+        (Insert, _) => tx.focus(
+            match s.route {
+                Route::Login => "username",
+                Route::ForcedChange => "new-password",
+                _ => "current-password",
+            },
+            true,
+        ),
+        (_, Some(Section::Agencies)) => s.agency_key(cmd, tx),
+        (_, Some(Section::Calendar)) => s.holiday_key(cmd, tx),
+        _ => {}
+    }
+}
+
+/// Esc in normal mode: closes the top dialog, else the screen's open form.
+fn escape(s: &mut State) {
+    if s.overlay.take().is_some() || s.confirm.take().is_some() {
+        return;
+    }
+    match s.route {
+        Route::Shell(Section::Agencies) => s.close_agency_form(),
+        Route::Shell(Section::Calendar) => s.clear_holiday_form(),
+        _ => s.form_error = None,
+    }
+}
+
+/// The overlays: `?` help and the Ctrl+K search placeholder.
+pub fn overlay(s: &State, k: &Kit, layer: &mut Vec<El>) {
+    let close = |s: &mut State| s.overlay = None;
+    match s.overlay {
+        None => {}
+        Some(Overlay::Search) => Dialog::new("search", "Search")
+            .description("Searching employees and agencies arrives in a later release.")
+            .width(400.0)
+            .fit()
+            .open(true)
+            .on_close(close)
+            .build(k, layer),
+        Some(Overlay::Help) => {
+            let mut list = col().key("help-list").w_full().px(16.0).pb(16.0).gap(4.0);
+            let mut scope = None;
+            let all = screen_bindings(s).into_iter().chain(DIALOG);
+            for (i, b) in all.enumerate() {
+                if scope != Some(b.scope) {
+                    scope = Some(b.scope);
+                    list = list.child(
+                        text(b.scope.title())
+                            .key(format!("help-scope-{i}"))
+                            .font(k.ty.ui_medium)
+                            .color(k.c.text_base)
+                            .mt(8.0),
+                    );
+                }
+                list = list.child(
+                    row()
+                        .key(format!("help-{i}"))
+                        .w_full()
+                        .gap(12.0)
+                        .child(
+                            text(b.keys_label())
+                                .font(k.ty.ui_medium)
+                                .color(k.c.text_base)
+                                .w(96.0),
+                        )
+                        .child(muted(k, "label", b.label)),
+                );
+            }
+            Dialog::new("help", "Keyboard shortcuts")
+                .width(480.0)
+                .fit()
+                .open(true)
+                .on_close(close)
+                .child(list)
+                .build(k, layer);
+        }
+    }
+}
+
+/// The half-typed sequence (`g…`), shown while it waits.
+pub fn pending(s: &State, k: &Kit) -> Option<El> {
+    let p = s.pending.as_ref()?;
+    Some(
+        text(format!("{}…", p.keys.concat()))
+            .key("pending-keys")
+            .role("status")
+            .font(k.ty.ui_medium)
+            .color(k.c.text_muted),
+    )
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+
+    /// Every table a screen can put together.
+    const TABLES: &[&[Binding]] = &[
+        GLOBAL, SHELL, LIST, FILTER, GRID, DIALOG, OVERLAY, FIRST_RUN, IMPORTED, FORMS, AGENCIES,
+        HOLIDAYS,
+    ];
+
+    /// No key (or sequence) in `set` is another's, or the start of another's.
+    pub(crate) fn assert_no_clash(what: &str, set: &[&Binding]) {
+        for (i, a) in set.iter().enumerate() {
+            for b in &set[i + 1..] {
+                let n = a.keys.len().min(b.keys.len());
+                assert_ne!(a.keys[..n], b.keys[..n], "{what}: {a:?} clashes with {b:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn no_clash_within_a_scope() {
+        for scope in [Global, Screen, List, Grid, Dialog] {
+            for table in TABLES {
+                let set: Vec<_> = table.iter().filter(|b| b.scope == scope).collect();
+                assert_no_clash(&format!("{scope:?}"), &set);
+            }
+        }
+        // A grid is a list with columns.
+        let grid: Vec<_> = LIST.iter().chain(GRID).chain(SHELL).chain(GLOBAL).collect();
+        assert_no_clash("grid screen", &grid);
+    }
+
+    #[test]
+    fn cursor_moves_and_stays_in_range() {
+        let mut c = Cursor::default();
+        for cmd in [Down, Down, Down, Right, Right, Right] {
+            assert!(c.step(cmd, 3, 2));
+        }
+        assert_eq!(c, Cursor { row: 2, col: 1 });
+        c.step(Up, 3, 2);
+        c.step(Left, 3, 2);
+        assert_eq!(c, Cursor { row: 1, col: 0 });
+        c.step(Last, 5, 2);
+        assert_eq!(c.row, 4);
+        c.step(First, 5, 2);
+        assert_eq!(c.row, 0);
+        assert!(!c.step(Open, 5, 2));
+        // The list shrank under the cursor.
+        let c = Cursor { row: 9, col: 0 };
+        assert_eq!(c.pick(&[1, 2]), Some(&2));
+        assert!(c.on(1, 2));
+        assert_eq!(c.pick::<i32>(&[]), None);
+    }
+
+    #[test]
+    fn sections_wrap() {
+        assert_eq!(next_section(Section::Profile, 1), Section::Dashboard);
+        assert_eq!(next_section(Section::Dashboard, -1), Section::Profile);
+        assert_eq!(next_section(Section::Dashboard, 1), Section::Attendance);
+    }
+
+    #[test]
+    fn keys_label() {
+        assert_eq!(SHELL[0].keys_label(), "Shift+J");
+        assert_eq!(LIST[2].keys_label(), "gg");
+        assert_eq!(SHELL[2].keys_label(), "Ctrl+K");
+        assert_eq!(GLOBAL[0].keys_label(), "?");
+    }
+}

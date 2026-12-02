@@ -10,6 +10,7 @@ use worksy_core::{DB_FILE, Db, MigrateReport, Profile, Session};
 
 use crate::agencies;
 use crate::holidays::{self, Holidays};
+use crate::keymap::{self, Overlay, Pending};
 use crate::widgets::{self, Confirm, Toast};
 
 /// Shell sections, one per feature area of spec #1, in sidebar order.
@@ -117,6 +118,10 @@ pub struct State {
     pub import: Option<Import>,
     /// Why the database was refused, on [`Route::Refused`].
     pub refused: Option<String>,
+    /// The open help or search overlay.
+    pub overlay: Option<Overlay>,
+    /// A half-typed key sequence.
+    pub pending: Option<Pending>,
 }
 
 impl State {
@@ -146,6 +151,8 @@ impl State {
             agencies: agencies::Page::default(),
             import: None,
             refused: None,
+            overlay: None,
+            pending: None,
         }
     }
 
@@ -332,9 +339,9 @@ impl State {
     }
 }
 
-/// Frame hook: takes a finished import and times out the toast.
+/// Frame hook: takes a finished import, times out the toast and a half-typed key sequence.
 pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
-    let imported = s.poll_import();
+    let imported = s.poll_import() | keymap::poll(s, now);
     if matches!(s.import, Some(Import::Running(_))) {
         tx.wake_after(Duration::from_millis(100));
     }
@@ -358,6 +365,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .child(body);
     let mut layer = Vec::new();
     widgets::confirm(s, &k, &mut layer);
+    keymap::overlay(s, &k, &mut layer);
     widgets::toast(s, &k, &mut layer);
     rune_kit::root(base, layer)
 }
@@ -431,7 +439,7 @@ fn password_field(
 }
 
 /// Asks for the Windows data with a native folder (`folder`) or file dialog, then imports it.
-fn pick_import(tx: &mut Tx, folder: bool) {
+pub(crate) fn pick_import(tx: &mut Tx, folder: bool) {
     let answer = |s: &mut State, picked: FileDialogResult, _: &mut Tx| match picked {
         Ok(Some(from)) => s.import(from),
         Ok(None) => {}
@@ -654,10 +662,17 @@ fn shell(s: &State, k: &Kit, current: Section) -> El {
         .label("Sections")
         .header_padding(16.0, 8.0)
         .header(
-            text("Worksy")
-                .key("brand")
-                .font(k.ty.ui_medium)
-                .color(k.c.text_base),
+            row()
+                .key("brand-row")
+                .w_full()
+                .child(
+                    text("Worksy")
+                        .key("brand")
+                        .font(k.ty.ui_medium)
+                        .color(k.c.text_base)
+                        .grow(1.0),
+                )
+                .children(keymap::pending(s, k)),
         );
     for section in Section::ALL {
         nav = nav.child(

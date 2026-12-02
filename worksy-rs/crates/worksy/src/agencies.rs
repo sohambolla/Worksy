@@ -6,6 +6,7 @@ use rune_kit::{Button, ButtonVariant, Field, Kit, Switch, TextInput};
 use worksy_core::models::{Agency, AgencyLeavePolicy};
 use worksy_core::{AgencyInput, ListedPolicy, PolicyInput};
 
+use crate::keymap::{Cmd, Cursor};
 use crate::ui::{Action, State, error_line, heading, muted};
 use crate::widgets::{Confirm, Toast};
 
@@ -35,6 +36,8 @@ pub struct Page {
     pub end_month: TextEdit,
     pub carry_forward: bool,
     pub max_carry_forward: TextEdit,
+    /// The selected agency, for the list keys.
+    pub cursor: Cursor,
 }
 
 impl Page {
@@ -171,6 +174,36 @@ impl State {
             verb: "Delete agency".into(),
             action: Action::DeleteAgency(agency.id, agency.name.clone()),
         });
+    }
+
+    /// The agency list's keys.
+    pub fn agency_key(&mut self, cmd: Cmd, tx: &mut Tx) {
+        let p = &mut self.agencies;
+        if p.cursor.step(cmd, p.agencies.len(), 1) {
+            return;
+        }
+        if cmd == Cmd::Filter {
+            return tx.focus("agency-search", true);
+        }
+        if cmd == Cmd::New {
+            self.open_agency_form(None);
+            return tx.focus("agency-name", true);
+        }
+        let Some(a) = p.cursor.pick(&p.agencies).cloned() else {
+            return;
+        };
+        match cmd {
+            Cmd::Open => {
+                self.open_agency_form(Some(&a));
+                tx.focus("agency-name", true);
+            }
+            Cmd::Policy => {
+                self.open_policy_form(&a);
+                tx.focus("leaves-per-month", true);
+            }
+            Cmd::Delete => self.ask_delete_agency(&a),
+            _ => {}
+        }
     }
 
     pub fn delete_agency(&mut self, id: i64, name: &str) {
@@ -387,7 +420,7 @@ fn agency_list(s: &State, k: &Kit) -> El {
         };
         return list.child(muted(k, "agencies-empty", note));
     }
-    for a in &p.agencies {
+    for (i, a) in p.agencies.iter().enumerate() {
         let policy = p.active_policy(a.id);
         let (accrual, year, carry) = match policy {
             Some(p) => (
@@ -399,9 +432,12 @@ fn agency_list(s: &State, k: &Kit) -> El {
         };
         let key = format!("agency-{}", a.id);
         let (edit, pol, del) = (a.clone(), a.clone(), a.clone());
+        let mut line = row();
+        if p.cursor.on(i, p.agencies.len()) {
+            line = line.fill(k.c.layer_01);
+        }
         list = list.child(
-            row()
-                .key(key.clone())
+            line.key(key.clone())
                 .w_full()
                 .gap(8.0)
                 .items_center()

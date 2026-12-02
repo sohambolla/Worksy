@@ -4,6 +4,7 @@ use rune::{El, ScrollSpec, TextEdit, Tx, col, row, text};
 use rune_kit::{Badge, BadgeVariant, Button, ButtonVariant, Checkbox, Field, Kit, TextInput};
 use worksy_core::models::{Date, Holiday, HolidayKind};
 
+use crate::keymap::{Cmd, Cursor};
 use crate::ui::{Action, State, error_line, heading, muted};
 use crate::widgets::{Confirm, Toast};
 
@@ -17,6 +18,8 @@ pub struct Holidays {
     pub date: TextEdit,
     pub name: TextEdit,
     pub optional: bool,
+    /// The selected holiday, for the list keys.
+    pub cursor: Cursor,
 }
 
 impl State {
@@ -91,6 +94,31 @@ impl State {
             verb: "Remove".into(),
             action: Action::RemoveHoliday(id),
         });
+    }
+
+    /// The holiday list's keys.
+    pub fn holiday_key(&mut self, cmd: Cmd, tx: &mut Tx) {
+        let h = &mut self.holidays;
+        if h.cursor.step(cmd, h.list.len(), 1) {
+            return;
+        }
+        let year = h.year;
+        let id = h.cursor.pick(&h.list).map(|x| x.id);
+        match (cmd, id) {
+            (Cmd::PrevYear, _) => self.show_holidays(year - 1),
+            (Cmd::NextYear, _) => self.show_holidays(year + 1),
+            (Cmd::ThisYear, _) => self.show_holidays(worksy_core::today().year()),
+            (Cmd::New, _) => {
+                self.clear_holiday_form();
+                tx.focus("holiday-date", true);
+            }
+            (Cmd::Open, Some(id)) => {
+                self.edit_holiday(id);
+                tx.focus("holiday-name", true);
+            }
+            (Cmd::Delete, Some(id)) => self.ask_remove_holiday(id),
+            _ => {}
+        }
     }
 
     pub fn remove_holiday(&mut self, id: i64) {
@@ -214,7 +242,7 @@ fn form(s: &State, k: &Kit) -> El {
     form
 }
 
-fn holiday_row(h: &Holiday, editing: bool, k: &Kit) -> El {
+fn holiday_row(h: &Holiday, editing: bool, selected: bool, k: &Kit) -> El {
     let id = h.id;
     let (kind, variant) = match h.kind {
         HolidayKind::Standard => ("Holiday", BadgeVariant::Accent),
@@ -251,6 +279,8 @@ fn holiday_row(h: &Holiday, editing: bool, k: &Kit) -> El {
                 .key("remove"),
         );
     if editing {
+        r = r.fill(k.c.layer_02);
+    } else if selected {
         r = r.fill(k.c.layer_01);
     }
     r
@@ -264,7 +294,10 @@ pub fn page(s: &State, k: &Kit) -> El {
         col().key("holiday-rows").w_full().children(
             h.list
                 .iter()
-                .map(|x| holiday_row(x, h.editing == Some(x.id), k))
+                .enumerate()
+                .map(|(i, x)| {
+                    holiday_row(x, h.editing == Some(x.id), h.cursor.on(i, h.list.len()), k)
+                })
                 .collect::<Vec<_>>(),
         )
     };
