@@ -1,0 +1,607 @@
+//! SQLite storage: connections, schema versioning, migrate, backup and doctor.
+
+use std::fmt;
+use std::fs;
+use std::os::unix::fs::DirBuilderExt;
+use std::path::{Path, PathBuf};
+
+use rusqlite::{Connection, OpenFlags};
+use sha2::{Digest, Sha256};
+
+use crate::models::Table;
+
+/// Schema migrations. Entry `i` takes the schema to version `i + 1`; the baseline is version 1.
+const MIGRATIONS: &[&str] = &[include_str!("../migrations/0001_baseline.sql")];
+
+/// Schema version this build writes.
+pub const LATEST_VERSION: u32 = MIGRATIONS.len() as u32;
+
+/// The 9 baseline tables, parents before children.
+pub const TABLES: [&str; 9] = [
+    "users",
+    "agencies",
+    "agency_leave_policies",
+    "employees",
+    "attendance_records",
+    "attendance_history",
+    "leave_transactions",
+    "attendance_flags",
+    "attendance_report_approvals",
+];
+
+/// The database file name, on Windows and in the data dir.
+pub const DB_FILE: &str = "worksy.sqlite";
+const BACKUP_DIR: &str = "backups";
+const KEEP_BACKUPS: usize = 10;
+
+#[derive(Debug)]
+pub enum Error {
+    Sqlite(rusqlite::Error),
+    Io(std::io::Error),
+    /// The operation was refused; the message says why.
+    Refused(String),
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Error::Sqlite(e) => write!(f, "database error: {e}"),
+            Error::Io(e) => write!(f, "file error: {e}"),
+            Error::Refused(m) => f.write_str(m),
+        }
+    }
+}
+
+impl std::error::Error for Error {}
+
+impl From<rusqlite::Error> for Error {
+    fn from(e: rusqlite::Error) -> Self {
+        Error::Sqlite(e)
+    }
+}
+
+impl From<std::io::Error> for Error {
+    fn from(e: std::io::Error) -> Self {
+        Error::Io(e)
+    }
+}
+
+pub type Result<T> = std::result::Result<T, Error>;
+
+fn refused<T>(msg: impl Into<String>) -> Result<T> {
+    Err(Error::Refused(msg.into()))
+}
+
+/// The data dir: `override_dir`, else `$WORKSY_DATA_DIR`, else `$XDG_DATA_HOME/worksy`,
+/// else `~/.local/share/worksy`.
+pub fn data_dir(override_dir: Option<PathBuf>) -> Result<PathBuf> {
+    let env = |k| {
+        std::env::var_os(k)
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+    };
+    resolve_data_dir(
+        override_dir,
+        env("WORKSY_DATA_DIR"),
+        env("XDG_DATA_HOME"),
+        env("HOME"),
+    )
+    .map_or_else(|| refused("no data dir: set WORKSY_DATA_DIR or HOME"), Ok)
+}
+
+fn resolve_data_dir(
+    override_dir: Option<PathBuf>,
+    worksy: Option<PathBuf>,
+    xdg: Option<PathBuf>,
+    home: Option<PathBuf>,
+) -> Option<PathBuf> {
+    override_dir
+        .or(worksy)
+        .or_else(|| xdg.filter(|p| p.is_absolute()).map(|p| p.join("worksy")))
+        .or_else(|| home.map(|h| h.join(".local/share/worksy")))
+}
+
+/// Creates `dir` (and missing parents) with mode 0700. An existing dir is left as it is.
+fn create_private_dir(dir: &Path) -> Result<()> {
+    fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(dir)?;
+    Ok(())
+}
+
+fn path_str(path: &Path) -> Result<&str> {
+    path.to_str().map_or_else(
+        || refused(format!("path is not UTF-8: {}", path.display())),
+        Ok,
+    )
+}
+
+/// Opens an existing database read-write with WAL and foreign keys on.
+/// Every read-write connection goes through here.
+pub fn connect(path: &Path) -> Result<Connection> {
+    let flags = OpenFlags::default().difference(OpenFlags::SQLITE_OPEN_CREATE);
+    let conn = Connection::open_with_flags(path, flags)?;
+    let mode: String = conn.query_row("PRAGMA journal_mode = WAL", [], |r| r.get(0))?;
+    if mode != "wal" {
+        return refused(format!(
+            "{}: cannot turn on WAL (journal mode is {mode})",
+            path.display()
+        ));
+    }
+    conn.pragma_update(None, "foreign_keys", true)?;
+    Ok(conn)
+}
+
+/// Opens a database read-only, for a source that must never be written. WAL is not turned on
+/// because that would rewrite the file header.
+fn connect_read_only(path: &Path) -> Result<Connection> {
+    if !path.is_file() {
+        return refused(format!("no database at {}", path.display()));
+    }
+    let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    conn.pragma_update(None, "foreign_keys", true)?;
+    Ok(conn)
+}
+
+/// SHA-256 of the schema in `sqlite_master`, sorted, with whitespace collapsed.
+pub fn fingerprint(conn: &Connection) -> Result<String> {
+    let mut stmt = conn.prepare(
+        "SELECT type, name, tbl_name, sql FROM sqlite_master WHERE sql IS NOT NULL ORDER BY type, name",
+    )?;
+    let mut rows = stmt.query([])?;
+    let mut hash = Sha256::new();
+    while let Some(r) = rows.next()? {
+        let sql: String = r.get(3)?;
+        let sql = sql.split_whitespace().collect::<Vec<_>>().join(" ");
+        let line = format!(
+            "{}|{}|{}|{sql}\n",
+            r.get::<_, String>(0)?,
+            r.get::<_, String>(1)?,
+            r.get::<_, String>(2)?
+        );
+        hash.update(line.as_bytes());
+    }
+    Ok(hash.finalize().iter().map(|b| format!("{b:02x}")).collect())
+}
+
+/// Runs migrations `from..to` (0-based) on `conn`. Does not touch `user_version`.
+fn run_migrations(conn: &Connection, from: u32, to: u32) -> Result<()> {
+    for sql in &MIGRATIONS[from as usize..to as usize] {
+        // SQLite makes sqlite_sequence itself and refuses to create it.
+        let sql: Vec<_> = sql
+            .lines()
+            .filter(|l| !l.starts_with("CREATE TABLE sqlite_sequence"))
+            .collect();
+        conn.execute_batch(&sql.join("\n"))?;
+    }
+    Ok(())
+}
+
+/// The fingerprint a database at schema `version` must have.
+pub fn known_fingerprint(version: u32) -> Result<String> {
+    let conn = Connection::open_in_memory()?;
+    run_migrations(&conn, 0, version)?;
+    fingerprint(&conn)
+}
+
+/// The database's schema version, after checking its fingerprint matches that version.
+/// `user_version` 0 is a database made by the old app (TypeORM), which is the baseline.
+pub fn schema_version(conn: &Connection) -> Result<u32> {
+    let stored: u32 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+    let version = stored.max(1);
+    if version > LATEST_VERSION {
+        return refused(format!(
+            "schema version {version} is newer than this Worksy understands ({LATEST_VERSION}); update Worksy"
+        ));
+    }
+    let found = fingerprint(conn)?;
+    if found != known_fingerprint(version)? {
+        return refused(format!(
+            "unknown schema (fingerprint {found}, user_version {stored}): this is not a Worksy database Worksy recognizes"
+        ));
+    }
+    Ok(version)
+}
+
+/// Applies pending migrations in one transaction and sets `user_version` to the latest.
+fn apply_pending(conn: &Connection) -> Result<()> {
+    let version = schema_version(conn)?;
+    let tx = conn.unchecked_transaction()?;
+    run_migrations(&tx, version, LATEST_VERSION)?;
+    tx.pragma_update(None, "user_version", LATEST_VERSION)?;
+    tx.commit()?;
+    Ok(())
+}
+
+fn integrity(conn: &Connection) -> Result<String> {
+    let mut stmt = conn.prepare("PRAGMA integrity_check")?;
+    let lines: Vec<String> = stmt
+        .query_map([], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(lines.join("; "))
+}
+
+fn foreign_key_violations(conn: &Connection) -> Result<usize> {
+    let mut stmt = conn.prepare("PRAGMA foreign_key_check")?;
+    Ok(stmt.query_map([], |_| Ok(()))?.count())
+}
+
+/// Integrity, foreign keys and fingerprint. Returns the schema version.
+fn verify(conn: &Connection, path: &Path) -> Result<u32> {
+    let where_ = path.display();
+    let integrity = integrity(conn)?;
+    if integrity != "ok" {
+        return refused(format!("{where_}: integrity check failed: {integrity}"));
+    }
+    let violations = foreign_key_violations(conn)?;
+    if violations > 0 {
+        return refused(format!(
+            "{where_}: {violations} foreign key violation(s); run PRAGMA foreign_key_check"
+        ));
+    }
+    schema_version(conn).map_err(|e| Error::Refused(format!("{where_}: {e}")))
+}
+
+/// Row count per table, in `TABLES` order.
+pub fn row_counts(conn: &Connection) -> Result<Vec<(&'static str, i64)>> {
+    TABLES
+        .iter()
+        .map(|&t| {
+            Ok((
+                t,
+                conn.query_row(&format!("SELECT count(*) FROM \"{t}\""), [], |r| r.get(0))?,
+            ))
+        })
+        .collect()
+}
+
+/// An open Worksy database at the latest schema.
+pub struct Db {
+    conn: Connection,
+}
+
+impl Db {
+    /// Opens an existing database. Refuses an unknown schema; applies pending migrations.
+    pub fn open(path: &Path) -> Result<Db> {
+        let conn = connect(path)?;
+        apply_pending(&conn)?;
+        Ok(Db { conn })
+    }
+
+    /// Creates a new, empty database at the latest schema. Refuses an existing file.
+    pub fn create(path: &Path) -> Result<Db> {
+        if path.exists() {
+            return refused(format!("{} already exists", path.display()));
+        }
+        Connection::open(path)?;
+        let conn = connect(path)?;
+        let tx = conn.unchecked_transaction()?;
+        run_migrations(&tx, 0, LATEST_VERSION)?;
+        tx.pragma_update(None, "user_version", LATEST_VERSION)?;
+        tx.commit()?;
+        Ok(Db { conn })
+    }
+
+    pub fn conn(&self) -> &Connection {
+        &self.conn
+    }
+
+    /// Every row of `T`'s table, by id.
+    pub fn all<T: Table>(&self) -> Result<Vec<T>> {
+        let sql = format!(
+            "SELECT {} FROM \"{}\" ORDER BY id",
+            quoted(T::COLUMNS),
+            T::NAME
+        );
+        let mut stmt = self.conn.prepare(&sql)?;
+        let rows = stmt
+            .query_map([], T::from_row)?
+            .collect::<rusqlite::Result<_>>()?;
+        Ok(rows)
+    }
+
+    /// Inserts `row` with its own id.
+    pub fn insert<T: Table>(&self, row: &T) -> Result<()> {
+        let marks = vec!["?"; T::COLUMNS.len()].join(", ");
+        let sql = format!(
+            "INSERT INTO \"{}\" ({}) VALUES ({marks})",
+            T::NAME,
+            quoted(T::COLUMNS)
+        );
+        self.conn.prepare_cached(&sql)?.execute(&*row.values())?;
+        Ok(())
+    }
+}
+
+fn quoted(cols: &[&str]) -> String {
+    cols.iter()
+        .map(|c| format!("\"{c}\""))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// Removes a database file and its WAL/SHM side files, if present.
+fn remove_db_files(path: &Path) -> Result<()> {
+    for suffix in ["", "-wal", "-shm"] {
+        let mut p = path.as_os_str().to_owned();
+        p.push(suffix);
+        match fs::remove_file(&p) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+/// What `migrate` did.
+#[derive(Debug)]
+pub struct MigrateReport {
+    pub source: PathBuf,
+    pub target: PathBuf,
+    /// Backup of the replaced target (with `force`).
+    pub replaced_backup: Option<PathBuf>,
+    pub schema_version: u32,
+    pub row_counts: Vec<(&'static str, i64)>,
+    /// Files copied from the source's `backups/` folder.
+    pub backups_copied: usize,
+}
+
+impl fmt::Display for MigrateReport {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        writeln!(
+            f,
+            "migrated {} -> {}",
+            self.source.display(),
+            self.target.display()
+        )?;
+        if let Some(b) = &self.replaced_backup {
+            writeln!(f, "previous database backed up to {}", b.display())?;
+        }
+        writeln!(
+            f,
+            "schema version {}; integrity ok; foreign keys ok",
+            self.schema_version
+        )?;
+        for (table, n) in &self.row_counts {
+            writeln!(f, "  {table:<28} {n:>7}")?;
+        }
+        write!(f, "{} backup file(s) copied", self.backups_copied)
+    }
+}
+
+/// Copies a Windows `worksy.sqlite` (`from` is the file or the folder holding it) into
+/// `data_dir`. The source is only ever opened read-only.
+pub fn migrate(from: &Path, data_dir: &Path, force: bool) -> Result<MigrateReport> {
+    let source = if from.is_dir() {
+        from.join(DB_FILE)
+    } else {
+        from.to_path_buf()
+    };
+    let src = connect_read_only(&source)?;
+    verify(&src, &source)?;
+    let counts = row_counts(&src)?;
+
+    create_private_dir(data_dir)?;
+    let target = data_dir.join(DB_FILE);
+    let replaced_backup = if target.exists() {
+        if !force {
+            return refused(format!(
+                "{} already exists; pass --force to replace it (it is backed up first)",
+                target.display()
+            ));
+        }
+        Some(backup(data_dir)?)
+    } else {
+        None
+    };
+
+    let tmp = data_dir.join(format!("{DB_FILE}.migrating"));
+    remove_db_files(&tmp)?;
+    src.execute("VACUUM INTO ?1", [path_str(&tmp)?])?;
+    drop(src);
+
+    let schema_version = {
+        let conn = connect(&tmp)?;
+        apply_pending(&conn)?;
+        let version = verify(&conn, &tmp)?;
+        let after = row_counts(&conn)?;
+        if after != counts {
+            return refused(format!(
+                "row counts changed during copy: {counts:?} -> {after:?}"
+            ));
+        }
+        version
+    }; // Closing the last connection checkpoints and removes tmp's WAL.
+
+    remove_db_files(&target)?;
+    fs::rename(&tmp, &target)?;
+
+    let mut backups_copied = 0;
+    let src_backups = source.parent().unwrap_or(Path::new(".")).join(BACKUP_DIR);
+    if src_backups.is_dir() {
+        let dest = data_dir.join(BACKUP_DIR);
+        create_private_dir(&dest)?;
+        for entry in fs::read_dir(&src_backups)? {
+            let entry = entry?;
+            let to = dest.join(entry.file_name());
+            if entry.file_type()?.is_file() && !to.exists() {
+                fs::copy(entry.path(), to)?;
+                backups_copied += 1;
+            }
+        }
+    }
+
+    Ok(MigrateReport {
+        source,
+        target,
+        replaced_backup,
+        schema_version,
+        row_counts: counts,
+        backups_copied,
+    })
+}
+
+/// Copies the data dir's database to `backups/worksy-<UTC time>.sqlite` (the Windows app's
+/// naming) and keeps the newest 10 backups.
+pub fn backup(data_dir: &Path) -> Result<PathBuf> {
+    let db = data_dir.join(DB_FILE);
+    if !db.is_file() {
+        return refused(format!("no database at {}", db.display()));
+    }
+    let conn = connect(&db)?;
+    let dir = data_dir.join(BACKUP_DIR);
+    create_private_dir(&dir)?;
+    let path = loop {
+        let now: String =
+            conn.query_row("SELECT strftime('%Y-%m-%dT%H-%M-%f', 'now')", [], |r| {
+                r.get(0)
+            })?;
+        let p = dir.join(format!("worksy-{}Z.sqlite", now.replace('.', "-")));
+        if !p.exists() {
+            break p;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    };
+    conn.execute("VACUUM INTO ?1", [path_str(&path)?])?;
+
+    let mut names: Vec<_> = fs::read_dir(&dir)?
+        .filter_map(|e| e.ok()?.file_name().into_string().ok())
+        .filter(|n| n.starts_with("worksy-") && n.ends_with(".sqlite"))
+        .collect();
+    names.sort_unstable_by(|a, b| b.cmp(a));
+    for old in names.iter().skip(KEEP_BACKUPS) {
+        fs::remove_file(dir.join(old))?;
+    }
+    Ok(path)
+}
+
+/// Health of the data dir's database and the graphics driver.
+#[derive(Debug)]
+pub struct DoctorReport {
+    pub database: PathBuf,
+    pub integrity: String,
+    pub foreign_key_violations: usize,
+    /// The schema version, or why the schema is not recognized.
+    pub schema: std::result::Result<u32, String>,
+    /// Vulkan device names, or why Vulkan is unavailable.
+    pub vulkan: std::result::Result<Vec<String>, String>,
+}
+
+impl DoctorReport {
+    pub fn healthy(&self) -> bool {
+        self.integrity == "ok"
+            && self.foreign_key_violations == 0
+            && self.schema.is_ok()
+            && self.vulkan.is_ok()
+    }
+}
+
+impl fmt::Display for DoctorReport {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mark = |ok: bool| if ok { "ok  " } else { "FAIL" };
+        writeln!(f, "database      {}", self.database.display())?;
+        writeln!(
+            f,
+            "{} integrity    {}",
+            mark(self.integrity == "ok"),
+            self.integrity
+        )?;
+        writeln!(
+            f,
+            "{} foreign keys {} violation(s)",
+            mark(self.foreign_key_violations == 0),
+            self.foreign_key_violations
+        )?;
+        match &self.schema {
+            Ok(v) => writeln!(f, "ok   schema       version {v} (latest {LATEST_VERSION})")?,
+            Err(e) => writeln!(f, "FAIL schema       {e}")?,
+        }
+        match &self.vulkan {
+            Ok(devices) => write!(f, "ok   vulkan       {}", devices.join(", ")),
+            Err(e) => write!(f, "FAIL vulkan       {e}"),
+        }
+    }
+}
+
+/// Checks the data dir's database (without migrating it) and Vulkan.
+pub fn doctor(data_dir: &Path) -> Result<DoctorReport> {
+    let database = data_dir.join(DB_FILE);
+    if !database.is_file() {
+        return refused(format!(
+            "no database at {}; run `worksy migrate` first",
+            database.display()
+        ));
+    }
+    let conn = connect(&database)?;
+    Ok(DoctorReport {
+        integrity: integrity(&conn)?,
+        foreign_key_violations: foreign_key_violations(&conn)?,
+        schema: schema_version(&conn).map_err(|e| e.to_string()),
+        vulkan: vulkan_devices(),
+        database,
+    })
+}
+
+/// Names of the Vulkan devices the loader finds.
+pub fn vulkan_devices() -> std::result::Result<Vec<String>, String> {
+    use ash::vk;
+    // SAFETY: loads the system Vulkan loader; the instance is destroyed before returning.
+    unsafe {
+        let entry = ash::Entry::load()
+            .map_err(|e| format!("no Vulkan loader (install vulkan-icd-loader): {e}"))?;
+        let app = vk::ApplicationInfo::default().api_version(vk::API_VERSION_1_1);
+        let instance = entry
+            .create_instance(
+                &vk::InstanceCreateInfo::default().application_info(&app),
+                None,
+            )
+            .map_err(|e| format!("cannot create a Vulkan instance (no driver installed?): {e}"))?;
+        let devices = instance.enumerate_physical_devices().map(|ds| {
+            ds.into_iter()
+                .map(|d| {
+                    let props = instance.get_physical_device_properties(d);
+                    props
+                        .device_name_as_c_str()
+                        .map_or_else(|_| "?".into(), |n| n.to_string_lossy().into_owned())
+                })
+                .collect::<Vec<_>>()
+        });
+        instance.destroy_instance(None);
+        match devices {
+            Ok(d) if !d.is_empty() => Ok(d),
+            Ok(_) => Err("no Vulkan device found".into()),
+            Err(e) => Err(format!("cannot list Vulkan devices: {e}")),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn data_dir_precedence() {
+        let p = |s: &str| Some(PathBuf::from(s));
+        assert_eq!(
+            resolve_data_dir(p("/o"), p("/w"), p("/x"), p("/h")),
+            p("/o")
+        );
+        assert_eq!(resolve_data_dir(None, p("/w"), p("/x"), p("/h")), p("/w"));
+        assert_eq!(
+            resolve_data_dir(None, None, p("/x"), p("/h")),
+            p("/x/worksy")
+        );
+        assert_eq!(
+            resolve_data_dir(None, None, p("rel"), p("/h")),
+            p("/h/.local/share/worksy")
+        );
+        assert_eq!(resolve_data_dir(None, None, None, None), None);
+    }
+
+    #[test]
+    fn baseline_is_the_oracle_schema_verbatim() {
+        let oracle = include_str!("../../../../oracle/fixture.sqlite.schema.sql");
+        assert_eq!(MIGRATIONS[0], oracle);
+    }
+}

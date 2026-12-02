@@ -1,6 +1,37 @@
 //! The Worksy desktop app.
 
+use std::path::PathBuf;
+use std::process::ExitCode;
+
+use clap::{Parser, Subcommand};
 use rune::{AppSpec, Cx, El, col, tok};
+
+#[derive(Parser)]
+#[command(version = worksy_core::version(), about = "Worksy attendance and leave. With no command, opens the app.")]
+struct Cli {
+    /// Data folder [default: $WORKSY_DATA_DIR, else $XDG_DATA_HOME/worksy]
+    #[arg(long, global = true)]
+    data_dir: Option<PathBuf>,
+    #[command(subcommand)]
+    command: Option<Command>,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// Copy the Windows database into the data folder, checking it before and after
+    Migrate {
+        /// The Windows worksy.sqlite, or the Worksy folder holding it (its backups/ are copied too)
+        #[arg(long)]
+        from: PathBuf,
+        /// Replace an existing database in the data folder (it is backed up first)
+        #[arg(long)]
+        force: bool,
+    },
+    /// Check database integrity, foreign keys, schema version and Vulkan
+    Doctor,
+    /// Write a timestamped backup to <data folder>/backups, keeping the newest 10
+    Backup,
+}
 
 #[derive(Default)]
 struct State;
@@ -17,12 +48,36 @@ fn spec() -> AppSpec<State> {
     AppSpec::new("Worksy", (1280.0, 800.0), State::default, view)
 }
 
-fn main() {
-    if std::env::args().any(|a| a == "--version") {
-        println!("worksy {}", worksy_core::version());
-        return;
+fn run(command: Command, data_dir: Option<PathBuf>) -> worksy_core::Result<bool> {
+    let data_dir = worksy_core::data_dir(data_dir)?;
+    match command {
+        Command::Migrate { from, force } => {
+            println!("{}", worksy_core::migrate(&from, &data_dir, force)?)
+        }
+        Command::Backup => println!("backed up to {}", worksy_core::backup(&data_dir)?.display()),
+        Command::Doctor => {
+            let report = worksy_core::doctor(&data_dir)?;
+            println!("{report}");
+            return Ok(report.healthy());
+        }
     }
-    rune::run(spec());
+    Ok(true)
+}
+
+fn main() -> ExitCode {
+    let cli = Cli::parse();
+    let Some(command) = cli.command else {
+        rune::run(spec());
+        return ExitCode::SUCCESS;
+    };
+    match run(command, cli.data_dir) {
+        Ok(true) => ExitCode::SUCCESS,
+        Ok(false) => ExitCode::FAILURE,
+        Err(e) => {
+            eprintln!("worksy: {e}");
+            ExitCode::FAILURE
+        }
+    }
 }
 
 #[cfg(test)]
