@@ -149,7 +149,7 @@ Tables (9): `users`, `agencies`, `agency_leave_policies`, `employees`, `attendan
 ### `worksy migrate`
 
 ```bash
-worksy migrate --from /path/to/Worksy/worksy.sqlite   # or --data-dir /path/to/Worksy
+worksy migrate --from /path/to/Worksy   # the copied Windows folder or its worksy.sqlite; --data-dir overrides the Linux target
 ```
 
 1. Find the source. Defaults: `$WORKSY_DATA_DIR`, then `$XDG_DATA_HOME/worksy` (`~/.local/share/worksy`).
@@ -175,7 +175,7 @@ The first-run screen in the UI calls the same function.
 1. **Close Worksy on Windows first.** sql.js keeps the DB in memory and rewrites the whole file on save, so a copy made while it runs may be stale or partial.
 2. Copy `%APPDATA%\Worksy` (at least `worksy.sqlite`, ideally `backups/` too).
 3. Move it to Linux (USB, scp, shared folder).
-4. Run `worksy migrate --data-dir /path/to/copied/Worksy`.
+4. Run `worksy migrate --from /path/to/copied/Worksy`.
 5. Start the app, log in as admin, check the row counts against the old app.
 
 ## Phases
