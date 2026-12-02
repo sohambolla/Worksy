@@ -1,0 +1,3 @@
+# A global git `insteadOf` rewrite of https GitHub URLs to SSH breaks Cargo's built-in git fetch.
+[net]
+git-fetch-with-cli = true

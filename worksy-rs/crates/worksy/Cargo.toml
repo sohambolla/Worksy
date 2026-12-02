@@ -1,0 +1,9 @@
+[package]
+name = "worksy"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+worksy-core.workspace = true
+rune = { workspace = true, features = ["accessibility", "dbus", "embedded-fonts"] }
