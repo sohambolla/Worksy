@@ -7,6 +7,7 @@ use rune_kit::{Button, ButtonVariant, Field, Kit, Sidebar, SidebarRow, TextInput
 use worksy_core::{Db, Profile, Session};
 
 use crate::holidays::{self, Holidays};
+use crate::agencies;
 use crate::widgets::{self, Confirm, Toast};
 
 /// Shell sections, one per feature area of spec #1, in sidebar order.
@@ -76,6 +77,8 @@ pub enum Route {
 pub enum Action {
     Logout,
     RemoveHoliday(i64),
+    /// Delete the agency (id, name).
+    DeleteAgency(i64, String),
 }
 
 pub struct State {
@@ -97,6 +100,7 @@ pub struct State {
     pub toast: Option<Toast>,
     pub confirm: Option<Confirm>,
     pub holidays: Holidays,
+    pub agencies: agencies::Page,
 }
 
 impl State {
@@ -123,6 +127,7 @@ impl State {
                 year: worksy_core::today().year(),
                 ..Holidays::default()
             },
+            agencies: agencies::Page::default(),
         }
     }
 
@@ -205,6 +210,10 @@ impl State {
             self.clear_holiday_form();
             self.show_holidays(self.holidays.year);
         }
+        if section == Section::Agencies {
+            self.agencies.form = None;
+            self.load_agencies();
+        }
         if section == Section::Profile {
             let profile = self.session.as_ref().map(|s| self.db().profile(s));
             match profile {
@@ -235,6 +244,7 @@ impl State {
                 self.toast = Some(Toast::info("Logged out"));
             }
             Action::RemoveHoliday(id) => self.remove_holiday(id),
+            Action::DeleteAgency(id, name) => self.delete_agency(id, &name),
         }
     }
 }
@@ -467,6 +477,7 @@ fn shell(s: &State, k: &Kit, current: Section) -> El {
     let page = match current {
         Section::Profile => profile(s, k),
         Section::Calendar => holidays::page(s, k),
+        Section::Agencies => agencies::page(s, k),
         other => col()
             .key("placeholder")
             .gap(8.0)
