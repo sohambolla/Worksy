@@ -47,6 +47,7 @@ Full detail is in GitHub issue #1.
 - **Monthly report columns:** Total Days, Present (includes on-site), Half Day, Weekly Off, Paid Leave, Comp Off, Holiday, Absent, Payable Days.
   - Payable = Total − Absent.
   - Absent = loss-of-pay days: absences, the uncovered 0.5 of each half day, PL or comp-off days taken beyond the balance, and unmarked working days.
+- **HDPL / HDCO:** half day worked plus half day paid leave or comp off. The day is fully payable, like PL, and only 0.5 is deducted from the balance. A shortfall becomes loss of pay. HDPL counts 0.5 under Present and 0.5 under Paid Leave (HDCO: 0.5 under Comp Off).
 - **Paid leave over balance** is no longer rejected. It is saved but counted as loss of pay.
 - **Weekly offs** are automatic: Sundays plus the 2nd and 4th Saturdays (banking calendar). The 1st, 3rd and 5th Saturdays are working days.
 - **Holidays** are stored in a table, seeded from the current 2026 list, and editable. An employee's attendance record overrides the calendar.
