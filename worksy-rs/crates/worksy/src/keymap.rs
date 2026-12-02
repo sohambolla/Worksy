@@ -5,6 +5,8 @@
 use rune::{El, Key, KeyEvent, Tx, col, row, text};
 use rune_kit::{Dialog, Kit};
 
+use worksy_core::models::FlagStatus;
+
 use crate::ui::{Import, Route, Section, State, muted};
 
 /// Seconds the first key of a sequence (the `g` of `gg`) waits for the next one.
@@ -62,6 +64,9 @@ pub enum Cmd {
     Continue,
     Policy,
     AgencyFilter,
+    /// The next status filter chip.
+    NextFilter,
+    SetFlag(FlagStatus),
     PrevYear,
     NextYear,
     ThisYear,
@@ -173,6 +178,31 @@ const AGENCIES: &[Binding] = &[bind(
     Screen,
     Policy,
 )];
+/// j/k/gg/G without the edit, new and delete keys: for lists of records that can't be made.
+const MOVES: &[Binding] = LIST.split_at(4).0;
+const FLAGS: &[Binding] = &[
+    bind(&["Enter"], "Review the selected flag", List, Open),
+    bind(&["e"], "Review the selected flag", List, Open),
+    bind(&["f"], "Next status filter", Screen, NextFilter),
+    bind(
+        &["o"],
+        "Mark the selected flag open",
+        Screen,
+        SetFlag(FlagStatus::Open),
+    ),
+    bind(
+        &["u"],
+        "Mark the selected flag under review",
+        Screen,
+        SetFlag(FlagStatus::UnderReview),
+    ),
+    bind(
+        &["r"],
+        "Resolve the selected flag",
+        Screen,
+        SetFlag(FlagStatus::Resolved),
+    ),
+];
 const EMPLOYEES: &[Binding] = &[bind(&["a"], "Filter by agency", Screen, AgencyFilter)];
 /// An open drop-down takes the arrows and Enter itself.
 const PICKER: &[Binding] = &[bind(&["Esc"], "Close the list", Dialog, Escape)];
@@ -196,6 +226,7 @@ fn screen_keys(s: &State) -> Vec<&'static [Binding]> {
         Route::Shell(Section::Agencies) => vec![SHELL, LIST, FILTER, AGENCIES],
         Route::Shell(Section::Calendar) => vec![SHELL, LIST, HOLIDAYS],
         Route::Shell(Section::Employees) => vec![SHELL, LIST, FILTER, EMPLOYEES],
+        Route::Shell(Section::Flags) => vec![SHELL, MOVES, FLAGS],
         Route::Shell(_) => vec![SHELL],
     }
 }
@@ -395,6 +426,7 @@ fn run(s: &mut State, cmd: Cmd, tx: &mut Tx) {
         (_, Some(Section::Agencies)) => s.agency_key(cmd, tx),
         (_, Some(Section::Calendar)) => s.holiday_key(cmd, tx),
         (_, Some(Section::Employees)) => s.employee_key(cmd, tx),
+        (_, Some(Section::Flags)) => s.flag_key(cmd, tx),
         _ => {}
     }
 }
@@ -408,6 +440,7 @@ fn escape(s: &mut State) {
         Route::Shell(Section::Agencies) => s.close_agency_form(),
         Route::Shell(Section::Calendar) => s.clear_holiday_form(),
         Route::Shell(Section::Employees) => s.employee_escape(),
+        Route::Shell(Section::Flags) => s.close_flag_review(),
         _ => s.form_error = None,
     }
 }
@@ -483,7 +516,7 @@ pub(crate) mod tests {
     /// Every table a screen can put together.
     const TABLES: &[&[Binding]] = &[
         GLOBAL, ZOOM, SHELL, LIST, FILTER, GRID, DIALOG, OVERLAY, FIRST_RUN, IMPORTED, FORMS,
-        AGENCIES, EMPLOYEES, PICKER, HOLIDAYS,
+        AGENCIES, EMPLOYEES, PICKER, HOLIDAYS, FLAGS,
     ];
 
     /// No key (or sequence) in `set` is another's, or the start of another's.

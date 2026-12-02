@@ -14,6 +14,7 @@ use worksy_core::{DB_FILE, Db, MigrateReport, Profile, Session, Settings};
 
 use crate::agencies;
 use crate::employees;
+use crate::flags;
 use crate::holidays::{self, Holidays};
 use crate::keymap::{self, Overlay, Pending};
 use crate::widgets::{self, Confirm, DataTable, Toast};
@@ -99,6 +100,8 @@ pub enum Action {
     DeleteAgency(i64, String),
     /// Delete the employee (id, name).
     DeleteEmployee(i64, String),
+    /// Move a resolved flag back to another status.
+    SetFlagStatus(i64, worksy_core::models::FlagStatus),
 }
 
 pub struct State {
@@ -122,6 +125,7 @@ pub struct State {
     pub holidays: Holidays,
     pub agencies: agencies::Page,
     pub employees: employees::Page,
+    pub flags: flags::Page,
     /// Decodes photo previews. Made in `AppSpec::setup`, so `None` until the window runs.
     pub images: Option<rune::ImageCache>,
     /// The first-run import, once started.
@@ -166,6 +170,7 @@ impl State {
             },
             agencies: agencies::Page::default(),
             employees: employees::Page::default(),
+            flags: flags::Page::default(),
             images: None,
             import: None,
             counts: TableState::default(),
@@ -355,6 +360,10 @@ impl State {
             self.close_employee_form();
             self.load_employees();
         }
+        if section == Section::Flags {
+            self.close_flag_review();
+            self.load_flags();
+        }
         if section == Section::Profile {
             let profile = self.session.as_ref().map(|s| self.db().profile(s));
             match profile {
@@ -387,6 +396,7 @@ impl State {
             Action::RemoveHoliday(id) => self.remove_holiday(id),
             Action::DeleteAgency(id, name) => self.delete_agency(id, &name),
             Action::DeleteEmployee(id, name) => self.delete_employee(id, &name),
+            Action::SetFlagStatus(id, status) => self.apply_flag_status(id, status),
         }
     }
 }
@@ -781,6 +791,7 @@ fn shell(s: &State, k: &Kit, current: Section, layer: &mut Vec<El>) -> El {
         Section::Calendar => holidays::page(s, k),
         Section::Agencies => agencies::page(s, k),
         Section::Employees => employees::page(s, k, layer),
+        Section::Flags => flags::page(s, k),
         other => col()
             .key("placeholder")
             .gap(8.0)

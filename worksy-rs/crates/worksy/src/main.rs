@@ -35,6 +35,7 @@ enum Command {
 
 mod agencies;
 mod employees;
+mod flags;
 mod holidays;
 mod keymap;
 mod ui;
@@ -834,6 +835,113 @@ mod tests {
             press(&mut rt, &c.to_string());
         }
         assert_eq!(read(&mut rt, |s| s.employees.list.len()), 1);
+    }
+
+    /// Signed in on a copy of the fixture with two more flags (the fixture has one, resolved),
+    /// on the flags page.
+    fn flags_state(dir: &std::path::Path) -> State {
+        let mut s = agencies_state(dir);
+        for (emp, date, created) in [
+            (2, "2026-11-20", "2026-11-21 09:00:00"),
+            (3, "2026-11-22", "2026-11-23 09:00:00"),
+        ] {
+            s.db()
+                .conn()
+                .execute(
+                    "INSERT INTO attendance_flags (employee_id, date, reason, created_at) \
+                     VALUES (?1, ?2, 'Was at the client site', ?3)",
+                    (emp, date, created),
+                )
+                .unwrap();
+        }
+        s.go(Section::Flags);
+        s
+    }
+
+    #[test]
+    fn flags_list_snapshot() {
+        let tmp = tempfile::tempdir().unwrap();
+        let s = flags_state(tmp.path());
+        assert_eq!(s.flags.list.len(), 3);
+        assert_eq!((s.flags.counts.open, s.flags.counts.resolved), (2, 1));
+        assert_snapshot("flags", s);
+    }
+
+    #[test]
+    fn flags_empty_filter_snapshot() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut s = flags_state(tmp.path());
+        s.filter_flags(Some(worksy_core::models::FlagStatus::UnderReview));
+        assert!(s.flags.list.is_empty());
+        assert_snapshot("flags_empty", s);
+    }
+
+    #[test]
+    fn flag_review_form_snapshot() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut s = flags_state(tmp.path());
+        let f = s.flags.list[0].clone();
+        s.open_flag_review(&f);
+        assert_snapshot("flag_review", s);
+    }
+
+    #[test]
+    fn flag_keys_filter_review_resolve_and_reopen() {
+        use worksy_core::models::FlagStatus::{Open, Resolved, UnderReview};
+        let tmp = tempfile::tempdir().unwrap();
+        let mut rt = runtime(flags_state(tmp.path()));
+        let status = |rt: &mut Runtime<State>, i: usize| read(rt, |s| s.flags.list[i].flag.status);
+
+        // u on the newest flag; the counts follow.
+        press(&mut rt, "u");
+        assert_eq!(status(&mut rt, 0), UnderReview);
+        assert_eq!(read(&mut rt, |s| s.flags.counts.under_review), 1);
+
+        // e opens the review in insert mode; the note goes with the status.
+        press(&mut rt, "j");
+        press(&mut rt, "e");
+        for c in "ok".chars() {
+            press(&mut rt, &c.to_string());
+        }
+        press(&mut rt, "Esc");
+        press(&mut rt, "r");
+        rt.update(|s, _| {
+            let f = &s.flags.list[1].flag;
+            assert_eq!(f.status, Resolved);
+            assert_eq!(f.resolution_note.as_deref(), Some("ok"));
+            assert_eq!(f.resolved_by.as_deref(), Some("admin"));
+            assert!(f.resolved_at.is_some());
+            assert_eq!(s.flags.review, None, "the form closes");
+        });
+
+        // Reopening a resolved flag asks first.
+        press(&mut rt, "o");
+        assert!(read(&mut rt, |s| matches!(
+            s.confirm.as_ref().map(|c| &c.action),
+            Some(ui::Action::SetFlagStatus(_, Open))
+        )));
+        press(&mut rt, "y");
+        assert_eq!(status(&mut rt, 1), Open);
+
+        // f steps the filter: all → open → under review → resolved → all.
+        press(&mut rt, "f");
+        rt.update(|s, _| {
+            assert_eq!(s.flags.filter, Some(Open));
+            assert!(s.flags.list.iter().all(|l| l.flag.status == Open));
+            assert_eq!(s.flags.list.len(), 1);
+        });
+        for _ in 0..3 {
+            press(&mut rt, "f");
+        }
+        assert_eq!(
+            read(&mut rt, |s| (s.flags.filter, s.flags.list.len())),
+            (None, 3)
+        );
+        // No creating or deleting flags.
+        press(&mut rt, "n");
+        press(&mut rt, "d");
+        press(&mut rt, "d");
+        assert!(read(&mut rt, |s| s.confirm.is_none() && s.flags.review.is_none()));
     }
 
     /// Presses the key `name` names in the keymap (`j`, `G`, `Esc`, `Ctrl+K`) and draws a
