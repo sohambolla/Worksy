@@ -1,0 +1,3 @@
+# Same channel Rune pins at e3e98b7d.
+[toolchain]
+channel = "1.99.1"
