@@ -33,8 +33,8 @@ enum Command {
     Backup,
 }
 
-mod holidays;
 mod agencies;
+mod holidays;
 mod ui;
 mod vulkan;
 mod widgets;

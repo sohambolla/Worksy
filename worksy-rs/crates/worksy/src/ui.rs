@@ -6,8 +6,8 @@ use rune::{Cx, El, TextEdit, Tx, col, row, text};
 use rune_kit::{Button, ButtonVariant, Field, Kit, Sidebar, SidebarRow, TextInput};
 use worksy_core::{Db, Profile, Session};
 
-use crate::holidays::{self, Holidays};
 use crate::agencies;
+use crate::holidays::{self, Holidays};
 use crate::widgets::{self, Confirm, Toast};
 
 /// Shell sections, one per feature area of spec #1, in sidebar order.
