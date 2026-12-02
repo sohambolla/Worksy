@@ -253,7 +253,7 @@ Every key goes through the one keymap in `crates/worksy/src/keymap.rs` (`App::on
 4. **Esc.** If the screen has a form, close it in `keymap::escape`. The first Esc leaves the text field, and the second closes the form.
 5. **Tests.** Add the screen to `every_screen` in `main.rs`. The clash test and the `?` overlay test then cover it. Add a short flow test that presses the new keys.
 
-Text fields are insert mode: only Ctrl chords and Esc reach the keymap there. Sequences time out after `SEQUENCE_SECONDS` (1 s), and the waiting key shows next to the brand in the sidebar.
+Text fields are insert mode: only Ctrl chords and Esc reach the keymap there. The zoom keys (`ZOOM`: Ctrl+=, Ctrl++, Ctrl+-, Ctrl+0) are global and stay on over dialogs too. Sequences time out after `SEQUENCE_SECONDS` (1 s), and the waiting key shows next to the brand in the sidebar.
 
 ### Phase 5 — Excel (1–2 weeks)
 

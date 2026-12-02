@@ -1,0 +1,115 @@
+//! Per-user app settings: `$XDG_CONFIG_HOME/worksy/settings.toml`, never the database. Only the
+//! UI zoom so far.
+
+use std::path::{Path, PathBuf};
+
+use crate::db::Result;
+
+/// The UI zoom range and step, in percent.
+pub const ZOOM_MIN: u16 = 50;
+pub const ZOOM_MAX: u16 = 300;
+pub const ZOOM_STEP: u16 = 10;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Settings {
+    /// UI zoom in percent: `ZOOM_MIN..=ZOOM_MAX`, a multiple of `ZOOM_STEP`.
+    pub zoom: u16,
+}
+
+impl Default for Settings {
+    fn default() -> Settings {
+        Settings { zoom: 100 }
+    }
+}
+
+/// `pct` in range and on a step.
+fn snap_zoom(pct: i64) -> u16 {
+    let step = i64::from(ZOOM_STEP);
+    let snapped = (pct + step / 2).div_euclid(step) * step;
+    snapped.clamp(ZOOM_MIN.into(), ZOOM_MAX.into()) as u16
+}
+
+impl Settings {
+    /// Reads `path`. A missing or unreadable file, or a bad value, gives the default.
+    pub fn load(path: &Path) -> Settings {
+        let mut s = Settings::default();
+        let Ok(text) = std::fs::read_to_string(path) else {
+            return s;
+        };
+        for line in text.lines() {
+            let Some((key, value)) = line.split_once('=') else {
+                continue;
+            };
+            if key.trim() == "zoom"
+                && let Ok(pct) = value.trim().parse::<i64>()
+            {
+                s.zoom = snap_zoom(pct);
+            }
+        }
+        s
+    }
+
+    /// Writes `path`, creating its folder on demand.
+    pub fn save(&self, path: &Path) -> Result<()> {
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        std::fs::write(
+            path,
+            format!(
+                "# Worksy settings. UI zoom in percent, {ZOOM_MIN} to {ZOOM_MAX}.\nzoom = {}\n",
+                self.zoom
+            ),
+        )?;
+        Ok(())
+    }
+
+    /// Steps the zoom by `steps` × `ZOOM_STEP`, staying in range. False when it didn't change.
+    pub fn step_zoom(&mut self, steps: i64) -> bool {
+        self.set_zoom(i64::from(self.zoom) + steps * i64::from(ZOOM_STEP))
+    }
+
+    /// Sets the zoom to `pct`, snapped into range. False when it didn't change.
+    pub fn set_zoom(&mut self, pct: i64) -> bool {
+        let old = self.zoom;
+        self.zoom = snap_zoom(pct);
+        self.zoom != old
+    }
+}
+
+/// Where the settings live: `$XDG_CONFIG_HOME/worksy/settings.toml`, else
+/// `~/.config/worksy/settings.toml`. `None` without either.
+pub fn settings_file() -> Option<PathBuf> {
+    let env = |k| {
+        std::env::var_os(k)
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+    };
+    resolve_settings_file(env("XDG_CONFIG_HOME"), env("HOME"))
+}
+
+fn resolve_settings_file(xdg: Option<PathBuf>, home: Option<PathBuf>) -> Option<PathBuf> {
+    xdg.filter(|p| p.is_absolute())
+        .or_else(|| home.map(|h| h.join(".config")))
+        .map(|dir| dir.join("worksy/settings.toml"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn settings_file_follows_xdg() {
+        let p = |s: &str| Some(PathBuf::from(s));
+        assert_eq!(
+            resolve_settings_file(p("/x/cfg"), p("/home/a")),
+            p("/x/cfg/worksy/settings.toml")
+        );
+        // A relative XDG path is ignored, as the spec says.
+        assert_eq!(
+            resolve_settings_file(p("cfg"), p("/home/a")),
+            p("/home/a/.config/worksy/settings.toml")
+        );
+        assert_eq!(resolve_settings_file(None, None), None);
+    }
+}

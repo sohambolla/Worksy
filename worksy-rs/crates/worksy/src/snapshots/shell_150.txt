@@ -1,0 +1,41 @@
+kit-root role=group key=Some("kit-root") text=None rect=[0.0, 0.0, 853.3333, 533.3333] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/root role=group key=Some("root") text=None rect=[0.0, 0.0, 853.3333, 533.3333] fill=Color { r: 1.0, g: 1.0, b: 0.99999994, a: 1.0 }
+kit-root/root/shell role=group key=Some("shell") text=None rect=[0.0, 0.0, 853.3333, 533.3333] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/root/shell/nav role=group key=Some("nav") text=None rect=[0.0, 0.0, 232.0, 533.3333] fill=Color { r: 0.8686838, g: 0.8799014, b: 0.903139, a: 1.0 }
+kit-root/root/shell/nav/sidebar role=group key=Some("sidebar") text=None rect=[0.0, 0.0, 232.0, 533.3333] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/root/shell/nav/sidebar/sidebar-header role=group key=Some("sidebar-header") text=None rect=[0.0, 0.0, 232.0, 44.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/root/shell/nav/sidebar/sidebar-header/brand-row role=group key=Some("brand-row") text=None rect=[8.0, 16.0, 216.0, 20.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/root/shell/nav/sidebar/sidebar-header/brand-row/brand role=text key=Some("brand") text=Some("Worksy") rect=[8.0, 16.0, 216.0, 20.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/root/shell/nav/sidebar/sidebar-scroll role=group key=Some("sidebar-scroll") text=None rect=[0.0, 44.0, 232.0, 449.33334] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/root/shell/nav/sidebar/sidebar-scroll/sidebar-list role=list key=Some("sidebar-list") text=None rect=[0.0, 44.0, 232.0, 316.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/root/shell/nav/sidebar/sidebar-scroll/sidebar-list/nav-dashboard role=listitem key=Some("nav-dashboard") text=None rect=[8.0, 44.0, 216.0, 28.0] fill=Color { r: 0.006886879, g: 0.0080387425, b: 0.010767257, a: 0.12 }
+kit-root/root/shell/nav/sidebar/sidebar-scroll/sidebar-list/nav-dashboard/label role=text key=Some("label") text=Some("Dashboard") rect=[16.0, 48.0, 200.0, 20.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/root/shell/nav/sidebar/sidebar-scroll/sidebar-list/nav-attendance role=listitem key=Some("nav-attendance") text=None rect=[8.0, 72.0, 216.0, 28.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/root/shell/nav/sidebar/sidebar-scroll/sidebar-list/nav-attendance/label role=text key=Some("label") text=Some("Attendance") rect=[16.0, 76.0, 200.0, 20.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/root/shell/nav/sidebar/sidebar-scroll/sidebar-list/nav-monthly role=listitem key=Some("nav-monthly") text=None rect=[8.0, 100.0, 216.0, 28.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/root/shell/nav/sidebar/sidebar-scroll/sidebar-list/nav-monthly/label role=text key=Some("label") text=Some("Monthly report") rect=[16.0, 104.0, 200.0, 20.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/root/shell/nav/sidebar/sidebar-scroll/sidebar-list/nav-employees role=listitem key=Some("nav-employees") text=None rect=[8.0, 128.0, 216.0, 28.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/root/shell/nav/sidebar/sidebar-scroll/sidebar-list/nav-employees/label role=text key=Some("label") text=Some("Employees") rect=[16.0, 132.0, 200.0, 20.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/root/shell/nav/sidebar/sidebar-scroll/sidebar-list/nav-agencies role=listitem key=Some("nav-agencies") text=None rect=[8.0, 156.0, 216.0, 28.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/root/shell/nav/sidebar/sidebar-scroll/sidebar-list/nav-agencies/label role=text key=Some("label") text=Some("Agencies & leave policies") rect=[16.0, 160.0, 200.0, 20.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/root/shell/nav/sidebar/sidebar-scroll/sidebar-list/nav-leave role=listitem key=Some("nav-leave") text=None rect=[8.0, 184.0, 216.0, 28.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/root/shell/nav/sidebar/sidebar-scroll/sidebar-list/nav-leave/label role=text key=Some("label") text=Some("Leave") rect=[16.0, 188.0, 200.0, 20.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/root/shell/nav/sidebar/sidebar-scroll/sidebar-list/nav-compoffs role=listitem key=Some("nav-compoffs") text=None rect=[8.0, 212.0, 216.0, 28.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/root/shell/nav/sidebar/sidebar-scroll/sidebar-list/nav-compoffs/label role=text key=Some("label") text=Some("Comp offs") rect=[16.0, 216.0, 200.0, 20.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/root/shell/nav/sidebar/sidebar-scroll/sidebar-list/nav-calendar role=listitem key=Some("nav-calendar") text=None rect=[8.0, 240.0, 216.0, 28.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/root/shell/nav/sidebar/sidebar-scroll/sidebar-list/nav-calendar/label role=text key=Some("label") text=Some("Holidays & weekly offs") rect=[16.0, 244.0, 200.0, 20.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/root/shell/nav/sidebar/sidebar-scroll/sidebar-list/nav-flags role=listitem key=Some("nav-flags") text=None rect=[8.0, 268.0, 216.0, 28.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/root/shell/nav/sidebar/sidebar-scroll/sidebar-list/nav-flags/label role=text key=Some("label") text=Some("Flags") rect=[16.0, 272.0, 200.0, 20.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/root/shell/nav/sidebar/sidebar-scroll/sidebar-list/nav-exports role=listitem key=Some("nav-exports") text=None rect=[8.0, 296.0, 216.0, 28.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/root/shell/nav/sidebar/sidebar-scroll/sidebar-list/nav-exports/label role=text key=Some("label") text=Some("Exports") rect=[16.0, 300.0, 200.0, 20.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/root/shell/nav/sidebar/sidebar-scroll/sidebar-list/nav-profile role=listitem key=Some("nav-profile") text=None rect=[8.0, 324.0, 216.0, 28.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/root/shell/nav/sidebar/sidebar-scroll/sidebar-list/nav-profile/label role=text key=Some("label") text=Some("Profile") rect=[16.0, 328.0, 200.0, 20.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/root/shell/nav/sidebar/sidebar-footer role=group key=Some("sidebar-footer") text=None rect=[0.0, 493.33334, 232.0, 40.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/root/shell/nav/sidebar/sidebar-footer/account role=group key=Some("account") text=None rect=[8.0, 501.33334, 216.0, 24.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/root/shell/nav/sidebar/sidebar-footer/account/user role=text key=Some("user") text=Some("admin") rect=[8.0, 503.33334, 137.17708, 20.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/root/shell/nav/sidebar/sidebar-footer/account/logout role=button key=Some("logout") text=None rect=[153.17708, 501.33334, 70.822914, 24.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/root/shell/nav/sidebar/sidebar-footer/account/logout/label role=text key=Some("label") text=Some("Log out") rect=[165.17708, 503.33334, 46.822918, 20.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/root/shell/page role=group key=Some("page") text=None rect=[232.0, 0.0, 621.3333, 533.3333] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/root/shell/page/placeholder role=group key=Some("placeholder") text=None rect=[264.0, 32.0, 557.3333, 57.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/root/shell/page/placeholder/page-title role=text key=Some("page-title") text=Some("Dashboard") rect=[264.0, 32.0, 557.3333, 28.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/root/shell/page/placeholder/page-note role=text key=Some("page-note") text=Some("This section arrives in a later release.") rect=[264.0, 68.0, 557.3333, 21.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }

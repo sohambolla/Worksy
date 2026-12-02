@@ -4,9 +4,9 @@ use std::path::PathBuf;
 use std::sync::mpsc;
 use std::time::Duration;
 
-use rune::{Cx, El, FileDialogOptions, FileDialogResult, TextEdit, Tx, col, row, text};
+use rune::{Cx, El, FileDialogOptions, FileDialogResult, ScrollSpec, TextEdit, Tx, col, row, text};
 use rune_kit::{Button, ButtonVariant, Field, Kit, Sidebar, SidebarRow, Spinner, TextInput};
-use worksy_core::{DB_FILE, Db, MigrateReport, Profile, Session};
+use worksy_core::{DB_FILE, Db, MigrateReport, Profile, Session, Settings};
 
 use crate::agencies;
 use crate::holidays::{self, Holidays};
@@ -122,6 +122,10 @@ pub struct State {
     pub overlay: Option<Overlay>,
     /// A half-typed key sequence.
     pub pending: Option<Pending>,
+    /// UI settings (the zoom), from `settings_file`.
+    pub settings: Settings,
+    /// Where `settings` are saved. `None` keeps them in memory only (tests, no `$HOME`).
+    pub settings_file: Option<PathBuf>,
 }
 
 impl State {
@@ -153,7 +157,35 @@ impl State {
             refused: None,
             overlay: None,
             pending: None,
+            settings: Settings::default(),
+            settings_file: None,
         }
+    }
+
+    /// Loads the settings from `file`, which later changes are saved to.
+    pub fn with_settings(self, file: Option<PathBuf>) -> State {
+        State {
+            settings: file.as_deref().map(Settings::load).unwrap_or_default(),
+            settings_file: file,
+            ..self
+        }
+    }
+
+    /// Zooms by `steps` × 10% (0 resets to 100%), saves it and toasts the new level.
+    pub fn zoom(&mut self, steps: i64) {
+        let changed = if steps == 0 {
+            self.settings.set_zoom(100)
+        } else {
+            self.settings.step_zoom(steps)
+        };
+        if changed
+            && let Some(file) = &self.settings_file
+            && let Err(e) = self.settings.save(file)
+        {
+            self.toast = Some(Toast::error(format!("Could not save the zoom: {e}")));
+            return;
+        }
+        self.toast = Some(Toast::info(format!("Zoom {}%", self.settings.zoom)));
     }
 
     /// The app could not open the data dir's database; `why` is shown in the window.
@@ -348,7 +380,12 @@ pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     widgets::poll_toast(&mut s.toast, now, tx) || imported
 }
 
+/// The smallest shell page, in view points, before the window scrolls.
+const PAGE_MIN: (f32, f32) = (488.0, 480.0);
+
 pub fn view(s: &State, cx: &mut Cx<State>) -> El {
+    // Rune's page zoom: text, spacing, icons and hit areas scale together.
+    cx.zoom(f32::from(s.settings.zoom) / 100.0);
     let k = Kit::neutral(cx.system_dark());
     let body = match s.route {
         Route::FirstRun => first_run(s, &k),
@@ -362,6 +399,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .w_full()
         .h_full()
         .fill(k.c.bg_base)
+        .scroll_xy()
         .child(body);
     let mut layer = Vec::new();
     widgets::confirm(s, &k, &mut layer);
@@ -706,7 +744,13 @@ fn shell(s: &State, k: &Kit, current: Section) -> El {
             ),
     );
     let page = match current {
-        Section::Profile => profile(s, k),
+        Section::Profile => col()
+            .key("profile-scroll")
+            .w_full()
+            .h_full()
+            .min_h(0.0)
+            .scroll(ScrollSpec::default())
+            .child(profile(s, k)),
         Section::Calendar => holidays::page(s, k),
         Section::Agencies => agencies::page(s, k),
         other => col()
@@ -723,6 +767,7 @@ fn shell(s: &State, k: &Kit, current: Section) -> El {
         .key("shell")
         .w_full()
         .h_full()
+        .min_h(PAGE_MIN.1)
         .child(
             col()
                 .key("nav")
@@ -732,10 +777,13 @@ fn shell(s: &State, k: &Kit, current: Section) -> El {
                 .child(nav.build(k)),
         )
         .child(
+            // Past this the window scrolls instead of squeezing (300% on a small window).
             col()
                 .key("page")
                 .grow(1.0)
                 .h_full()
+                .min_w(PAGE_MIN.0)
+                .min_h(PAGE_MIN.1)
                 .padding(32.0)
                 .child(page),
         )
@@ -819,4 +867,47 @@ fn profile(s: &State, k: &Kit) -> El {
             .build(k)
             .key("change-password"),
     )
+    .child(zoom_control(s, k))
+}
+
+/// Profile's zoom buttons, the same as Ctrl+- / Ctrl+0 / Ctrl+=.
+fn zoom_control(s: &State, k: &Kit) -> El {
+    let button = |label: &str, key: &str, steps: i64| {
+        Button::new(label)
+            .variant(ButtonVariant::Ghost)
+            .on_press(move |s: &mut State| s.zoom(steps))
+            .build(k)
+            .key(key)
+    };
+    col()
+        .key("zoom")
+        .gap(8.0)
+        .mt(16.0)
+        .child(
+            text("Zoom")
+                .key("zoom-title")
+                .font(k.ty.ui_medium)
+                .color(k.c.text_base),
+        )
+        .child(
+            row()
+                .key("zoom-row")
+                .gap(8.0)
+                .items_center()
+                .child(button("Zoom out", "zoom-out", -1))
+                .child(
+                    text(format!("{}%", s.settings.zoom))
+                        .key("zoom-level")
+                        .font(k.ty.body)
+                        .color(k.c.text_base)
+                        .w(48.0),
+                )
+                .child(button("Zoom in", "zoom-in", 1))
+                .child(button("Reset", "zoom-reset", 0)),
+        )
+        .child(muted(
+            k,
+            "zoom-keys",
+            "Ctrl+= zooms in, Ctrl+- out, Ctrl+0 resets.",
+        ))
 }

@@ -5,6 +5,7 @@ mod auth;
 mod calendar;
 mod db;
 pub mod models;
+mod settings;
 
 pub use agency::{AgencyInput, ListedPolicy, PolicyInput};
 pub use auth::{MIN_PASSWORD_LEN, Profile, Session};
@@ -14,6 +15,7 @@ pub use db::{
     connect, data_dir, doctor, fingerprint, known_fingerprint, migrate, row_counts, schema_version,
     start, start_empty,
 };
+pub use settings::{Settings, ZOOM_MAX, ZOOM_MIN, ZOOM_STEP, settings_file};
 
 /// The app version, shared by every Worksy crate.
 pub fn version() -> &'static str {
