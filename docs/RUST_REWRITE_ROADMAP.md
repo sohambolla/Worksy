@@ -263,6 +263,7 @@ Every list of records is a `DataTable` inside a `Panel` (`crates/worksy/src/widg
 - **DataTable** (on rune-kit's `Table`): `DataTable::new(key, (get, get_mut), len, row_id)`, then `.column(id, title, width, align)` (width 0 shares the free width; numbers and dates take `Align::End` and `Cell::mono()` for tabular digits), `.cells(...)`, `.actions(width, ...)` for the fixed actions column of `widgets::row_button` ghost buttons, `.selection(cursor.row, pick)` for the keymap's row, and `.empty(note)`. It draws the header row, 1 px row dividers and a bordered container; past 12 rows it scrolls under a sticky header, and too-narrow windows scroll it sideways. Keep a `TableState` for each table in the screen's state.
 - **Theme tokens** (`widgets::tokens`): border, divider, header background and selected row, set for light and dark. `widgets::kit` puts them into the kit, so fields, selects and checkboxes show their edges and fields get a 2 px focus ring.
 - Keep it minimal: thin dividers, no zebra striping, no shadows. Check new screens in both themes at 100% and 200% zoom.
+- **Date picker** (`widgets::date_picker`): a button showing the date that opens a Monday-first month calendar (‹ › page months). Keep a `widgets::DatePicker` in the screen's state; while it is open, `keymap::active` gives only Esc. Time views add `D` to open it.
 
 ### Phase 5 — Excel (1–2 weeks)
 

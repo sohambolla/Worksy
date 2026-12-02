@@ -34,6 +34,7 @@ enum Command {
 }
 
 mod agencies;
+mod attendance;
 mod employees;
 mod holidays;
 mod keymap;
@@ -129,7 +130,8 @@ mod tests {
     use super::*;
     use rune::{Env, FileDialogKind, Runtime, TextEdit};
     use ui::{Import, Route, Section, State};
-    use worksy_core::{Db, MigrateReport};
+    use worksy_core::models::{AttendanceStatus, AttendanceType};
+    use worksy_core::{DayKind, Db, MigrateReport};
 
     const FIXTURE: &str = concat!(
         env!("CARGO_MANIFEST_DIR"),
@@ -393,6 +395,8 @@ mod tests {
             must_change_password: false,
         });
         s.route = Route::Shell(Section::Attendance);
+        // The day view shows its date; pin it so the snapshot doesn't change daily.
+        s.attendance.date = "2026-12-02".parse().unwrap();
         s.ask_logout();
         assert_snapshot("logout_confirm", s);
     }
@@ -843,6 +847,8 @@ mod tests {
         let ev = match name {
             "Esc" => KeyEvent::from(Key::Escape),
             "Enter" => KeyEvent::from(Key::Enter),
+            "←" => KeyEvent::from(Key::Left),
+            "→" => KeyEvent::from(Key::Right),
             chord if chord.starts_with("Ctrl+") => KeyEvent {
                 key: Key::Command(chord[5..].to_ascii_lowercase().chars().next().unwrap()),
                 mods: Mods {
@@ -1302,5 +1308,240 @@ mod tests {
             press(&mut rt, &c.to_string());
         }
         assert_eq!(read(&mut rt, |s| s.username.text.clone()), "admin");
+    }
+    /// Signed in on a copy of the fixture, on the attendance of `date`.
+    fn attendance_state(dir: &std::path::Path, date: &str) -> State {
+        let mut s = agencies_state(dir);
+        s.go(Section::Attendance);
+        s.show_day(date.parse().unwrap());
+        s
+    }
+
+    fn status_of(s: &State, employee_id: i64) -> Option<AttendanceStatus> {
+        let r = s
+            .attendance
+            .list
+            .iter()
+            .find(|r| r.employee_id == employee_id);
+        r.and_then(|r| r.record.as_ref()).map(|r| r.status)
+    }
+
+    #[test]
+    fn attendance_day_snapshot() {
+        let tmp = tempfile::tempdir().unwrap();
+        let s = attendance_state(tmp.path(), "2026-11-11");
+        assert_eq!(s.attendance.list.len(), 19);
+        assert_snapshot("attendance", s);
+    }
+
+    #[test]
+    fn unmarked_weekly_off_snapshot() {
+        let tmp = tempfile::tempdir().unwrap();
+        let s = attendance_state(tmp.path(), "2026-12-13");
+        assert!(s.attendance.list.iter().all(|r| r.record.is_none()));
+        assert_snapshot("attendance_weekly_off", s);
+    }
+
+    #[test]
+    fn attendance_edit_snapshot() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut s = attendance_state(tmp.path(), "2026-11-11");
+        s.open_attendance_form(23);
+        assert_eq!(s.attendance.status, AttendanceStatus::HalfDay);
+        assert_snapshot("attendance_edit", s);
+    }
+
+    #[test]
+    fn attendance_history_snapshot() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut s = attendance_state(tmp.path(), "2026-11-11");
+        s.show_history(24);
+        assert_eq!(s.attendance.changes.len(), 7);
+        assert_snapshot("attendance_history", s);
+    }
+
+    #[test]
+    fn date_picker_snapshot() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut s = attendance_state(tmp.path(), "2026-11-11");
+        s.attendance.calendar = widgets::DatePicker {
+            open: true,
+            month: (2026, 11),
+        };
+        assert_snapshot("attendance_date_picker", s);
+    }
+
+    #[test]
+    fn date_picker_pages_months_and_picks_a_day() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut rt = runtime(attendance_state(tmp.path(), "2026-11-11"));
+        click(&mut rt, "attendance-date-button", 0.1);
+        assert!(read(&mut rt, |s| s.attendance.calendar.open));
+        click(&mut rt, "next-month", 0.2);
+        click(&mut rt, "next-month", 0.3);
+        assert_eq!(read(&mut rt, |s| s.attendance.calendar.month), (2027, 1));
+        click(&mut rt, "day-26", 0.4);
+        rt.update(|s, _| {
+            assert!(!s.attendance.calendar.open);
+            assert_eq!(s.attendance.date.to_string(), "2027-01-26");
+            assert_eq!(
+                s.attendance.default,
+                DayKind::Working,
+                "no 2027 holidays yet"
+            );
+        });
+        // D opens it from the keyboard; list keys are off while it is open; Esc closes it.
+        press(&mut rt, "D");
+        assert!(read(&mut rt, |s| s.attendance.calendar.open));
+        press(&mut rt, "j");
+        assert_eq!(read(&mut rt, |s| s.attendance.cursor.row), 0);
+        press(&mut rt, "Esc");
+        assert!(read(&mut rt, |s| !s.attendance.calendar.open));
+    }
+
+    /// The day view driven by the keyboard: move days, quick-mark, edit, history, delete.
+    #[test]
+    fn attendance_keys_mark_edit_history_delete_and_move_days() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut rt = runtime(attendance_state(tmp.path(), "2026-12-03"));
+        let date = |rt: &mut Runtime<State>| read(rt, |s| s.attendance.date.to_string());
+
+        press(&mut rt, "L");
+        assert_eq!(date(&mut rt), "2026-12-04");
+        press(&mut rt, "→");
+        press(&mut rt, "H");
+        press(&mut rt, "←");
+        assert_eq!(date(&mut rt), "2026-12-03");
+
+        // Quick marks on the selected (second) row.
+        press(&mut rt, "j");
+        let id = read(&mut rt, |s| s.attendance.list[1].employee_id);
+        press(&mut rt, "p");
+        assert_eq!(
+            read(&mut rt, |s| status_of(s, id)),
+            Some(AttendanceStatus::Present)
+        );
+        press(&mut rt, "o");
+        assert_eq!(
+            read(&mut rt, |s| status_of(s, id)),
+            Some(AttendanceStatus::OnSite)
+        );
+        press(&mut rt, "w");
+        press(&mut rt, "h");
+        assert_eq!(
+            read(&mut rt, |s| status_of(s, id)),
+            Some(AttendanceStatus::HalfDay)
+        );
+        press(&mut rt, "a");
+        assert_eq!(
+            read(&mut rt, |s| status_of(s, id)),
+            Some(AttendanceStatus::Absent)
+        );
+
+        // e opens the form in insert mode on the remarks; letters type, Enter saves.
+        press(&mut rt, "e");
+        assert_eq!(read(&mut rt, |s| s.attendance.form), Some(id));
+        for c in "late".chars() {
+            press(&mut rt, &c.to_string());
+        }
+        rt.update(|s, _| {
+            assert_eq!(
+                status_of(s, id),
+                Some(AttendanceStatus::Absent),
+                "a typed, not marked"
+            );
+            s.attendance.kind = Some(AttendanceType::FieldWork);
+        });
+        press(&mut rt, "Enter");
+        rt.update(|s, _| {
+            assert_eq!(s.form_error, None);
+            assert_eq!(s.attendance.form, None, "saved");
+            let r = s.attendance.list[1].record.as_ref().unwrap();
+            assert_eq!(r.remarks.as_deref(), Some("late"));
+            assert_eq!(r.attendance_type, Some(AttendanceType::FieldWork));
+        });
+        press(&mut rt, "Esc");
+
+        // v shows the history: one MARKED, five UPDATED.
+        press(&mut rt, "v");
+        rt.update(|s, _| {
+            assert_eq!(s.attendance.history, Some(id));
+            let actions: Vec<_> = s.attendance.changes.iter().map(|h| h.action).collect();
+            use worksy_core::models::HistoryAction::*;
+            assert_eq!(
+                actions,
+                [Marked, Updated, Updated, Updated, Updated, Updated]
+            );
+        });
+        assert!(rt.find("history-panel").is_some());
+
+        // dd asks first; y deletes; the history panel follows.
+        press(&mut rt, "d");
+        press(&mut rt, "d");
+        let asked = read(&mut rt, |s| s.confirm.as_ref().map(|c| c.action.clone()));
+        assert!(
+            matches!(asked, Some(ui::Action::DeleteAttendance(..))),
+            "{asked:?}"
+        );
+        press(&mut rt, "y");
+        rt.update(|s, _| {
+            assert_eq!(status_of(s, id), None);
+            assert_eq!(s.attendance.changes.len(), 7);
+        });
+        press(&mut rt, "Esc");
+        assert_eq!(read(&mut rt, |s| s.attendance.history), None);
+
+        // `/` searches; t goes to today.
+        press(&mut rt, "/");
+        for c in "employee 2".chars() {
+            press(&mut rt, &c.to_string());
+        }
+        assert_eq!(read(&mut rt, |s| s.attendance.list.len()), 3, "22, 23, 24");
+        press(&mut rt, "Esc");
+        press(&mut rt, "t");
+        assert_eq!(date(&mut rt), worksy_core::today().to_string());
+    }
+
+    #[test]
+    fn paid_leave_rows_show_core_refusal() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut rt = runtime(attendance_state(tmp.path(), "2026-11-11"));
+        rt.update(|s, _| {
+            s.attendance.cursor.row = s
+                .attendance
+                .list
+                .iter()
+                .position(|r| r.employee_id == 24)
+                .unwrap();
+        });
+        press(&mut rt, "p");
+        rt.update(|s, _| {
+            assert_eq!(status_of(s, 24), Some(AttendanceStatus::PaidLeave));
+            assert_eq!(
+                s.toast.as_ref().map(|t| t.text.as_str()),
+                Some("Paid leave can't be marked, changed or deleted here yet")
+            );
+        });
+    }
+
+    /// Holding Shift+L: each repeat reloads one day, quickly.
+    #[test]
+    fn held_shift_l_keeps_up() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut rt = runtime(attendance_state(tmp.path(), "2026-01-01"));
+        let start = std::time::Instant::now();
+        for _ in 0..60 {
+            press(&mut rt, "L");
+        }
+        let per_key = start.elapsed() / 60;
+        assert_eq!(
+            read(&mut rt, |s| s.attendance.date.to_string()),
+            "2026-03-02"
+        );
+        eprintln!("Shift+L: {per_key:?} per key");
+        assert!(
+            per_key < std::time::Duration::from_millis(250),
+            "{per_key:?} per key"
+        );
     }
 }

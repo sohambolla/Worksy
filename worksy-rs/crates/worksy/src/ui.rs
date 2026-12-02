@@ -13,6 +13,7 @@ use rune_kit::{
 use worksy_core::{DB_FILE, Db, MigrateReport, Profile, Session, Settings};
 
 use crate::agencies;
+use crate::attendance;
 use crate::employees;
 use crate::holidays::{self, Holidays};
 use crate::keymap::{self, Overlay, Pending};
@@ -99,6 +100,8 @@ pub enum Action {
     DeleteAgency(i64, String),
     /// Delete the employee (id, name).
     DeleteEmployee(i64, String),
+    /// Delete the attendance record (id, employee name).
+    DeleteAttendance(i64, String),
 }
 
 pub struct State {
@@ -122,6 +125,7 @@ pub struct State {
     pub holidays: Holidays,
     pub agencies: agencies::Page,
     pub employees: employees::Page,
+    pub attendance: attendance::Page,
     /// Decodes photo previews. Made in `AppSpec::setup`, so `None` until the window runs.
     pub images: Option<rune::ImageCache>,
     /// The first-run import, once started.
@@ -166,6 +170,7 @@ impl State {
             },
             agencies: agencies::Page::default(),
             employees: employees::Page::default(),
+            attendance: attendance::Page::default(),
             images: None,
             import: None,
             counts: TableState::default(),
@@ -351,6 +356,11 @@ impl State {
             self.agencies.form = None;
             self.load_agencies();
         }
+        if section == Section::Attendance {
+            self.attendance.calendar.open = false;
+            self.close_attendance_form();
+            self.load_day();
+        }
         if section == Section::Employees {
             self.close_employee_form();
             self.load_employees();
@@ -387,6 +397,7 @@ impl State {
             Action::RemoveHoliday(id) => self.remove_holiday(id),
             Action::DeleteAgency(id, name) => self.delete_agency(id, &name),
             Action::DeleteEmployee(id, name) => self.delete_employee(id, &name),
+            Action::DeleteAttendance(id, name) => self.delete_attendance(id, &name),
         }
     }
 }
@@ -781,6 +792,7 @@ fn shell(s: &State, k: &Kit, current: Section, layer: &mut Vec<El>) -> El {
         Section::Calendar => holidays::page(s, k),
         Section::Agencies => agencies::page(s, k),
         Section::Employees => employees::page(s, k, layer),
+        Section::Attendance => attendance::page(s, k, layer),
         other => col()
             .key("placeholder")
             .gap(8.0)

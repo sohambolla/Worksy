@@ -4,6 +4,7 @@
 
 use rune::{El, Key, KeyEvent, Tx, col, row, text};
 use rune_kit::{Dialog, Kit};
+use worksy_core::models::AttendanceStatus;
 
 use crate::ui::{Import, Route, Section, State, muted};
 
@@ -65,13 +66,21 @@ pub enum Cmd {
     PrevYear,
     NextYear,
     ThisYear,
+    PrevDay,
+    NextDay,
+    Today,
+    PickDate,
+    /// Show the selected row's change history.
+    History,
+    /// Quick-mark the selected row.
+    Mark(AttendanceStatus),
     ZoomIn,
     ZoomOut,
     ZoomReset,
 }
 
 /// One shortcut. `keys` is a sequence of key names: a typed character (`j`, `G` is Shift+G,
-/// `?`), `Esc`, `Enter`, or `Ctrl+K`.
+/// `?`), `Esc`, `Enter`, `←`, `→`, or `Ctrl+K`.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Binding {
     pub keys: &'static [&'static str],
@@ -182,6 +191,51 @@ const HOLIDAYS: &[Binding] = &[
     bind(&["t"], "This year", Screen, ThisYear),
 ];
 
+const ATTENDANCE: &[Binding] = &[
+    bind(&["H"], "Previous day", Screen, PrevDay),
+    bind(&["L"], "Next day", Screen, NextDay),
+    bind(&["←"], "Previous day", Screen, PrevDay),
+    bind(&["→"], "Next day", Screen, NextDay),
+    bind(&["t"], "Today", Screen, Today),
+    bind(&["D"], "Pick a date", Screen, PickDate),
+    bind(
+        &["v"],
+        "Show the selected row's change history",
+        Screen,
+        History,
+    ),
+    bind(
+        &["p"],
+        "Mark present",
+        Screen,
+        Mark(AttendanceStatus::Present),
+    ),
+    bind(
+        &["o"],
+        "Mark on site",
+        Screen,
+        Mark(AttendanceStatus::OnSite),
+    ),
+    bind(
+        &["h"],
+        "Mark half day",
+        Screen,
+        Mark(AttendanceStatus::HalfDay),
+    ),
+    bind(
+        &["a"],
+        "Mark absent",
+        Screen,
+        Mark(AttendanceStatus::Absent),
+    ),
+    bind(
+        &["w"],
+        "Mark weekly off",
+        Screen,
+        Mark(AttendanceStatus::WeeklyOff),
+    ),
+];
+
 /// The current screen's own keys, past the global ones.
 fn screen_keys(s: &State) -> Vec<&'static [Binding]> {
     match s.route {
@@ -196,6 +250,10 @@ fn screen_keys(s: &State) -> Vec<&'static [Binding]> {
         Route::Shell(Section::Agencies) => vec![SHELL, LIST, FILTER, AGENCIES],
         Route::Shell(Section::Calendar) => vec![SHELL, LIST, HOLIDAYS],
         Route::Shell(Section::Employees) => vec![SHELL, LIST, FILTER, EMPLOYEES],
+        // Every active employee is already a row, so no `n` (LIST[6]).
+        Route::Shell(Section::Attendance) => {
+            vec![SHELL, &LIST[..6], &LIST[7..], FILTER, ATTENDANCE]
+        }
         Route::Shell(_) => vec![SHELL],
     }
 }
@@ -215,7 +273,7 @@ pub fn active(s: &State) -> Vec<&'static Binding> {
         OVERLAY.iter().chain(ZOOM).collect()
     } else if s.confirm.is_some() {
         DIALOG.iter().chain(ZOOM).collect()
-    } else if s.employees.picker.is_some() {
+    } else if s.employees.picker.is_some() || s.attendance.popup_open() {
         PICKER.iter().chain(ZOOM).collect()
     } else {
         screen_bindings(s)
@@ -278,6 +336,8 @@ fn key_name(ev: &KeyEvent) -> Option<String> {
             Some(t.clone())
         }
         Key::Escape => Some("Esc".into()),
+        Key::Left if m == Default::default() => Some("←".into()),
+        Key::Right if m == Default::default() => Some("→".into()),
         Key::Enter if m == Default::default() => Some("Enter".into()),
         _ => None,
     }
@@ -395,6 +455,7 @@ fn run(s: &mut State, cmd: Cmd, tx: &mut Tx) {
         (_, Some(Section::Agencies)) => s.agency_key(cmd, tx),
         (_, Some(Section::Calendar)) => s.holiday_key(cmd, tx),
         (_, Some(Section::Employees)) => s.employee_key(cmd, tx),
+        (_, Some(Section::Attendance)) => s.attendance_key(cmd, tx),
         _ => {}
     }
 }
@@ -408,6 +469,7 @@ fn escape(s: &mut State) {
         Route::Shell(Section::Agencies) => s.close_agency_form(),
         Route::Shell(Section::Calendar) => s.clear_holiday_form(),
         Route::Shell(Section::Employees) => s.employee_escape(),
+        Route::Shell(Section::Attendance) => s.attendance_escape(),
         _ => s.form_error = None,
     }
 }
@@ -483,7 +545,7 @@ pub(crate) mod tests {
     /// Every table a screen can put together.
     const TABLES: &[&[Binding]] = &[
         GLOBAL, ZOOM, SHELL, LIST, FILTER, GRID, DIALOG, OVERLAY, FIRST_RUN, IMPORTED, FORMS,
-        AGENCIES, EMPLOYEES, PICKER, HOLIDAYS,
+        AGENCIES, EMPLOYEES, PICKER, HOLIDAYS, ATTENDANCE,
     ];
 
     /// No key (or sequence) in `set` is another's, or the start of another's.
