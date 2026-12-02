@@ -1,5 +1,5 @@
 //! Loads every `oracle/golden/**/*.json` case and checks its shape, and replays the areas
-//! that core implements so far (`seed`).
+//! that core implements so far (`seed`, `calendar`).
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -274,6 +274,71 @@ fn seed_cases_follow_us_7() {
             assert_eq!(after.len(), before.len() + 1, "{}", case.name);
             let s = db.login("admin", "admin").unwrap();
             assert!(s.must_change_password, "{}", case.name);
+        }
+    }
+}
+
+/// `calendar/*` replayed through the facade. The setups hold no holidays (the old engine had
+/// none), so the seeded list is cleared first. `01`–`03` are superseded by US 78: Sundays
+/// and 2nd/4th Saturdays are Weekly Off, not Holiday.
+#[test]
+fn calendar_cases() {
+    use chrono::Datelike;
+    use worksy_core::DayKind;
+    let tmp = tempfile::tempdir().unwrap();
+    let cases: Vec<_> = load_golden()
+        .into_iter()
+        .filter(|(_, c)| c.area == "calendar")
+        .collect();
+    assert_eq!(cases.len(), 6);
+    for (_, case) in cases {
+        let db = setup_db(
+            &case.setup,
+            &tmp.path().join(format!("{}.sqlite", case.name)),
+        );
+        db.conn().execute("DELETE FROM holidays", []).unwrap();
+        let us_78 = case.superseded_by.as_deref() == Some("US 78");
+        for step in &case.steps {
+            let Expect::Result(expected) = &step.expect else {
+                panic!("{}: calendar steps expect results", case.name)
+            };
+            let arg = |k: &str| step.args[k].as_i64().unwrap();
+            let got = match step.call.as_str() {
+                "calendar_day" => {
+                    let date: worksy_core::models::Date =
+                        step.args["date"].as_str().unwrap().parse().unwrap();
+                    let weekday = date.0.weekday().num_days_from_sunday();
+                    let mut v = serde_json::json!({ "weekday": weekday });
+                    if weekday == 6 {
+                        v["saturday_number"] = worksy_core::nth_in_month(date).into();
+                    }
+                    let kind = match db.day_kind(date).unwrap() {
+                        DayKind::Working => None,
+                        DayKind::WeeklyOff => Some("WEEKLY_OFF"),
+                        DayKind::Holiday(_) => Some("HOLIDAY"),
+                    };
+                    v["non_working"] = kind.is_some().into();
+                    if let Some(k) = kind {
+                        v["kind"] = k.into();
+                    }
+                    v
+                }
+                "next_month" => {
+                    let (year, month) =
+                        worksy_core::next_month(arg("year") as i32, arg("month") as u32);
+                    serde_json::json!({ "year": year, "month": month })
+                }
+                "days_in_month" => {
+                    worksy_core::days_in_month(arg("year") as i32, arg("month") as u32).into()
+                }
+                other => panic!("{}: unexpected call {other}", case.name),
+            };
+            let mut expected = expected.clone();
+            if us_78 {
+                assert_eq!(expected["kind"], "HOLIDAY", "{}", case.name);
+                expected["kind"] = "WEEKLY_OFF".into();
+            }
+            assert_eq!(got, expected, "{} {:?}", case.name, step.args);
         }
     }
 }
