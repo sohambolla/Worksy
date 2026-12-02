@@ -48,6 +48,8 @@ Full detail is in GitHub issue #1.
   - Payable = Total − Absent.
   - Absent = loss-of-pay days: absences, the uncovered 0.5 of each half day, PL or comp-off days taken beyond the balance, and unmarked working days.
 - **HDPL / HDCO:** half day worked plus half day paid leave or comp off. The day is fully payable, like PL, and only 0.5 is deducted from the balance. A shortfall becomes loss of pay. HDPL counts 0.5 under Present and 0.5 under Paid Leave (HDCO: 0.5 under Comp Off).
+- **Zoom:** Ctrl+= / Ctrl+- / Ctrl+0, from 50% to 300%, remembered in `$XDG_CONFIG_HOME/worksy/settings.toml` (#28).
+- **Vim-style shortcuts:** one keymap registry. Shift+J/K switch sidebar sections, j/k/h/l, gg/G, `/`, Enter/e, n, dd, Shift+H/L for previous/next day or month, t for today, `?` for help. Text fields are insert mode (#29). Every screen registers its actions.
 - **Paid leave over balance** is no longer rejected. It is saved but counted as loss of pay.
 - **Weekly offs** are automatic: Sundays plus the 2nd and 4th Saturdays (banking calendar). The 1st, 3rd and 5th Saturdays are working days.
 - **Holidays** are stored in a table, seeded from the current 2026 list, and editable. An employee's attendance record overrides the calendar.
