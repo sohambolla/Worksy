@@ -1,0 +1,44 @@
+{
+  "name": "04-phone-12345678901-rejected",
+  "area": "employee",
+  "source": "backend/src/employee/employee.service.spec.ts › employee create validation rejects phone value 12345678901",
+  "description": "Phone must be exactly 10 digits.",
+  "origin": "captured",
+  "as_of": "2026-12-02",
+  "setup": {
+    "agencies": [],
+    "policies": [],
+    "employees": [],
+    "users": [],
+    "attendance_records": [],
+    "leave_transactions": []
+  },
+  "steps": [
+    {
+      "call": "validate_employee",
+      "args": {
+        "input": {
+          "full_name": "Soham Bolla",
+          "email": "soham.bolla@example.com",
+          "phone": "12345678901",
+          "agency_name": "Genie",
+          "agency_number": "1234",
+          "date_of_joining": "2026-10-17",
+          "profile_photo": "https://example.com/soham.jpg"
+        }
+      },
+      "expect": {
+        "result": {
+          "errors": [
+            {
+              "field": "phone",
+              "messages": [
+                "phone must contain exactly 10 digits (numbers only)"
+              ]
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

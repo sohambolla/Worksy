@@ -1,0 +1,44 @@
+{
+  "name": "02-malformed-email-rejected",
+  "area": "employee",
+  "source": "backend/src/employee/employee.service.spec.ts › employee create validation rejects malformed email addresses",
+  "description": "Email without a TLD fails validation on the email field.",
+  "origin": "captured",
+  "as_of": "2026-12-02",
+  "setup": {
+    "agencies": [],
+    "policies": [],
+    "employees": [],
+    "users": [],
+    "attendance_records": [],
+    "leave_transactions": []
+  },
+  "steps": [
+    {
+      "call": "validate_employee",
+      "args": {
+        "input": {
+          "full_name": "Soham Bolla",
+          "email": "Sohamboll@gmail",
+          "phone": "5245262546",
+          "agency_name": "Genie",
+          "agency_number": "1234",
+          "date_of_joining": "2026-10-17",
+          "profile_photo": "https://example.com/soham.jpg"
+        }
+      },
+      "expect": {
+        "result": {
+          "errors": [
+            {
+              "field": "email",
+              "messages": [
+                "email must be a valid email address"
+              ]
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

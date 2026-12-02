@@ -1,0 +1,58 @@
+{
+  "name": "06-february-days-in-leap-and-common-years",
+  "area": "calendar",
+  "source": "backend/test/attendance-engine.spec.ts › Test 12: should handle February days correctly for leap and non-leap years",
+  "description": "February has 29 days in 2024 and 2028, 28 in 2025 and 2026.",
+  "origin": "copied-from-spec",
+  "as_of": "2026-12-02",
+  "setup": {
+    "agencies": [],
+    "policies": [],
+    "employees": [],
+    "users": [],
+    "attendance_records": [],
+    "leave_transactions": []
+  },
+  "steps": [
+    {
+      "call": "days_in_month",
+      "args": {
+        "year": 2024,
+        "month": 2
+      },
+      "expect": {
+        "result": 29
+      }
+    },
+    {
+      "call": "days_in_month",
+      "args": {
+        "year": 2025,
+        "month": 2
+      },
+      "expect": {
+        "result": 28
+      }
+    },
+    {
+      "call": "days_in_month",
+      "args": {
+        "year": 2026,
+        "month": 2
+      },
+      "expect": {
+        "result": 28
+      }
+    },
+    {
+      "call": "days_in_month",
+      "args": {
+        "year": 2028,
+        "month": 2
+      },
+      "expect": {
+        "result": 29
+      }
+    }
+  ]
+}

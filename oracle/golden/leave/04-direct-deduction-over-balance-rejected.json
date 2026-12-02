@@ -1,0 +1,75 @@
+{
+  "name": "04-direct-deduction-over-balance-rejected",
+  "area": "leave",
+  "source": "backend/src/leave/leave.service.spec.ts › rejects a direct leave deduction that exceeds the available balance",
+  "description": "Balance 1.0, deduction of 1.25 is rejected.",
+  "origin": "captured",
+  "as_of": "2026-12-02",
+  "setup": {
+    "agencies": [
+      {
+        "id": 1,
+        "name": "Ledger Agency",
+        "agency_number": null,
+        "manager_email": null,
+        "active": true
+      }
+    ],
+    "policies": [],
+    "employees": [
+      {
+        "id": 1,
+        "full_name": "Ledger Employee",
+        "email": "ledgeremployee@example.com",
+        "phone": "1234567890",
+        "agency_id": 1,
+        "date_of_joining": "2026-01-01",
+        "profile_photo": null,
+        "active": true
+      }
+    ],
+    "users": [],
+    "attendance_records": [],
+    "leave_transactions": [
+      {
+        "id": 1,
+        "employee_id": 1,
+        "attendance_record_id": null,
+        "remarks": null,
+        "created_by": "admin",
+        "type": "ACCRUAL",
+        "amount": 1,
+        "date": "2026-01-01",
+        "year": 2026
+      }
+    ]
+  },
+  "steps": [
+    {
+      "call": "deduct_leave",
+      "args": {
+        "employee_id": 1,
+        "amount": 1.25,
+        "date": "2026-01-15",
+        "year": 2026
+      },
+      "expect": {
+        "error": "Insufficient leave balance: 1.00 available, 1.25 required"
+      }
+    }
+  ],
+  "expect_state": {
+    "leave_transactions": [
+      {
+        "employee_id": 1,
+        "attendance_record_id": null,
+        "type": "ACCRUAL",
+        "amount": 1,
+        "date": "2026-01-01",
+        "year": 2026,
+        "remarks": null,
+        "created_by": "admin"
+      }
+    ]
+  }
+}

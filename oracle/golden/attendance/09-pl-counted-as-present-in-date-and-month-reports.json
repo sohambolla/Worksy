@@ -1,0 +1,183 @@
+{
+  "name": "09-pl-counted-as-present-in-date-and-month-reports",
+  "area": "attendance",
+  "source": "backend/src/attendance/attendance.service.spec.ts › counts Paid Leave as present and deducts exactly one leave for every employee (present-count part)",
+  "description": "After two PL marks on 2026-02-15 the date report and month summary count both as present (and as paid_leave).",
+  "superseded_by": "US 71",
+  "superseded_reason": "Paid Leave becomes its own column and is no longer counted inside Present.",
+  "origin": "captured",
+  "as_of": "2026-12-02",
+  "setup": {
+    "agencies": [
+      {
+        "id": 1,
+        "name": "Agency A",
+        "agency_number": null,
+        "manager_email": null,
+        "active": true
+      },
+      {
+        "id": 2,
+        "name": "Agency B",
+        "agency_number": null,
+        "manager_email": null,
+        "active": true
+      }
+    ],
+    "policies": [
+      {
+        "id": 1,
+        "agency_id": 1,
+        "leaves_per_month": 1.25,
+        "paid_leave_deduction_days": 0.5,
+        "allow_negative_balance": false,
+        "leave_year_start_month": 1,
+        "leave_year_end_month": 12,
+        "carry_forward": false,
+        "max_carry_forward": 0,
+        "active": true
+      },
+      {
+        "id": 2,
+        "agency_id": 2,
+        "leaves_per_month": 2,
+        "paid_leave_deduction_days": 1.5,
+        "allow_negative_balance": true,
+        "leave_year_start_month": 1,
+        "leave_year_end_month": 12,
+        "carry_forward": false,
+        "max_carry_forward": 0,
+        "active": true
+      }
+    ],
+    "employees": [
+      {
+        "id": 1,
+        "full_name": "Agency A",
+        "email": "agencya@example.com",
+        "phone": "1234567890",
+        "agency_id": 1,
+        "date_of_joining": "2026-01-01",
+        "profile_photo": null,
+        "active": true
+      },
+      {
+        "id": 2,
+        "full_name": "Agency B",
+        "email": "agencyb@example.com",
+        "phone": "1234567890",
+        "agency_id": 2,
+        "date_of_joining": "2026-01-01",
+        "profile_photo": null,
+        "active": true
+      }
+    ],
+    "users": [],
+    "attendance_records": [],
+    "leave_transactions": []
+  },
+  "steps": [
+    {
+      "call": "mark_attendance",
+      "args": {
+        "date": "2026-02-15",
+        "records": [
+          {
+            "employee_id": 1,
+            "status": "PAID_LEAVE"
+          },
+          {
+            "employee_id": 2,
+            "status": "PAID_LEAVE"
+          }
+        ],
+        "marked_by": "admin"
+      },
+      "expect": {
+        "result": [
+          {
+            "id": 1,
+            "employee_id": 1,
+            "date": "2026-02-15",
+            "status": "PAID_LEAVE",
+            "marked_by": "admin",
+            "remarks": null
+          },
+          {
+            "id": 2,
+            "employee_id": 2,
+            "date": "2026-02-15",
+            "status": "PAID_LEAVE",
+            "marked_by": "admin",
+            "remarks": null
+          }
+        ]
+      }
+    },
+    {
+      "call": "attendance_by_date",
+      "args": {
+        "date": "2026-02-15"
+      },
+      "expect": {
+        "result": {
+          "date": "2026-02-15",
+          "total_employees": 2,
+          "present": 2,
+          "paid_leave": 2,
+          "on_site": 0,
+          "absent": 0,
+          "half_day": 0,
+          "holiday": 0,
+          "unmarked": 0
+        }
+      }
+    },
+    {
+      "call": "month_summary",
+      "args": {
+        "year": 2026,
+        "month": 2
+      },
+      "expect": {
+        "result": {
+          "day": {
+            "date": "2026-02-15",
+            "present": 2,
+            "paid_leave": 2,
+            "on_site": 0,
+            "absent": 0,
+            "half_day": 0,
+            "holiday": 0,
+            "marked": 2,
+            "total": 2
+          },
+          "employees": [
+            {
+              "id": 1,
+              "stats": {
+                "present": 1,
+                "paid_leave": 1,
+                "on_site": 0,
+                "absent": 0,
+                "half_day": 0,
+                "holiday": 0
+              }
+            },
+            {
+              "id": 2,
+              "stats": {
+                "present": 1,
+                "paid_leave": 1,
+                "on_site": 0,
+                "absent": 0,
+                "half_day": 0,
+                "holiday": 0
+              }
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

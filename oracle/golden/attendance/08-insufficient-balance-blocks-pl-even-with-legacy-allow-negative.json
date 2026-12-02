@@ -1,0 +1,118 @@
+{
+  "name": "08-insufficient-balance-blocks-pl-even-with-legacy-allow-negative",
+  "area": "attendance",
+  "source": "backend/src/attendance/attendance.service.spec.ts › blocks insufficient balance even when a saved legacy policy permits negative balances",
+  "description": "Policies accrue 0.25/month; PL on 2026-01-15 needs 1. Rejected for both employees, including the one whose policy has allow_negative_balance; nothing saved.",
+  "superseded_by": "US 74",
+  "superseded_reason": "Over-balance PL is saved as loss of pay with no deduction instead of being rejected.",
+  "origin": "captured",
+  "as_of": "2026-12-02",
+  "setup": {
+    "agencies": [
+      {
+        "id": 1,
+        "name": "No Credit",
+        "agency_number": null,
+        "manager_email": null,
+        "active": true
+      },
+      {
+        "id": 2,
+        "name": "Negative Allowed",
+        "agency_number": null,
+        "manager_email": null,
+        "active": true
+      }
+    ],
+    "policies": [
+      {
+        "id": 1,
+        "agency_id": 1,
+        "leaves_per_month": 0.25,
+        "paid_leave_deduction_days": 1,
+        "allow_negative_balance": false,
+        "leave_year_start_month": 1,
+        "leave_year_end_month": 12,
+        "carry_forward": false,
+        "max_carry_forward": 0,
+        "active": true
+      },
+      {
+        "id": 2,
+        "agency_id": 2,
+        "leaves_per_month": 0.25,
+        "paid_leave_deduction_days": 1,
+        "allow_negative_balance": true,
+        "leave_year_start_month": 1,
+        "leave_year_end_month": 12,
+        "carry_forward": false,
+        "max_carry_forward": 0,
+        "active": true
+      }
+    ],
+    "employees": [
+      {
+        "id": 1,
+        "full_name": "No Credit",
+        "email": "nocredit@example.com",
+        "phone": "1234567890",
+        "agency_id": 1,
+        "date_of_joining": "2026-01-01",
+        "profile_photo": null,
+        "active": true
+      },
+      {
+        "id": 2,
+        "full_name": "Negative Allowed",
+        "email": "negativeallowed@example.com",
+        "phone": "1234567890",
+        "agency_id": 2,
+        "date_of_joining": "2026-01-01",
+        "profile_photo": null,
+        "active": true
+      }
+    ],
+    "users": [],
+    "attendance_records": [],
+    "leave_transactions": []
+  },
+  "steps": [
+    {
+      "call": "mark_attendance",
+      "args": {
+        "date": "2026-01-15",
+        "records": [
+          {
+            "employee_id": 1,
+            "status": "PAID_LEAVE"
+          }
+        ],
+        "marked_by": "admin"
+      },
+      "expect": {
+        "error": "Insufficient paid leave balance for No Credit: 0.25 available, 1.00 required"
+      }
+    },
+    {
+      "call": "mark_attendance",
+      "args": {
+        "date": "2026-01-15",
+        "records": [
+          {
+            "employee_id": 2,
+            "status": "PAID_LEAVE"
+          }
+        ],
+        "marked_by": "admin"
+      },
+      "expect": {
+        "error": "Insufficient paid leave balance for Negative Allowed: 0.25 available, 1.00 required"
+      }
+    }
+  ],
+  "expect_state": {
+    "attendance_records": [],
+    "attendance_history": [],
+    "leave_transactions": []
+  }
+}

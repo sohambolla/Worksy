@@ -1,0 +1,34 @@
+{
+  "name": "03-fourth-saturday-is-holiday",
+  "area": "calendar",
+  "source": "backend/test/attendance-engine.spec.ts › Test 7: should mark 4th Saturday as a HOLIDAY",
+  "description": "2026-08-22 is the 4th Saturday of August 2026 and is non-working.",
+  "superseded_by": "US 78",
+  "superseded_reason": "4th Saturday becomes Weekly Off, not Holiday.",
+  "origin": "copied-from-spec",
+  "as_of": "2026-12-02",
+  "setup": {
+    "agencies": [],
+    "policies": [],
+    "employees": [],
+    "users": [],
+    "attendance_records": [],
+    "leave_transactions": []
+  },
+  "steps": [
+    {
+      "call": "calendar_day",
+      "args": {
+        "date": "2026-08-22"
+      },
+      "expect": {
+        "result": {
+          "weekday": 6,
+          "saturday_number": 4,
+          "non_working": true,
+          "kind": "HOLIDAY"
+        }
+      }
+    }
+  ]
+}

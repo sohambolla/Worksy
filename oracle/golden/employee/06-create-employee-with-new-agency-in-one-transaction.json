@@ -1,0 +1,69 @@
+{
+  "name": "06-create-employee-with-new-agency-in-one-transaction",
+  "area": "employee",
+  "source": "backend/src/employee/employee.service.spec.ts › EmployeeService.createEmployee creates a new agency with the employee in one transaction (response-shape part dropped)",
+  "description": "No agencies exist. Creating an employee with agency_name \" Genie \" creates agency \"Genie\" (1234), the employee linked to it, and an EMPLOYEE user \"sohambolla\" whose password is the phone number and must be changed.",
+  "origin": "captured",
+  "as_of": "2026-12-02",
+  "setup": {
+    "agencies": [],
+    "policies": [],
+    "employees": [],
+    "users": [],
+    "attendance_records": [],
+    "leave_transactions": []
+  },
+  "steps": [
+    {
+      "call": "create_employee",
+      "args": {
+        "input": {
+          "full_name": "Soham Bolla",
+          "email": "soham.bolla@example.com",
+          "phone": "5245262546",
+          "agency_name": " Genie ",
+          "agency_number": "1234",
+          "date_of_joining": "2026-10-17",
+          "profile_photo": "https://example.com/soham.jpg"
+        }
+      },
+      "expect": {
+        "result": "ok"
+      }
+    }
+  ],
+  "expect_state": {
+    "agencies": [
+      {
+        "id": 1,
+        "name": "Genie",
+        "agency_number": "1234",
+        "manager_email": null,
+        "active": true
+      }
+    ],
+    "employees": [
+      {
+        "id": 1,
+        "full_name": "Soham Bolla",
+        "email": "soham.bolla@example.com",
+        "phone": "5245262546",
+        "agency_id": 1,
+        "date_of_joining": "2026-10-17",
+        "profile_photo": "https://example.com/soham.jpg",
+        "active": true
+      }
+    ],
+    "users": [
+      {
+        "id": 1,
+        "username": "sohambolla",
+        "role": "EMPLOYEE",
+        "employee_id": 1,
+        "must_change_password": true,
+        "active": true,
+        "password": "5245262546"
+      }
+    ]
+  }
+}

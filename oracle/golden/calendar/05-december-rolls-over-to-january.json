@@ -1,0 +1,31 @@
+{
+  "name": "05-december-rolls-over-to-january",
+  "area": "calendar",
+  "source": "backend/test/attendance-engine.spec.ts › Test 11: should correctly handle month and year transitions",
+  "description": "The month after December 2026 is January 2027.",
+  "origin": "copied-from-spec",
+  "as_of": "2026-12-02",
+  "setup": {
+    "agencies": [],
+    "policies": [],
+    "employees": [],
+    "users": [],
+    "attendance_records": [],
+    "leave_transactions": []
+  },
+  "steps": [
+    {
+      "call": "next_month",
+      "args": {
+        "year": 2026,
+        "month": 12
+      },
+      "expect": {
+        "result": {
+          "year": 2027,
+          "month": 1
+        }
+      }
+    }
+  ]
+}

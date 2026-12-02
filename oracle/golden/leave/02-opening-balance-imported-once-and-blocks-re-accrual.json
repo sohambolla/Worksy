@@ -1,0 +1,201 @@
+{
+  "name": "02-opening-balance-imported-once-and-blocks-re-accrual",
+  "area": "leave",
+  "source": "backend/src/leave/leave.service.spec.ts › imports a current balance once and avoids re-accruing months covered by the snapshot",
+  "description": "Opening balance 4.25 as of 2026-12-02: preview has 1 valid row, import writes one OPENING_BALANCE row, balance is 4.25 with no accruals, a second preview flags the row as already applied.",
+  "origin": "captured",
+  "as_of": "2026-12-02",
+  "setup": {
+    "agencies": [
+      {
+        "id": 1,
+        "name": "Migration Employee",
+        "agency_number": null,
+        "manager_email": null,
+        "active": true
+      }
+    ],
+    "policies": [
+      {
+        "id": 1,
+        "agency_id": 1,
+        "leaves_per_month": 1.25,
+        "paid_leave_deduction_days": 1,
+        "allow_negative_balance": false,
+        "leave_year_start_month": 1,
+        "leave_year_end_month": 12,
+        "carry_forward": false,
+        "max_carry_forward": 0,
+        "active": true
+      }
+    ],
+    "employees": [
+      {
+        "id": 1,
+        "full_name": "Migration Employee",
+        "email": "migrationemployee@example.com",
+        "phone": "1234567890",
+        "agency_id": 1,
+        "date_of_joining": "2026-01-01",
+        "profile_photo": null,
+        "active": true
+      }
+    ],
+    "users": [],
+    "attendance_records": [],
+    "leave_transactions": []
+  },
+  "steps": [
+    {
+      "call": "opening_balance_preview",
+      "args": {
+        "as_of_date": "2026-12-02",
+        "workbook": {
+          "sheets": [
+            {
+              "name": "Balances",
+              "rows": [
+                [
+                  "Full Name",
+                  "Leave Balance (Days)"
+                ],
+                [
+                  "Migration Employee",
+                  4.25
+                ]
+              ]
+            }
+          ]
+        }
+      },
+      "expect": {
+        "result": {
+          "as_of_date": "2026-12-02",
+          "total_rows": 1,
+          "valid_rows": 1,
+          "error_count": 0,
+          "rows": [
+            {
+              "row": 2,
+              "employee_name": "Migration Employee",
+              "employee_id": 1,
+              "agency_name": "Migration Employee",
+              "opening_balance": 4.25,
+              "current_ledger_balance": 0,
+              "adjustment": 4.25
+            }
+          ]
+        }
+      }
+    },
+    {
+      "call": "opening_balance_import",
+      "args": {
+        "as_of_date": "2026-12-02",
+        "rows": [
+          {
+            "employee_id": 1,
+            "balance": 4.25
+          }
+        ],
+        "created_by": "admin"
+      },
+      "expect": {
+        "result": {
+          "imported": 1,
+          "as_of_date": "2026-12-02",
+          "rows": [
+            {
+              "employee_id": 1,
+              "employee_name": "Migration Employee",
+              "opening_balance": 4.25,
+              "adjustment": 4.25
+            }
+          ]
+        }
+      }
+    },
+    {
+      "call": "projected_balance",
+      "args": {
+        "employee_id": 1,
+        "year": 2026
+      },
+      "expect": {
+        "result": {
+          "employee_id": 1,
+          "year": 2026,
+          "total_accrued": 0,
+          "total_deducted": 0,
+          "leaves_taken": 0,
+          "total_adjustments": 4.25,
+          "manual_adjustments": 4.25,
+          "carry_forward": 0,
+          "available_balance": 4.25,
+          "balance": 4.25,
+          "leaves_per_month": 1.25,
+          "total_eligible_months": 12,
+          "projected_year_end": 19.25,
+          "employee_name": "Migration Employee",
+          "agency_name": "Migration Employee",
+          "date_of_joining": "2026-01-01"
+        }
+      }
+    },
+    {
+      "call": "opening_balance_preview",
+      "args": {
+        "as_of_date": "2026-12-02",
+        "workbook": {
+          "sheets": [
+            {
+              "name": "Balances",
+              "rows": [
+                [
+                  "Full Name",
+                  "Leave Balance (Days)"
+                ],
+                [
+                  "Migration Employee",
+                  4.25
+                ]
+              ]
+            }
+          ]
+        }
+      },
+      "expect": {
+        "result": {
+          "as_of_date": "2026-12-02",
+          "total_rows": 1,
+          "valid_rows": 0,
+          "error_count": 1,
+          "rows": [
+            {
+              "row": 2,
+              "employee_name": "Migration Employee",
+              "employee_id": 1,
+              "agency_name": "Migration Employee",
+              "opening_balance": 4.25,
+              "error": "A balance migration has already been applied to this employee."
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "expect_state": {
+    "leave_transactions": [
+      {
+        "employee_id": 1,
+        "attendance_record_id": null,
+        "type": "OPENING_BALANCE",
+        "amount": 4.25,
+        "date": "2026-12-02",
+        "year": 2026,
+        "remarks": "Imported current balance snapshot of 4.25 days as of 2026-12-02; ledger reconciliation +4.25 days",
+        "created_by": "admin"
+      }
+    ]
+  }
+}

@@ -1,0 +1,361 @@
+{
+  "name": "03-policy-accrual-and-carry-forward-cap-before-pl",
+  "area": "attendance",
+  "source": "backend/src/attendance/attendance.service.spec.ts › accrues by agency policy and caps carry-forward before applying PL",
+  "description": "Joined 2025-01-01, 1/month, carry_forward on with max 3. PL on 2026-01-15: 12 accruals in 2025, carry 3 into 2026, 2026 accruals up to as_of month, 2026 balance 12 + 3 - 1 = 14.",
+  "origin": "captured",
+  "as_of": "2026-12-02",
+  "setup": {
+    "agencies": [
+      {
+        "id": 1,
+        "name": "Carry Forward",
+        "agency_number": null,
+        "manager_email": null,
+        "active": true
+      }
+    ],
+    "policies": [
+      {
+        "id": 1,
+        "agency_id": 1,
+        "leaves_per_month": 1,
+        "paid_leave_deduction_days": 1,
+        "allow_negative_balance": false,
+        "leave_year_start_month": 1,
+        "leave_year_end_month": 12,
+        "carry_forward": true,
+        "max_carry_forward": 3,
+        "active": true
+      }
+    ],
+    "employees": [
+      {
+        "id": 1,
+        "full_name": "Carry Forward",
+        "email": "carryforward@example.com",
+        "phone": "1234567890",
+        "agency_id": 1,
+        "date_of_joining": "2025-01-01",
+        "profile_photo": null,
+        "active": true
+      }
+    ],
+    "users": [],
+    "attendance_records": [],
+    "leave_transactions": []
+  },
+  "steps": [
+    {
+      "call": "mark_attendance",
+      "args": {
+        "date": "2026-01-15",
+        "records": [
+          {
+            "employee_id": 1,
+            "status": "PAID_LEAVE"
+          }
+        ],
+        "marked_by": "admin"
+      },
+      "expect": {
+        "result": [
+          {
+            "id": 1,
+            "employee_id": 1,
+            "date": "2026-01-15",
+            "status": "PAID_LEAVE",
+            "marked_by": "admin",
+            "remarks": null
+          }
+        ]
+      }
+    }
+  ],
+  "expect_state": {
+    "attendance_records": [
+      {
+        "id": 1,
+        "employee_id": 1,
+        "date": "2026-01-15",
+        "status": "PAID_LEAVE",
+        "marked_by": "admin",
+        "remarks": null
+      }
+    ],
+    "attendance_history": [
+      {
+        "attendance_record_id": 1,
+        "employee_id": 1,
+        "date": "2026-01-15",
+        "status_before": null,
+        "status_after": "PAID_LEAVE",
+        "action": "MARKED",
+        "changed_by": "admin",
+        "remarks": null
+      }
+    ],
+    "leave_transactions": [
+      {
+        "employee_id": 1,
+        "attendance_record_id": null,
+        "type": "ACCRUAL",
+        "amount": 1,
+        "date": "2025-01-01",
+        "year": 2025,
+        "remarks": "Monthly accrual under agency policy #1 for 2025-01",
+        "created_by": "system"
+      },
+      {
+        "employee_id": 1,
+        "attendance_record_id": null,
+        "type": "ACCRUAL",
+        "amount": 1,
+        "date": "2025-02-01",
+        "year": 2025,
+        "remarks": "Monthly accrual under agency policy #1 for 2025-02",
+        "created_by": "system"
+      },
+      {
+        "employee_id": 1,
+        "attendance_record_id": null,
+        "type": "ACCRUAL",
+        "amount": 1,
+        "date": "2025-03-01",
+        "year": 2025,
+        "remarks": "Monthly accrual under agency policy #1 for 2025-03",
+        "created_by": "system"
+      },
+      {
+        "employee_id": 1,
+        "attendance_record_id": null,
+        "type": "ACCRUAL",
+        "amount": 1,
+        "date": "2025-04-01",
+        "year": 2025,
+        "remarks": "Monthly accrual under agency policy #1 for 2025-04",
+        "created_by": "system"
+      },
+      {
+        "employee_id": 1,
+        "attendance_record_id": null,
+        "type": "ACCRUAL",
+        "amount": 1,
+        "date": "2025-05-01",
+        "year": 2025,
+        "remarks": "Monthly accrual under agency policy #1 for 2025-05",
+        "created_by": "system"
+      },
+      {
+        "employee_id": 1,
+        "attendance_record_id": null,
+        "type": "ACCRUAL",
+        "amount": 1,
+        "date": "2025-06-01",
+        "year": 2025,
+        "remarks": "Monthly accrual under agency policy #1 for 2025-06",
+        "created_by": "system"
+      },
+      {
+        "employee_id": 1,
+        "attendance_record_id": null,
+        "type": "ACCRUAL",
+        "amount": 1,
+        "date": "2025-07-01",
+        "year": 2025,
+        "remarks": "Monthly accrual under agency policy #1 for 2025-07",
+        "created_by": "system"
+      },
+      {
+        "employee_id": 1,
+        "attendance_record_id": null,
+        "type": "ACCRUAL",
+        "amount": 1,
+        "date": "2025-08-01",
+        "year": 2025,
+        "remarks": "Monthly accrual under agency policy #1 for 2025-08",
+        "created_by": "system"
+      },
+      {
+        "employee_id": 1,
+        "attendance_record_id": null,
+        "type": "ACCRUAL",
+        "amount": 1,
+        "date": "2025-09-01",
+        "year": 2025,
+        "remarks": "Monthly accrual under agency policy #1 for 2025-09",
+        "created_by": "system"
+      },
+      {
+        "employee_id": 1,
+        "attendance_record_id": null,
+        "type": "ACCRUAL",
+        "amount": 1,
+        "date": "2025-10-01",
+        "year": 2025,
+        "remarks": "Monthly accrual under agency policy #1 for 2025-10",
+        "created_by": "system"
+      },
+      {
+        "employee_id": 1,
+        "attendance_record_id": null,
+        "type": "ACCRUAL",
+        "amount": 1,
+        "date": "2025-11-01",
+        "year": 2025,
+        "remarks": "Monthly accrual under agency policy #1 for 2025-11",
+        "created_by": "system"
+      },
+      {
+        "employee_id": 1,
+        "attendance_record_id": null,
+        "type": "ACCRUAL",
+        "amount": 1,
+        "date": "2025-12-01",
+        "year": 2025,
+        "remarks": "Monthly accrual under agency policy #1 for 2025-12",
+        "created_by": "system"
+      },
+      {
+        "employee_id": 1,
+        "attendance_record_id": null,
+        "type": "ACCRUAL",
+        "amount": 1,
+        "date": "2026-01-01",
+        "year": 2026,
+        "remarks": "Monthly accrual under agency policy #1 for 2026-01",
+        "created_by": "system"
+      },
+      {
+        "employee_id": 1,
+        "attendance_record_id": null,
+        "type": "CARRY_FORWARD",
+        "amount": 3,
+        "date": "2026-01-01",
+        "year": 2026,
+        "remarks": "Agency policy #1 carry-forward reconciliation from 2025",
+        "created_by": "system"
+      },
+      {
+        "employee_id": 1,
+        "attendance_record_id": 1,
+        "type": "DEDUCTION",
+        "amount": -1,
+        "date": "2026-01-15",
+        "year": 2026,
+        "remarks": "Paid Leave deduction of 1.00 day(s) under agency policy #1 for attendance record 1",
+        "created_by": "admin"
+      },
+      {
+        "employee_id": 1,
+        "attendance_record_id": null,
+        "type": "ACCRUAL",
+        "amount": 1,
+        "date": "2026-02-01",
+        "year": 2026,
+        "remarks": "Monthly accrual under agency policy #1 for 2026-02",
+        "created_by": "system"
+      },
+      {
+        "employee_id": 1,
+        "attendance_record_id": null,
+        "type": "ACCRUAL",
+        "amount": 1,
+        "date": "2026-03-01",
+        "year": 2026,
+        "remarks": "Monthly accrual under agency policy #1 for 2026-03",
+        "created_by": "system"
+      },
+      {
+        "employee_id": 1,
+        "attendance_record_id": null,
+        "type": "ACCRUAL",
+        "amount": 1,
+        "date": "2026-04-01",
+        "year": 2026,
+        "remarks": "Monthly accrual under agency policy #1 for 2026-04",
+        "created_by": "system"
+      },
+      {
+        "employee_id": 1,
+        "attendance_record_id": null,
+        "type": "ACCRUAL",
+        "amount": 1,
+        "date": "2026-05-01",
+        "year": 2026,
+        "remarks": "Monthly accrual under agency policy #1 for 2026-05",
+        "created_by": "system"
+      },
+      {
+        "employee_id": 1,
+        "attendance_record_id": null,
+        "type": "ACCRUAL",
+        "amount": 1,
+        "date": "2026-06-01",
+        "year": 2026,
+        "remarks": "Monthly accrual under agency policy #1 for 2026-06",
+        "created_by": "system"
+      },
+      {
+        "employee_id": 1,
+        "attendance_record_id": null,
+        "type": "ACCRUAL",
+        "amount": 1,
+        "date": "2026-07-01",
+        "year": 2026,
+        "remarks": "Monthly accrual under agency policy #1 for 2026-07",
+        "created_by": "system"
+      },
+      {
+        "employee_id": 1,
+        "attendance_record_id": null,
+        "type": "ACCRUAL",
+        "amount": 1,
+        "date": "2026-08-01",
+        "year": 2026,
+        "remarks": "Monthly accrual under agency policy #1 for 2026-08",
+        "created_by": "system"
+      },
+      {
+        "employee_id": 1,
+        "attendance_record_id": null,
+        "type": "ACCRUAL",
+        "amount": 1,
+        "date": "2026-09-01",
+        "year": 2026,
+        "remarks": "Monthly accrual under agency policy #1 for 2026-09",
+        "created_by": "system"
+      },
+      {
+        "employee_id": 1,
+        "attendance_record_id": null,
+        "type": "ACCRUAL",
+        "amount": 1,
+        "date": "2026-10-01",
+        "year": 2026,
+        "remarks": "Monthly accrual under agency policy #1 for 2026-10",
+        "created_by": "system"
+      },
+      {
+        "employee_id": 1,
+        "attendance_record_id": null,
+        "type": "ACCRUAL",
+        "amount": 1,
+        "date": "2026-11-01",
+        "year": 2026,
+        "remarks": "Monthly accrual under agency policy #1 for 2026-11",
+        "created_by": "system"
+      },
+      {
+        "employee_id": 1,
+        "attendance_record_id": null,
+        "type": "ACCRUAL",
+        "amount": 1,
+        "date": "2026-12-01",
+        "year": 2026,
+        "remarks": "Monthly accrual under agency policy #1 for 2026-12",
+        "created_by": "system"
+      }
+    ]
+  }
+}

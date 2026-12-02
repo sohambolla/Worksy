@@ -1,0 +1,94 @@
+{
+  "name": "07-pl-rejected-when-same-date-deduction-exists",
+  "area": "attendance",
+  "source": "backend/src/attendance/attendance.service.spec.ts › rejects PL when another leave deduction already exists for the same employee and date",
+  "description": "A manual -0.5 DEDUCTION already exists on 2026-01-15; PL on that date is rejected and nothing changes.",
+  "origin": "captured",
+  "as_of": "2026-12-02",
+  "setup": {
+    "agencies": [
+      {
+        "id": 1,
+        "name": "Same Date",
+        "agency_number": null,
+        "manager_email": null,
+        "active": true
+      }
+    ],
+    "policies": [
+      {
+        "id": 1,
+        "agency_id": 1,
+        "leaves_per_month": 2,
+        "paid_leave_deduction_days": 1,
+        "allow_negative_balance": false,
+        "leave_year_start_month": 1,
+        "leave_year_end_month": 12,
+        "carry_forward": false,
+        "max_carry_forward": 0,
+        "active": true
+      }
+    ],
+    "employees": [
+      {
+        "id": 1,
+        "full_name": "Same Date",
+        "email": "samedate@example.com",
+        "phone": "1234567890",
+        "agency_id": 1,
+        "date_of_joining": "2026-01-01",
+        "profile_photo": null,
+        "active": true
+      }
+    ],
+    "users": [],
+    "attendance_records": [],
+    "leave_transactions": [
+      {
+        "id": 1,
+        "employee_id": 1,
+        "attendance_record_id": null,
+        "type": "DEDUCTION",
+        "amount": -0.5,
+        "date": "2026-01-15",
+        "year": 2026,
+        "remarks": "Manual leave deduction",
+        "created_by": "admin"
+      }
+    ]
+  },
+  "steps": [
+    {
+      "call": "mark_attendance",
+      "args": {
+        "date": "2026-01-15",
+        "records": [
+          {
+            "employee_id": 1,
+            "status": "PAID_LEAVE"
+          }
+        ],
+        "marked_by": "admin"
+      },
+      "expect": {
+        "error": "Leave has already been deducted for Same Date on 2026-01-15"
+      }
+    }
+  ],
+  "expect_state": {
+    "attendance_records": [],
+    "attendance_history": [],
+    "leave_transactions": [
+      {
+        "employee_id": 1,
+        "attendance_record_id": null,
+        "type": "DEDUCTION",
+        "amount": -0.5,
+        "date": "2026-01-15",
+        "year": 2026,
+        "remarks": "Manual leave deduction",
+        "created_by": "admin"
+      }
+    ]
+  }
+}

@@ -1,0 +1,77 @@
+{
+  "name": "08-import-passes-photo-url-to-employee",
+  "area": "employee",
+  "source": "backend/src/employee/employee.service.spec.ts › EmployeeService employee import photos passes an optional profile-photo URL from the workbook into the employee record",
+  "description": "One workbook row with an HTTPS photo URL creates one employee carrying that URL.",
+  "origin": "captured",
+  "as_of": "2026-12-02",
+  "setup": {
+    "agencies": [],
+    "policies": [],
+    "employees": [],
+    "users": [],
+    "attendance_records": [],
+    "leave_transactions": []
+  },
+  "steps": [
+    {
+      "call": "import_employees",
+      "args": {
+        "workbook": {
+          "sheets": [
+            {
+              "name": "Employees",
+              "rows": [
+                [
+                  "Full Name",
+                  "Email",
+                  "Phone",
+                  "Agency Name",
+                  "Date of Joining",
+                  "Profile Photo URL or Inserted Image (Optional)"
+                ],
+                [
+                  "Soham Bolla",
+                  "soham.bolla@example.com",
+                  "5245262546",
+                  "Genie",
+                  "2026-10-17",
+                  "https://example.com/soham.jpg"
+                ]
+              ]
+            }
+          ]
+        }
+      },
+      "expect": {
+        "result": {
+          "created": 1,
+          "errors": []
+        }
+      }
+    }
+  ],
+  "expect_state": {
+    "agencies": [
+      {
+        "id": 1,
+        "name": "Genie",
+        "agency_number": null,
+        "manager_email": null,
+        "active": true
+      }
+    ],
+    "employees": [
+      {
+        "id": 1,
+        "full_name": "Soham Bolla",
+        "email": "soham.bolla@example.com",
+        "phone": "5245262546",
+        "agency_id": 1,
+        "date_of_joining": "2026-10-17",
+        "profile_photo": "https://example.com/soham.jpg",
+        "active": true
+      }
+    ]
+  }
+}

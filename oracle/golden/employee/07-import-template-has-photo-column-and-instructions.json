@@ -1,0 +1,74 @@
+{
+  "name": "07-import-template-has-photo-column-and-instructions",
+  "area": "employee",
+  "source": "backend/src/employee/employee.service.spec.ts › EmployeeService employee import photos includes profile-photo instructions in the downloadable employee template",
+  "description": "The employee import template has an Employees header row with the photo column and an Instructions sheet.",
+  "origin": "captured",
+  "as_of": "2026-12-02",
+  "setup": {
+    "agencies": [],
+    "policies": [],
+    "employees": [],
+    "users": [],
+    "attendance_records": [],
+    "leave_transactions": []
+  },
+  "steps": [
+    {
+      "call": "employee_import_template",
+      "args": {},
+      "expect": {
+        "result": {
+          "sheets": [
+            {
+              "name": "Employees",
+              "rows": [
+                [
+                  "Full Name",
+                  "Email",
+                  "Phone",
+                  "Agency Name",
+                  "Agency Number",
+                  "Date of Joining",
+                  "Profile Photo URL or Inserted Image (Optional)"
+                ]
+              ]
+            },
+            {
+              "name": "Instructions",
+              "rows": [
+                [
+                  "Employee import instructions"
+                ],
+                [
+                  "Complete one employee per row on the Employees sheet. Keep the header row unchanged."
+                ],
+                [
+                  "Required: Full Name, Email, Phone, Agency Name, Date of Joining."
+                ],
+                [
+                  "Phone must contain exactly 10 digits. It will also be the employee temporary password."
+                ],
+                [
+                  "Use an existing agency name or enter a new one; a new agency will be created automatically."
+                ],
+                [
+                  "Date of Joining accepts Excel dates, YYYY-MM-DD, or DD/MM/YYYY."
+                ],
+                [
+                  "In the photo column, enter a direct HTTPS image URL to an image under 100 KB OR insert one JPEG/PNG image anchored inside that employee row. Do not use both."
+                ],
+                [
+                  "Inserted images are checked during import and must be smaller than 100 KB. Admins can upload private photos from Add/Edit Employee."
+                ],
+                [
+                  "Rows with errors are skipped and listed after import; valid rows are still imported."
+                ]
+              ]
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

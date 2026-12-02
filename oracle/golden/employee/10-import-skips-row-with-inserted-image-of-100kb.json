@@ -1,0 +1,78 @@
+{
+  "name": "10-import-skips-row-with-inserted-image-of-100kb",
+  "area": "employee",
+  "source": "backend/src/employee/employee.service.spec.ts › EmployeeService employee import photos skips an Excel row when an inserted profile image is 100 KB or larger",
+  "description": "An inserted image of exactly 102400 bytes skips the row with an error; nothing is created.",
+  "origin": "captured",
+  "as_of": "2026-12-02",
+  "setup": {
+    "agencies": [],
+    "policies": [],
+    "employees": [],
+    "users": [],
+    "attendance_records": [],
+    "leave_transactions": []
+  },
+  "steps": [
+    {
+      "call": "import_employees",
+      "args": {
+        "workbook": {
+          "sheets": [
+            {
+              "name": "Employees",
+              "rows": [
+                [
+                  "Full Name",
+                  "Email",
+                  "Phone",
+                  "Agency Name",
+                  "Date of Joining",
+                  "Profile Photo URL or Inserted Image (Optional)"
+                ],
+                [
+                  "Soham Bolla",
+                  "soham.bolla@example.com",
+                  "5245262546",
+                  "Genie",
+                  "2026-10-17",
+                  ""
+                ]
+              ]
+            }
+          ],
+          "images": [
+            {
+              "sheet": "Employees",
+              "tl": {
+                "col": 5,
+                "row": 1
+              },
+              "br": {
+                "col": 6,
+                "row": 2
+              },
+              "extension": "png",
+              "zero_bytes": 102400
+            }
+          ]
+        }
+      },
+      "expect": {
+        "result": {
+          "created": 0,
+          "errors": [
+            {
+              "row": 2,
+              "message": "Inserted profile image must be smaller than 100 KB."
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "expect_state": {
+    "agencies": [],
+    "employees": []
+  }
+}

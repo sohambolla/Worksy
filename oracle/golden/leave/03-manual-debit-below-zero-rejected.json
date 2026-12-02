@@ -1,0 +1,96 @@
+{
+  "name": "03-manual-debit-below-zero-rejected",
+  "area": "leave",
+  "source": "backend/src/leave/leave.service.spec.ts › rejects a manual debit that would take the balance below zero",
+  "description": "Ledger has +0.5 on 2026-01-01 and +2 on 2026-02-01; a -1 adjustment dated 2026-01-15 only sees 0.5 and is rejected.",
+  "origin": "captured",
+  "as_of": "2026-12-02",
+  "setup": {
+    "agencies": [
+      {
+        "id": 1,
+        "name": "Ledger Agency",
+        "agency_number": null,
+        "manager_email": null,
+        "active": true
+      }
+    ],
+    "policies": [],
+    "employees": [
+      {
+        "id": 1,
+        "full_name": "Ledger Employee",
+        "email": "ledgeremployee@example.com",
+        "phone": "1234567890",
+        "agency_id": 1,
+        "date_of_joining": "2026-01-01",
+        "profile_photo": null,
+        "active": true
+      }
+    ],
+    "users": [],
+    "attendance_records": [],
+    "leave_transactions": [
+      {
+        "id": 1,
+        "employee_id": 1,
+        "attendance_record_id": null,
+        "remarks": null,
+        "created_by": "admin",
+        "type": "ACCRUAL",
+        "amount": 0.5,
+        "date": "2026-01-01",
+        "year": 2026
+      },
+      {
+        "id": 2,
+        "employee_id": 1,
+        "attendance_record_id": null,
+        "remarks": null,
+        "created_by": "admin",
+        "type": "ACCRUAL",
+        "amount": 2,
+        "date": "2026-02-01",
+        "year": 2026
+      }
+    ]
+  },
+  "steps": [
+    {
+      "call": "add_adjustment",
+      "args": {
+        "employee_id": 1,
+        "amount": -1,
+        "date": "2026-01-15",
+        "year": 2026
+      },
+      "expect": {
+        "error": "Insufficient leave balance: 0.50 available, 1.00 required"
+      }
+    }
+  ],
+  "expect_state": {
+    "leave_transactions": [
+      {
+        "employee_id": 1,
+        "attendance_record_id": null,
+        "type": "ACCRUAL",
+        "amount": 0.5,
+        "date": "2026-01-01",
+        "year": 2026,
+        "remarks": null,
+        "created_by": "admin"
+      },
+      {
+        "employee_id": 1,
+        "attendance_record_id": null,
+        "type": "ACCRUAL",
+        "amount": 2,
+        "date": "2026-02-01",
+        "year": 2026,
+        "remarks": null,
+        "created_by": "admin"
+      }
+    ]
+  }
+}

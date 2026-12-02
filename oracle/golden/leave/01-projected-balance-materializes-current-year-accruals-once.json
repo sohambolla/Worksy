@@ -1,0 +1,138 @@
+{
+  "name": "01-projected-balance-materializes-current-year-accruals-once",
+  "area": "leave",
+  "source": "backend/src/leave/leave.service.spec.ts › calculates and materializes current year monthly accruals once",
+  "description": "Joined 2026-10-17 at 1.25/month: projected balance as of 2026-12-02 creates Oct, Nov, Dec accruals (3.75); a second call creates none.",
+  "origin": "captured",
+  "as_of": "2026-12-02",
+  "setup": {
+    "agencies": [
+      {
+        "id": 1,
+        "name": "Accrual Employee",
+        "agency_number": null,
+        "manager_email": null,
+        "active": true
+      }
+    ],
+    "policies": [
+      {
+        "id": 1,
+        "agency_id": 1,
+        "leaves_per_month": 1.25,
+        "paid_leave_deduction_days": 1,
+        "allow_negative_balance": false,
+        "leave_year_start_month": 1,
+        "leave_year_end_month": 12,
+        "carry_forward": false,
+        "max_carry_forward": 0,
+        "active": true
+      }
+    ],
+    "employees": [
+      {
+        "id": 1,
+        "full_name": "Accrual Employee",
+        "email": "accrualemployee@example.com",
+        "phone": "1234567890",
+        "agency_id": 1,
+        "date_of_joining": "2026-10-17",
+        "profile_photo": null,
+        "active": true
+      }
+    ],
+    "users": [],
+    "attendance_records": [],
+    "leave_transactions": []
+  },
+  "steps": [
+    {
+      "call": "projected_balance",
+      "args": {
+        "employee_id": 1,
+        "year": 2026
+      },
+      "expect": {
+        "result": {
+          "employee_id": 1,
+          "year": 2026,
+          "total_accrued": 3.75,
+          "total_deducted": 0,
+          "leaves_taken": 0,
+          "total_adjustments": 0,
+          "manual_adjustments": 0,
+          "carry_forward": 0,
+          "available_balance": 3.75,
+          "balance": 3.75,
+          "leaves_per_month": 1.25,
+          "total_eligible_months": 3,
+          "projected_year_end": 3.75,
+          "employee_name": "Accrual Employee",
+          "agency_name": "Accrual Employee",
+          "date_of_joining": "2026-10-17"
+        }
+      }
+    },
+    {
+      "call": "projected_balance",
+      "args": {
+        "employee_id": 1,
+        "year": 2026
+      },
+      "expect": {
+        "result": {
+          "employee_id": 1,
+          "year": 2026,
+          "total_accrued": 3.75,
+          "total_deducted": 0,
+          "leaves_taken": 0,
+          "total_adjustments": 0,
+          "manual_adjustments": 0,
+          "carry_forward": 0,
+          "available_balance": 3.75,
+          "balance": 3.75,
+          "leaves_per_month": 1.25,
+          "total_eligible_months": 3,
+          "projected_year_end": 3.75,
+          "employee_name": "Accrual Employee",
+          "agency_name": "Accrual Employee",
+          "date_of_joining": "2026-10-17"
+        }
+      }
+    }
+  ],
+  "expect_state": {
+    "leave_transactions": [
+      {
+        "employee_id": 1,
+        "attendance_record_id": null,
+        "type": "ACCRUAL",
+        "amount": 1.25,
+        "date": "2026-10-01",
+        "year": 2026,
+        "remarks": "Monthly accrual for October 2026",
+        "created_by": "system"
+      },
+      {
+        "employee_id": 1,
+        "attendance_record_id": null,
+        "type": "ACCRUAL",
+        "amount": 1.25,
+        "date": "2026-11-01",
+        "year": 2026,
+        "remarks": "Monthly accrual for November 2026",
+        "created_by": "system"
+      },
+      {
+        "employee_id": 1,
+        "attendance_record_id": null,
+        "type": "ACCRUAL",
+        "amount": 1.25,
+        "date": "2026-12-01",
+        "year": 2026,
+        "remarks": "Monthly accrual for December 2026",
+        "created_by": "system"
+      }
+    ]
+  }
+}

@@ -1,0 +1,57 @@
+{
+  "name": "04-first-third-fifth-saturdays-are-working-days",
+  "area": "calendar",
+  "source": "backend/test/attendance-engine.spec.ts › Test 8: should mark 1st, 3rd, and 5th Saturdays as normal working days",
+  "description": "2026-08-01, 2026-08-15 and 2026-08-29 (1st, 3rd, 5th Saturdays) are working days.",
+  "origin": "copied-from-spec",
+  "as_of": "2026-12-02",
+  "setup": {
+    "agencies": [],
+    "policies": [],
+    "employees": [],
+    "users": [],
+    "attendance_records": [],
+    "leave_transactions": []
+  },
+  "steps": [
+    {
+      "call": "calendar_day",
+      "args": {
+        "date": "2026-08-01"
+      },
+      "expect": {
+        "result": {
+          "weekday": 6,
+          "saturday_number": 1,
+          "non_working": false
+        }
+      }
+    },
+    {
+      "call": "calendar_day",
+      "args": {
+        "date": "2026-08-15"
+      },
+      "expect": {
+        "result": {
+          "weekday": 6,
+          "saturday_number": 3,
+          "non_working": false
+        }
+      }
+    },
+    {
+      "call": "calendar_day",
+      "args": {
+        "date": "2026-08-29"
+      },
+      "expect": {
+        "result": {
+          "weekday": 6,
+          "saturday_number": 5,
+          "non_working": false
+        }
+      }
+    }
+  ]
+}

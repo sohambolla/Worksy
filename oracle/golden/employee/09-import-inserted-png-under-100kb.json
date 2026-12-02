@@ -1,0 +1,92 @@
+{
+  "name": "09-import-inserted-png-under-100kb",
+  "area": "employee",
+  "source": "backend/src/employee/employee.service.spec.ts › EmployeeService employee import photos imports a JPEG or PNG image inserted in the employee photo column when it is below 100 KB",
+  "description": "A 1x1 PNG anchored in the photo cell of row 2 becomes a data:image/png;base64 profile photo.",
+  "origin": "captured",
+  "as_of": "2026-12-02",
+  "setup": {
+    "agencies": [],
+    "policies": [],
+    "employees": [],
+    "users": [],
+    "attendance_records": [],
+    "leave_transactions": []
+  },
+  "steps": [
+    {
+      "call": "import_employees",
+      "args": {
+        "workbook": {
+          "sheets": [
+            {
+              "name": "Employees",
+              "rows": [
+                [
+                  "Full Name",
+                  "Email",
+                  "Phone",
+                  "Agency Name",
+                  "Date of Joining",
+                  "Profile Photo URL or Inserted Image (Optional)"
+                ],
+                [
+                  "Soham Bolla",
+                  "soham.bolla@example.com",
+                  "5245262546",
+                  "Genie",
+                  "2026-10-17",
+                  ""
+                ]
+              ]
+            }
+          ],
+          "images": [
+            {
+              "sheet": "Employees",
+              "tl": {
+                "col": 5,
+                "row": 1
+              },
+              "br": {
+                "col": 6,
+                "row": 2
+              },
+              "extension": "png",
+              "base64": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/bT8AAAAASUVORK5CYII="
+            }
+          ]
+        }
+      },
+      "expect": {
+        "result": {
+          "created": 1,
+          "errors": []
+        }
+      }
+    }
+  ],
+  "expect_state": {
+    "agencies": [
+      {
+        "id": 1,
+        "name": "Genie",
+        "agency_number": null,
+        "manager_email": null,
+        "active": true
+      }
+    ],
+    "employees": [
+      {
+        "id": 1,
+        "full_name": "Soham Bolla",
+        "email": "soham.bolla@example.com",
+        "phone": "5245262546",
+        "agency_id": 1,
+        "date_of_joining": "2026-10-17",
+        "profile_photo": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/bT8AAAAASUVORK5CYII=",
+        "active": true
+      }
+    ]
+  }
+}

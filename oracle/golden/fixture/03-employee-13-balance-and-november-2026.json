@@ -1,0 +1,88 @@
+{
+  "name": "03-employee-13-balance-and-november-2026",
+  "area": "fixture",
+  "source": "oracle/fixture.sqlite (captured from the NestJS services, not from a Jest spec)",
+  "description": "Employee 13 (opening-balance import followed by a PL deduction). Projected 2026 leave balance as of 2026-12-02 and the November 2026 monthly attendance summary.",
+  "origin": "captured",
+  "as_of": "2026-12-02",
+  "setup": {
+    "fixture": "oracle/fixture.sqlite"
+  },
+  "steps": [
+    {
+      "call": "projected_balance",
+      "args": {
+        "employee_id": 13,
+        "year": 2026
+      },
+      "expect": {
+        "result": {
+          "employee_id": 13,
+          "year": 2026,
+          "total_accrued": 12,
+          "total_deducted": 1,
+          "leaves_taken": 1,
+          "total_adjustments": -10,
+          "manual_adjustments": -10,
+          "carry_forward": 0,
+          "available_balance": 1,
+          "balance": 1,
+          "leaves_per_month": 1,
+          "total_eligible_months": 12,
+          "projected_year_end": 1,
+          "employee_name": "Employee 13",
+          "agency_name": "Agency 6",
+          "date_of_joining": "2025-09-01"
+        }
+      }
+    },
+    {
+      "call": "employee_monthly_attendance",
+      "args": {
+        "employee_id": 13,
+        "year": 2026,
+        "month": 11
+      },
+      "expect": {
+        "result": {
+          "summary": {
+            "present": 22,
+            "paid_leave": 1,
+            "on_site": 0,
+            "absent": 0,
+            "half_day": 0,
+            "holiday": 1,
+            "total_days": 30
+          },
+          "statuses": {
+            "2026-11-02": "PRESENT",
+            "2026-11-03": "PRESENT",
+            "2026-11-04": "PRESENT",
+            "2026-11-05": "PRESENT",
+            "2026-11-06": "PRESENT",
+            "2026-11-07": "PRESENT",
+            "2026-11-09": "PRESENT",
+            "2026-11-10": "HOLIDAY",
+            "2026-11-11": "PRESENT",
+            "2026-11-12": "PRESENT",
+            "2026-11-13": "PRESENT",
+            "2026-11-16": "PRESENT",
+            "2026-11-17": "PRESENT",
+            "2026-11-18": "PRESENT",
+            "2026-11-19": "PRESENT",
+            "2026-11-20": "PRESENT",
+            "2026-11-21": "PRESENT",
+            "2026-11-23": "PRESENT",
+            "2026-11-24": "PRESENT",
+            "2026-11-25": "PRESENT",
+            "2026-11-26": "PRESENT",
+            "2026-11-27": "PAID_LEAVE",
+            "2026-11-30": "PRESENT"
+          }
+        }
+      },
+      "superseded_by": "US 71",
+      "superseded_reason": "summary.present counts PAID_LEAVE days; under US 71 they move to their own column. statuses and the other counts stay valid."
+    }
+  ]
+}

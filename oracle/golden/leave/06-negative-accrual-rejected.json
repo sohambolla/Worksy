@@ -1,0 +1,52 @@
+{
+  "name": "06-negative-accrual-rejected",
+  "area": "leave",
+  "source": "backend/src/leave/leave.service.spec.ts › does not allow the accrual endpoint to create a negative leave transaction",
+  "description": "Accrual of -1 is rejected.",
+  "origin": "captured",
+  "as_of": "2026-12-02",
+  "setup": {
+    "agencies": [
+      {
+        "id": 1,
+        "name": "Ledger Agency",
+        "agency_number": null,
+        "manager_email": null,
+        "active": true
+      }
+    ],
+    "policies": [],
+    "employees": [
+      {
+        "id": 1,
+        "full_name": "Ledger Employee",
+        "email": "ledgeremployee@example.com",
+        "phone": "1234567890",
+        "agency_id": 1,
+        "date_of_joining": "2026-01-01",
+        "profile_photo": null,
+        "active": true
+      }
+    ],
+    "users": [],
+    "attendance_records": [],
+    "leave_transactions": []
+  },
+  "steps": [
+    {
+      "call": "add_accrual",
+      "args": {
+        "employee_id": 1,
+        "amount": -1,
+        "date": "2026-01-15",
+        "year": 2026
+      },
+      "expect": {
+        "error": "Leave accrual must be greater than zero"
+      }
+    }
+  ],
+  "expect_state": {
+    "leave_transactions": []
+  }
+}
