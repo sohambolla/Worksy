@@ -34,6 +34,7 @@ enum Command {
 }
 
 mod agencies;
+mod employees;
 mod holidays;
 mod keymap;
 mod ui;
@@ -43,6 +44,7 @@ mod widgets;
 fn spec() -> AppSpec<ui::State> {
     AppSpec {
         poll: Some(ui::poll),
+        setup: Some(|s, waker| s.images = Some(rune::ImageCache::new(waker))),
         ..AppSpec::new(
             "Worksy",
             (1280.0, 800.0),
@@ -620,6 +622,218 @@ mod tests {
         let mut s = agencies_state(tmp.path());
         s.ask_delete_agency(&agency(&s, "Agency 4"));
         assert_snapshot("agency_delete_confirm", s);
+    }
+
+    /// Signed in on a copy of the fixture, on the employees page.
+    fn employees_state(dir: &std::path::Path) -> State {
+        let mut s = agencies_state(dir);
+        s.go(Section::Employees);
+        s
+    }
+
+    #[test]
+    fn employees_list_snapshot() {
+        let tmp = tempfile::tempdir().unwrap();
+        let s = employees_state(tmp.path());
+        assert_eq!(s.employees.list.len(), 19);
+        assert_eq!(s.employees.agencies.len(), 4);
+        assert_snapshot("employees", s);
+    }
+
+    #[test]
+    fn employee_search_and_agency_filter() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut s = employees_state(tmp.path());
+        let names = |s: &State| -> Vec<String> {
+            s.employees
+                .list
+                .iter()
+                .map(|l| l.employee.full_name.clone())
+                .collect()
+        };
+        s.filter_employees(Some(3));
+        assert_eq!(names(&s), ["Employee 22", "Employee 23"]);
+        s.employees.query = TextEdit::new("23");
+        s.load_employees();
+        assert_eq!(names(&s), ["Employee 23"]);
+        s.filter_employees(None);
+        s.employees.query = TextEdit::new("employee24@");
+        s.load_employees();
+        assert_eq!(names(&s), ["Employee 24"]);
+    }
+
+    #[test]
+    fn employee_edit_screen_snapshot() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut s = employees_state(tmp.path());
+        let e = s.employees.list[0].clone();
+        s.open_employee_form(Some(&e));
+        assert_eq!(s.employees.name.text, "Employee 10");
+        assert_eq!(s.employees.form_agency, Some(6));
+        s.employees.phone = TextEdit::new("12345");
+        s.save_employee_form();
+        assert_eq!(
+            s.form_error.as_deref(),
+            Some("phone must contain exactly 10 digits (numbers only)")
+        );
+        assert_snapshot("employee_edit", s);
+    }
+
+    #[test]
+    fn new_employee_form_snapshot() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut s = employees_state(tmp.path());
+        s.open_employee_form(None);
+        assert_eq!(s.employees.form_agency, Some(3), "the first agency");
+        s.employees.joined = TextEdit::new("2026-12-01");
+        assert_snapshot("employee_new", s);
+    }
+
+    #[test]
+    fn employee_delete_confirm_snapshot() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut s = employees_state(tmp.path());
+        let e = s.employees.list[0].clone();
+        s.ask_delete_employee(&e);
+        assert_snapshot("employee_delete_confirm", s);
+    }
+
+    #[test]
+    fn photo_from_the_file_dialog() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut png = b"\x89PNG\r\n\x1a\n".to_vec();
+        png.resize(2048, 0);
+        let small = tmp.path().join("small.png");
+        std::fs::write(&small, &png).unwrap();
+        png.resize(worksy_core::PHOTO_MAX_BYTES, 0);
+        let big = tmp.path().join("big.png");
+        std::fs::write(&big, &png).unwrap();
+
+        let mut s = employees_state(&tmp.path().join("data"));
+        let e = s.employees.list[0].clone();
+        s.open_employee_form(Some(&e));
+        let mut rt = runtime(s);
+        click(&mut rt, "choose-photo", 0.1);
+        assert_eq!(
+            rt.file_dialog().map(|(kind, _)| kind),
+            Some(FileDialogKind::Open)
+        );
+        rt.resolve_file_dialog(Some(big)).unwrap();
+        rt.frame(0.2);
+        rt.update(|s, _| {
+            assert_eq!(
+                s.form_error.as_deref(),
+                Some("Profile images must be smaller than 100 KB.")
+            );
+            assert!(s.employees.photo.is_empty());
+        });
+
+        click(&mut rt, "choose-photo", 0.3);
+        rt.resolve_file_dialog(Some(small)).unwrap();
+        rt.frame(0.4);
+        rt.update(|s, _| {
+            assert_eq!(s.form_error, None);
+            assert!(s.employees.photo.starts_with("data:image/png;base64,"));
+            assert!(s.employees.preview.is_some(), "the preview loads");
+            s.save_employee_form();
+            assert_eq!(s.form_error, None);
+            let saved = &s.employees.list[0].employee;
+            assert_eq!(saved.id, e.employee.id);
+            assert!(
+                saved
+                    .profile_photo
+                    .as_deref()
+                    .unwrap()
+                    .starts_with("data:image/png")
+            );
+        });
+    }
+
+    #[test]
+    fn employee_keys_new_fill_save_move_delete() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut rt = runtime(employees_state(tmp.path()));
+
+        press(&mut rt, "n");
+        assert!(read(&mut rt, |s| s.employees.form == Some(None)));
+        for c in "Asha Rao".chars() {
+            press(&mut rt, &c.to_string());
+        }
+        rt.update(|s, _| {
+            assert_eq!(s.employees.name.text, "Asha Rao", "n opens in insert mode");
+            s.employees.email = TextEdit::new("asha@example.com");
+            s.employees.phone = TextEdit::new("9123456780");
+        });
+        press(&mut rt, "Enter");
+        rt.update(|s, _| {
+            assert_eq!(s.form_error, None);
+            assert_eq!(s.employees.form, None, "saved");
+            assert_eq!(
+                s.employees.created.as_deref(),
+                Some(
+                    "Asha Rao can sign in as asharao, with their phone number as the first password."
+                )
+            );
+            assert!(
+                s.employees
+                    .list
+                    .iter()
+                    .any(|l| l.employee.full_name == "Asha Rao")
+            );
+        });
+        assert!(rt.find("created-note").is_some(), "the username shows");
+
+        press(&mut rt, "Esc");
+        press(&mut rt, "j");
+        press(&mut rt, "j");
+        press(&mut rt, "k");
+        assert_eq!(read(&mut rt, |s| s.employees.cursor.row), 1);
+        press(&mut rt, "d");
+        press(&mut rt, "d");
+        let (asked, want) = read(&mut rt, |s| {
+            (
+                s.confirm.as_ref().map(|c| c.action.clone()),
+                s.employees.list[1].employee.id,
+            )
+        });
+        let Some(ui::Action::DeleteEmployee(id, _)) = asked else {
+            panic!("dd asks first: {asked:?}")
+        };
+        assert_eq!(id, want);
+        press(&mut rt, "y");
+        rt.update(|s, _| {
+            assert!(s.confirm.is_none());
+            assert!(s.employees.list.iter().all(|l| l.employee.id != id));
+        });
+
+        // e edits the selected row; Esc leaves the field, then closes the form.
+        press(&mut rt, "e");
+        assert!(read(&mut rt, |s| matches!(s.employees.form, Some(Some(_)))));
+        press(&mut rt, "Esc");
+        press(&mut rt, "Esc");
+        assert!(read(&mut rt, |s| s.employees.form.is_none()));
+    }
+
+    #[test]
+    fn agency_filter_key_opens_the_drop_down() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut rt = runtime(employees_state(tmp.path()));
+        press(&mut rt, "a");
+        assert_eq!(
+            read(&mut rt, |s| s.employees.picker),
+            Some(employees::Picker::Filter)
+        );
+        // List keys are off while it is open; Esc closes it.
+        press(&mut rt, "j");
+        assert_eq!(read(&mut rt, |s| s.employees.cursor.row), 0);
+        press(&mut rt, "Esc");
+        assert_eq!(read(&mut rt, |s| s.employees.picker), None);
+        // `/` searches; typing filters live.
+        press(&mut rt, "/");
+        for c in "24".chars() {
+            press(&mut rt, &c.to_string());
+        }
+        assert_eq!(read(&mut rt, |s| s.employees.list.len()), 1);
     }
 
     /// Presses the key `name` names in the keymap (`j`, `G`, `Esc`, `Ctrl+K`) and draws a

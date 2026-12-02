@@ -4,6 +4,7 @@ mod agency;
 mod auth;
 mod calendar;
 mod db;
+mod employee;
 pub mod models;
 mod settings;
 
@@ -14,6 +15,10 @@ pub use db::{
     DB_FILE, Db, DoctorReport, Error, LATEST_VERSION, MigrateReport, Result, TABLES, backup,
     connect, data_dir, doctor, fingerprint, known_fingerprint, migrate, row_counts, schema_version,
     start, start_empty,
+};
+pub use employee::{
+    CreatedEmployee, EmployeeInput, FieldError, ListedEmployee, PHOTO_MAX_BYTES, check_photo,
+    photo_bytes, photo_from_file,
 };
 pub use settings::{Settings, ZOOM_MAX, ZOOM_MIN, ZOOM_STEP, settings_file};
 

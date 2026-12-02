@@ -61,6 +61,7 @@ pub enum Cmd {
     StartEmpty,
     Continue,
     Policy,
+    AgencyFilter,
     PrevYear,
     NextYear,
     ThisYear,
@@ -172,6 +173,9 @@ const AGENCIES: &[Binding] = &[bind(
     Screen,
     Policy,
 )];
+const EMPLOYEES: &[Binding] = &[bind(&["a"], "Filter by agency", Screen, AgencyFilter)];
+/// An open drop-down takes the arrows and Enter itself.
+const PICKER: &[Binding] = &[bind(&["Esc"], "Close the list", Dialog, Escape)];
 const HOLIDAYS: &[Binding] = &[
     bind(&["H"], "Previous year", Screen, PrevYear),
     bind(&["L"], "Next year", Screen, NextYear),
@@ -191,6 +195,7 @@ fn screen_keys(s: &State) -> Vec<&'static [Binding]> {
         Route::Shell(Section::Profile) => vec![SHELL, FORMS],
         Route::Shell(Section::Agencies) => vec![SHELL, LIST, FILTER, AGENCIES],
         Route::Shell(Section::Calendar) => vec![SHELL, LIST, HOLIDAYS],
+        Route::Shell(Section::Employees) => vec![SHELL, LIST, FILTER, EMPLOYEES],
         Route::Shell(_) => vec![SHELL],
     }
 }
@@ -210,6 +215,8 @@ pub fn active(s: &State) -> Vec<&'static Binding> {
         OVERLAY.iter().chain(ZOOM).collect()
     } else if s.confirm.is_some() {
         DIALOG.iter().chain(ZOOM).collect()
+    } else if s.employees.picker.is_some() {
+        PICKER.iter().chain(ZOOM).collect()
     } else {
         screen_bindings(s)
     }
@@ -392,6 +399,7 @@ fn run(s: &mut State, cmd: Cmd, tx: &mut Tx) {
         ),
         (_, Some(Section::Agencies)) => s.agency_key(cmd, tx),
         (_, Some(Section::Calendar)) => s.holiday_key(cmd, tx),
+        (_, Some(Section::Employees)) => s.employee_key(cmd, tx),
         _ => {}
     }
 }
@@ -404,6 +412,7 @@ fn escape(s: &mut State) {
     match s.route {
         Route::Shell(Section::Agencies) => s.close_agency_form(),
         Route::Shell(Section::Calendar) => s.clear_holiday_form(),
+        Route::Shell(Section::Employees) => s.employee_escape(),
         _ => s.form_error = None,
     }
 }
@@ -479,7 +488,7 @@ pub(crate) mod tests {
     /// Every table a screen can put together.
     const TABLES: &[&[Binding]] = &[
         GLOBAL, ZOOM, SHELL, LIST, FILTER, GRID, DIALOG, OVERLAY, FIRST_RUN, IMPORTED, FORMS,
-        AGENCIES, HOLIDAYS,
+        AGENCIES, EMPLOYEES, PICKER, HOLIDAYS,
     ];
 
     /// No key (or sequence) in `set` is another's, or the start of another's.
