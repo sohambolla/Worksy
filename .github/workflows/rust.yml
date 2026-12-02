@@ -1,0 +1,37 @@
+name: rust
+
+on:
+  pull_request:
+    branches: [rust-rewrite]
+  push:
+    branches: [rust-rewrite]
+
+defaults:
+  run:
+    working-directory: worksy-rs
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      # Wayland, fontconfig, X11 and Vulkan are dlopened at run time. Only the debug test binary
+      # links xkbcommon directly (checked by building in a clean ubuntu:24.04 container).
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libxkbcommon-dev
+      # Installs the toolchain rust-toolchain.toml pins.
+      - run: rustup toolchain install
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: worksy-rs
+
+      - name: Rune pin check
+        run: |
+          rev=$(grep -oP 'anomalyco/rune", rev = "\K[0-9a-f]+' Cargo.toml | head -1)
+          curl -fsSL "https://raw.githubusercontent.com/anomalyco/rune/$rev/Cargo.toml" -o "$RUNNER_TEMP/rune-Cargo.toml"
+          python3 scripts/check_rune_pins.py --rune-manifest "$RUNNER_TEMP/rune-Cargo.toml"
+
+      - run: cargo fmt --check
+      - run: cargo clippy --all-targets --locked -- -D warnings
+      - run: cargo test --locked

@@ -1,0 +1,4 @@
+# Rune e3e98b7d pins this toolchain.
+[toolchain]
+channel = "1.99.1"
+components = ["clippy", "rustfmt"]
