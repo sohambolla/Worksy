@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Worksy
+Comment=Attendance and leave
+Exec=worksy
+Icon=worksy
+Terminal=false
+Categories=Office;
+Keywords=attendance;leave;employees;payroll;
+StartupWMClass=worksy
