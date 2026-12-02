@@ -1,0 +1,36 @@
+kit-root role=group key=Some("kit-root") text=None rect=[0.0, 0.0, 1280.0, 800.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/root role=group key=Some("root") text=None rect=[0.0, 0.0, 1280.0, 800.0] fill=Color { r: 1.0, g: 1.0, b: 0.99999994, a: 1.0 }
+kit-root/root/center role=group key=Some("center") text=None rect=[0.0, 0.0, 1280.0, 800.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/root/center/first-run role=group key=Some("first-run") text=None rect=[460.0, 197.5, 360.0, 405.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/root/center/first-run/title role=text key=Some("title") text=Some("Welcome to Worksy") rect=[460.0, 197.5, 360.0, 28.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/root/center/first-run/imported role=text key=Some("imported") text=Some("Imported /home/admin/Worksy/worksy.sqlite into /home/admin/.local/share/worksy/worksy.sqlite. Schema version 1; integrity and foreign keys ok; 2 backup file(s) copied.") rect=[460.0, 241.5, 360.0, 84.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/root/center/first-run/row-counts role=group key=Some("row-counts") text=None rect=[460.0, 341.5, 360.0, 221.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/root/center/first-run/row-counts/count-users role=group key=Some("count-users") text=None rect=[460.0, 341.5, 360.0, 21.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/root/center/first-run/row-counts/count-users/#0 role=text key=None text=Some("users") rect=[460.0, 341.5, 351.34375, 21.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/root/center/first-run/row-counts/count-users/#1 role=text key=None text=Some("3") rect=[811.34375, 341.5, 8.65625, 21.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/root/center/first-run/row-counts/count-agencies role=group key=Some("count-agencies") text=None rect=[460.0, 366.5, 360.0, 21.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/root/center/first-run/row-counts/count-agencies/#0 role=text key=None text=Some("agencies") rect=[460.0, 366.5, 351.34375, 21.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/root/center/first-run/row-counts/count-agencies/#1 role=text key=None text=Some("3") rect=[811.34375, 366.5, 8.65625, 21.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/root/center/first-run/row-counts/count-agency_leave_policies role=group key=Some("count-agency_leave_policies") text=None rect=[460.0, 391.5, 360.0, 21.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/root/center/first-run/row-counts/count-agency_leave_policies/#0 role=text key=None text=Some("agency_leave_policies") rect=[460.0, 391.5, 351.34375, 21.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/root/center/first-run/row-counts/count-agency_leave_policies/#1 role=text key=None text=Some("3") rect=[811.34375, 391.5, 8.65625, 21.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/root/center/first-run/row-counts/count-employees role=group key=Some("count-employees") text=None rect=[460.0, 416.5, 360.0, 21.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/root/center/first-run/row-counts/count-employees/#0 role=text key=None text=Some("employees") rect=[460.0, 416.5, 351.34375, 21.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/root/center/first-run/row-counts/count-employees/#1 role=text key=None text=Some("3") rect=[811.34375, 416.5, 8.65625, 21.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/root/center/first-run/row-counts/count-attendance_records role=group key=Some("count-attendance_records") text=None rect=[460.0, 441.5, 360.0, 21.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/root/center/first-run/row-counts/count-attendance_records/#0 role=text key=None text=Some("attendance_records") rect=[460.0, 441.5, 351.34375, 21.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/root/center/first-run/row-counts/count-attendance_records/#1 role=text key=None text=Some("3") rect=[811.34375, 441.5, 8.65625, 21.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/root/center/first-run/row-counts/count-attendance_history role=group key=Some("count-attendance_history") text=None rect=[460.0, 466.5, 360.0, 21.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/root/center/first-run/row-counts/count-attendance_history/#0 role=text key=None text=Some("attendance_history") rect=[460.0, 466.5, 351.34375, 21.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/root/center/first-run/row-counts/count-attendance_history/#1 role=text key=None text=Some("3") rect=[811.34375, 466.5, 8.65625, 21.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/root/center/first-run/row-counts/count-leave_transactions role=group key=Some("count-leave_transactions") text=None rect=[460.0, 491.5, 360.0, 21.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/root/center/first-run/row-counts/count-leave_transactions/#0 role=text key=None text=Some("leave_transactions") rect=[460.0, 491.5, 351.34375, 21.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/root/center/first-run/row-counts/count-leave_transactions/#1 role=text key=None text=Some("3") rect=[811.34375, 491.5, 8.65625, 21.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/root/center/first-run/row-counts/count-attendance_flags role=group key=Some("count-attendance_flags") text=None rect=[460.0, 516.5, 360.0, 21.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/root/center/first-run/row-counts/count-attendance_flags/#0 role=text key=None text=Some("attendance_flags") rect=[460.0, 516.5, 351.34375, 21.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/root/center/first-run/row-counts/count-attendance_flags/#1 role=text key=None text=Some("3") rect=[811.34375, 516.5, 8.65625, 21.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/root/center/first-run/row-counts/count-attendance_report_approvals role=group key=Some("count-attendance_report_approvals") text=None rect=[460.0, 541.5, 360.0, 21.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/root/center/first-run/row-counts/count-attendance_report_approvals/#0 role=text key=None text=Some("attendance_report_approvals") rect=[460.0, 541.5, 351.34375, 21.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/root/center/first-run/row-counts/count-attendance_report_approvals/#1 role=text key=None text=Some("3") rect=[811.34375, 541.5, 8.65625, 21.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/root/center/first-run/continue role=button key=Some("continue") text=None rect=[460.0, 578.5, 360.0, 24.0] fill=Color { r: 0.010531854, g: 0.011433982, b: 0.013429251, a: 1.0 }
+kit-root/root/center/first-run/continue/label role=text key=Some("label") text=Some("Continue to sign in") rect=[582.0156, 580.5, 115.984375, 20.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }

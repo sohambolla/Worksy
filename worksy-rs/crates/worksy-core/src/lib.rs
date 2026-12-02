@@ -12,7 +12,7 @@ pub use calendar::{DayKind, days_in_month, is_weekly_off, next_month, nth_in_mon
 pub use db::{
     DB_FILE, Db, DoctorReport, Error, LATEST_VERSION, MigrateReport, Result, TABLES, backup,
     connect, data_dir, doctor, fingerprint, known_fingerprint, migrate, row_counts, schema_version,
-    start,
+    start, start_empty,
 };
 
 /// The app version, shared by every Worksy crate.
