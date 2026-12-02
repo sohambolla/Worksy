@@ -1,14 +1,14 @@
 //! The agencies and leave policies page: search, the agency list, the agency and policy
 //! forms, and every policy. The rules live in core.
 
-use rune::{El, ScrollSpec, TextEdit, Tx, col, row, text};
-use rune_kit::{Button, ButtonVariant, Field, Kit, Switch, TextInput};
+use rune::{Align, El, ScrollSpec, TextEdit, Tx, col, row, text};
+use rune_kit::{Button, ButtonVariant, Cell, Field, Kit, Switch, TableState, TextInput};
 use worksy_core::models::{Agency, AgencyLeavePolicy};
 use worksy_core::{AgencyInput, ListedPolicy, PolicyInput};
 
 use crate::keymap::{Cmd, Cursor};
-use crate::ui::{Action, State, error_line, heading, muted};
-use crate::widgets::{Confirm, Toast};
+use crate::ui::{Action, State, error_line, heading};
+use crate::widgets::{Confirm, DataTable, Toast, panel, row_button, search};
 
 /// The open form, shown above the list.
 #[derive(Debug, Clone, PartialEq)]
@@ -38,6 +38,8 @@ pub struct Page {
     pub max_carry_forward: TextEdit,
     /// The selected agency, for the list keys.
     pub cursor: Cursor,
+    pub table: TableState,
+    pub history: TableState,
 }
 
 impl Page {
@@ -180,6 +182,9 @@ impl State {
     pub fn agency_key(&mut self, cmd: Cmd, tx: &mut Tx) {
         let p = &mut self.agencies;
         if p.cursor.step(cmd, p.agencies.len(), 1) {
+            if let Some(a) = p.cursor.pick(&p.agencies) {
+                tx.scroll_into_view_in("agency-table", format!("agency-{}", a.id));
+            }
             return;
         }
         if cmd == Cmd::Filter {
@@ -241,57 +246,78 @@ fn input(
         .build(k)
 }
 
-fn small(k: &Kit, t: impl Into<String>, w: f32) -> El {
-    text(t.into()).font(k.ty.body).color(k.c.text_base).w(w)
-}
-
 fn months(p: &AgencyLeavePolicy) -> String {
     format!("{}–{}", p.leave_year_start_month, p.leave_year_end_month)
 }
 
 fn carry(p: &AgencyLeavePolicy) -> String {
     match (p.carry_forward, p.max_carry_forward) {
-        (false, _) => "No carry forward".into(),
-        (true, m) if m > 0.0 => format!("Carry forward up to {m} days"),
-        (true, _) => "Carry forward, no cap".into(),
+        (false, _) => "No".into(),
+        (true, m) if m > 0.0 => format!("Up to {m} days"),
+        (true, _) => "No cap".into(),
     }
+}
+
+/// The policy columns both tables share.
+fn policy_cell(p: Option<&AgencyLeavePolicy>, col: &str) -> Cell {
+    let Some(p) = p else {
+        return Cell::text(if col == "leaves" { "No policy" } else { "" }).muted();
+    };
+    match col {
+        "leaves" => Cell::text(p.leaves_per_month.to_string()).mono(),
+        "year" => Cell::text(months(p)).mono(),
+        _ => Cell::text(carry(p)),
+    }
+}
+
+fn policy_columns(t: DataTable) -> DataTable {
+    t.column("leaves", "Leaves/month", 110.0, Align::End)
+        .column("year", "Leave year", 100.0, Align::End)
+        .column("carry", "Carry forward", 0.0, Align::Start)
 }
 
 pub fn page(s: &State, k: &Kit) -> El {
     let p = &s.agencies;
-    let mut page = col()
-        .key("agencies")
-        .w_full()
-        .gap(16.0)
-        .child(heading(k, "page-title", "Agencies & leave policies"))
-        .child(
-            row()
-                .key("agency-toolbar")
-                .w_full()
-                .gap(8.0)
-                .items_center()
-                .child(
-                    TextInput::new(&p.query)
-                        .label("Search agencies")
-                        .placeholder("Search agencies")
-                        .width(Some(320.0))
-                        .on_edit(|s: &mut State| &mut s.agencies.query)
-                        .on_change(|s: &mut State, _: &mut Tx| s.load_agencies())
-                        .build(k)
-                        .key("agency-search"),
-                )
-                .child(
-                    Button::new("Add agency")
-                        .variant(ButtonVariant::Contrast)
-                        .on_press(|s: &mut State| s.open_agency_form(None))
-                        .build(k)
-                        .key("add-agency"),
-                ),
-        );
+    let mut page = col().key("agencies").w_full().gap(16.0).child(heading(
+        k,
+        "page-title",
+        "Agencies & leave policies",
+    ));
     if let Some(form) = &p.form {
         page = page.child(form_panel(s, k, form));
     }
-    page = page.child(agency_list(s, k)).child(policy_list(s, k));
+    let tools = vec![
+        search(
+            k,
+            "agency-search",
+            "Search agencies",
+            &p.query,
+            |s| &mut s.agencies.query,
+            State::load_agencies,
+        ),
+        Button::new("Add agency")
+            .variant(ButtonVariant::Contrast)
+            .on_press(|s: &mut State| s.open_agency_form(None))
+            .build(k)
+            .key("add-agency"),
+    ];
+    page = page
+        .child(panel(
+            k,
+            "agency-panel",
+            "Agencies",
+            Some(p.agencies.len()),
+            tools,
+            agency_table(s, k),
+        ))
+        .child(panel(
+            k,
+            "policy-panel",
+            "Policy history",
+            Some(p.policies.len()),
+            Vec::new(),
+            policy_table(s, k),
+        ));
     col()
         .key("agencies-scroll")
         .w_full()
@@ -300,7 +326,6 @@ pub fn page(s: &State, k: &Kit) -> El {
         .scroll(ScrollSpec::default())
         .child(page)
 }
-
 fn form_panel(s: &State, k: &Kit, form: &Form) -> El {
     let p = &s.agencies;
     let (title, mut fields) = match form {
@@ -404,103 +429,69 @@ fn form_panel(s: &State, k: &Kit, form: &Form) -> El {
         )
 }
 
-fn agency_list(s: &State, k: &Kit) -> El {
+fn agency_table(s: &State, k: &Kit) -> El {
     let p = &s.agencies;
-    let mut list = col().key("agency-list").w_full().gap(4.0).child(
-        text("Agencies")
-            .key("agencies-title")
-            .font(k.ty.ui_medium)
-            .color(k.c.text_base),
-    );
-    if p.agencies.is_empty() {
-        let note = if p.query.text.trim().is_empty() {
-            "No agencies yet. Add one to get started."
-        } else {
-            "No agencies match the search."
-        };
-        return list.child(muted(k, "agencies-empty", note));
-    }
-    for (i, a) in p.agencies.iter().enumerate() {
-        let policy = p.active_policy(a.id);
-        let (accrual, year, carry) = match policy {
-            Some(p) => (
-                format!("{} leaves/month", p.leaves_per_month),
-                months(p),
-                carry(p),
-            ),
-            None => ("No policy".into(), String::new(), String::new()),
-        };
-        let key = format!("agency-{}", a.id);
-        let (edit, pol, del) = (a.clone(), a.clone(), a.clone());
-        let mut line = row();
-        if p.cursor.on(i, p.agencies.len()) {
-            line = line.fill(k.c.layer_01);
-        }
-        list = list.child(
-            line.key(key.clone())
-                .w_full()
-                .gap(8.0)
-                .items_center()
-                .child(small(k, a.name.clone(), 200.0))
-                .child(small(k, a.agency_number.clone().unwrap_or_default(), 120.0))
-                .child(small(k, accrual, 140.0))
-                .child(small(k, year, 60.0))
-                .child(text(carry).font(k.ty.body).color(k.c.text_muted).grow(1.0))
-                .child(
-                    Button::new("Edit")
-                        .variant(ButtonVariant::Ghost)
-                        .on_press(move |s: &mut State| s.open_agency_form(Some(&edit)))
-                        .build(k)
-                        .key(format!("{key}-edit")),
-                )
-                .child(
-                    Button::new("Policy")
-                        .variant(ButtonVariant::Ghost)
-                        .on_press(move |s: &mut State| s.open_policy_form(&pol))
-                        .build(k)
-                        .key(format!("{key}-policy")),
-                )
-                .child(
-                    Button::new("Delete")
-                        .variant(ButtonVariant::Ghost)
-                        .on_press(move |s: &mut State| s.ask_delete_agency(&del))
-                        .build(k)
-                        .key(format!("{key}-delete")),
-                ),
-        );
-    }
-    list
+    let empty = if p.query.text.trim().is_empty() {
+        "No agencies yet. Add one to get started."
+    } else {
+        "No agencies match the search."
+    };
+    let t = DataTable::new(
+        "agency-table",
+        (|s| &s.agencies.table, |s| &mut s.agencies.table),
+        |s| s.agencies.agencies.len(),
+        |s, i| format!("agency-{}", s.agencies.agencies[i].id),
+    )
+    .column("name", "Name", 0.0, Align::Start)
+    .column("code", "Code", 110.0, Align::Start);
+    policy_columns(t)
+        .cells(|s, i, col| {
+            let p = &s.agencies;
+            let a = &p.agencies[i];
+            match col {
+                "name" => Cell::text(&a.name),
+                "code" => Cell::text(a.agency_number.clone().unwrap_or_default()),
+                _ => policy_cell(p.active_policy(a.id), col),
+            }
+        })
+        .actions(200.0, |s, i, k| {
+            let a = &s.agencies.agencies[i];
+            let (edit, pol, del) = (a.clone(), a.clone(), a.clone());
+            vec![
+                row_button(k, "edit", "Edit", move |s| s.open_agency_form(Some(&edit))),
+                row_button(k, "policy", "Policy", move |s| s.open_policy_form(&pol)),
+                row_button(k, "delete", "Delete", move |s| s.ask_delete_agency(&del)),
+            ]
+        })
+        .selection(p.cursor.row, |s, i| s.agencies.cursor.row = i)
+        .empty(empty)
+        .build(s, k)
 }
 
-fn policy_list(s: &State, k: &Kit) -> El {
-    let mut list = col().key("policy-list").w_full().gap(4.0).child(
-        text("All leave policies")
-            .key("policies-title")
-            .font(k.ty.ui_medium)
-            .color(k.c.text_base),
-    );
-    for l in &s.agencies.policies {
-        let p = &l.policy;
-        list = list.child(
-            row()
-                .key(format!("policy-{}", p.id))
-                .w_full()
-                .gap(8.0)
-                .child(small(k, l.agency_name.clone(), 200.0))
-                .child(small(
-                    k,
-                    format!("{} leaves/month", p.leaves_per_month),
-                    140.0,
-                ))
-                .child(small(k, months(p), 60.0))
-                .child(small(k, carry(p), 240.0))
-                .child(small(k, if p.active { "Active" } else { "Replaced" }, 80.0))
-                .child(
-                    text(format!("{} UTC", p.created_at))
-                        .font(k.ty.body)
-                        .color(k.c.text_muted),
-                ),
-        );
-    }
-    list
+fn policy_table(s: &State, k: &Kit) -> El {
+    let t = DataTable::new(
+        "policy-table",
+        (|s| &s.agencies.history, |s| &mut s.agencies.history),
+        |s| s.agencies.policies.len(),
+        |s, i| format!("policy-{}", s.agencies.policies[i].policy.id),
+    )
+    .column("name", "Name", 0.0, Align::Start)
+    .column("code", "Code", 110.0, Align::Start);
+    policy_columns(t)
+        .column("status", "Status", 90.0, Align::Start)
+        .column("created", "Created (UTC)", 190.0, Align::End)
+        .cells(|s, i, col| {
+            let l = &s.agencies.policies[i];
+            let p = &l.policy;
+            match col {
+                "name" => Cell::text(&l.agency_name),
+                "code" => Cell::text(l.agency_number.clone().unwrap_or_default()),
+                "status" if p.active => Cell::text("Active"),
+                "status" => Cell::text("Replaced").muted(),
+                "created" => Cell::text(p.created_at.to_string()).mono().muted(),
+                _ => policy_cell(Some(p), col),
+            }
+        })
+        .empty("No leave policies yet.")
+        .build(s, k)
 }

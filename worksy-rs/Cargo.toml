@@ -20,6 +20,11 @@ opt-level = 3
 [profile.dev.package.bcrypt]
 opt-level = 3
 
+# rustc 1.99.1 crashes building rune with full debug info (#37). Drop this once the toolchain
+# pin moves past the crash.
+[profile.dev.package.rune]
+debug = "line-tables-only"
+
 [profile.release]
 lto = "thin"
 strip = true

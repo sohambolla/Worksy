@@ -1,7 +1,14 @@
-//! Shared components every screen uses: the toast and the confirm dialog.
+//! Shared components every screen uses: the theme, the toast, the confirm dialog, and the
+//! Panel and DataTable every list screen is built from.
 
-use rune::{El, Tx, row};
-use rune_kit::{Button, ButtonVariant, Dialog, Kit, Toast as KitToast, ToastRegion};
+use std::borrow::Cow;
+use std::rc::Rc;
+
+use rune::{Align, Color, El, Shadow, TextEdit, Tx, col, el, row, text};
+use rune_kit::{
+    Button, ButtonVariant, Cell, Dialog, FieldMetrics, Kit, Table, TableColumn, TableState,
+    TableStyle, TextInput, Toast as KitToast, ToastRegion,
+};
 
 use crate::ui::{Action, State};
 
@@ -108,4 +115,310 @@ pub fn confirm(s: &State, k: &Kit, layer: &mut Vec<El>) {
         .on_close(|s: &mut State| s.confirm = None)
         .child(buttons)
         .build(k, layer);
+}
+
+/// The app's own theme tokens on top of the kit's: table and panel edges and the selected row.
+#[derive(Debug, Clone, Copy)]
+pub struct Tokens {
+    /// Panel, table and field edges.
+    pub border: Color,
+    /// The rule between table rows.
+    pub divider: Color,
+    pub header_bg: Color,
+    pub selected: Color,
+}
+
+pub fn tokens(k: &Kit) -> Tokens {
+    let ink = |light: f32, dark: f32| k.alpha(k.c.text_base, if k.dark { dark } else { light });
+    Tokens {
+        border: ink(0.16, 0.18),
+        divider: ink(0.08, 0.09),
+        header_bg: ink(0.035, 0.05),
+        selected: k.alpha(k.c.text_accent, if k.dark { 0.24 } else { 0.14 }),
+    }
+}
+
+/// The neutral kit with visible controls: fields and selects get a 1 point edge and a 2 point
+/// focus ring, and checkbox edges use the border token so they show in both themes.
+pub fn kit(dark: bool) -> Kit {
+    let mut k = Kit::neutral(dark);
+    let t = tokens(&k);
+    k.c.border_weak = t.border;
+    let edge = Shadow {
+        spread: 1.0,
+        color: t.border,
+        ..Shadow::default()
+    };
+    k.elevation = k.elevation.clone().with_input(vec![edge]);
+    k.metrics.field = Some(FieldMetrics {
+        focus_width: 2.0,
+        focus_offset: 0.0,
+        ..FieldMetrics::kit(&k)
+    });
+    k
+}
+
+/// A search field: the field style plus a search icon.
+pub fn search(
+    k: &Kit,
+    key: &str,
+    label: &str,
+    edit: &TextEdit,
+    lens: fn(&mut State) -> &mut TextEdit,
+    on_change: fn(&mut State),
+) -> El {
+    TextInput::new(edit)
+        .label(label)
+        .placeholder(label)
+        .leading_icon(k.glyph.search)
+        .width(Some(300.0))
+        .on_edit(lens)
+        .on_change(move |s: &mut State, _: &mut Tx| on_change(s))
+        .build(k)
+        .key(key)
+}
+
+/// A titled section of a page: the title, its row count, an optional toolbar on the right, and
+/// a thin border that keeps it apart from the next panel.
+pub fn panel(
+    k: &Kit,
+    key: &str,
+    title: impl Into<String>,
+    count: Option<usize>,
+    toolbar: Vec<El>,
+    body: El,
+) -> El {
+    let mut head = row()
+        .key("panel-head")
+        .w_full()
+        .gap(8.0)
+        .items_center()
+        .child(
+            text(title.into())
+                .key("panel-title")
+                .role("heading")
+                .font(k.ty.ui_medium)
+                .color(k.c.text_base),
+        );
+    if let Some(n) = count {
+        head = head.child(
+            text(n.to_string())
+                .key("panel-count")
+                .font(k.ty.ui)
+                .color(k.c.text_muted),
+        );
+    }
+    col()
+        .key(key)
+        .w_full()
+        .gap(12.0)
+        .padding(16.0)
+        .radius(8.0)
+        .border(1.0, tokens(k).border)
+        .child(
+            head.child(el().grow(1.0)).child(
+                row()
+                    .key("panel-tools")
+                    .gap(8.0)
+                    .items_center()
+                    .children(toolbar),
+            ),
+        )
+        .child(body)
+}
+
+/// Rows a table shows before it scrolls under its header.
+const MAX_ROWS: usize = 12;
+const ROW_HEIGHT: f32 = 32.0;
+const HEADER_HEIGHT: f32 = 32.0;
+
+/// Finds a table's [`TableState`] in the app state.
+type Lens = (fn(&State) -> &TableState, fn(&mut State) -> &mut TableState);
+/// Moves the keymap's selection to row `i`.
+type Pick = fn(&mut State, usize);
+type Cells = Box<dyn Fn(&State, usize, &str) -> Cell>;
+type Actions = Box<dyn Fn(&State, usize, &Kit) -> Vec<El>>;
+
+/// A bordered table on rune-kit's Table: a sticky header row, thin row dividers, per-column
+/// width and alignment, the keymap's selected row, a fixed actions column on the right and an
+/// empty-state message.
+pub struct DataTable {
+    key: String,
+    get: fn(&State) -> &TableState,
+    get_mut: fn(&mut State) -> &mut TableState,
+    len: fn(&State) -> usize,
+    row_id: fn(&State, usize) -> String,
+    columns: Vec<TableColumn>,
+    cells: Option<Cells>,
+    actions: Option<(f32, Actions)>,
+    selection: Option<(usize, Pick)>,
+    empty: String,
+}
+
+impl DataTable {
+    /// `state` finds the table's [`TableState`]; `len` counts the rows and `row_id` names row
+    /// `i` uniquely (it keys the row).
+    pub fn new(
+        key: &str,
+        state: Lens,
+        len: fn(&State) -> usize,
+        row_id: fn(&State, usize) -> String,
+    ) -> DataTable {
+        DataTable {
+            key: key.into(),
+            get: state.0,
+            get_mut: state.1,
+            len,
+            row_id,
+            columns: Vec::new(),
+            cells: None,
+            actions: None,
+            selection: None,
+            empty: String::new(),
+        }
+    }
+
+    /// A column `w` points wide, or sharing the free width when `w` is 0 (at least 140, past
+    /// which the table scrolls sideways). Numbers and dates take [`Align::End`].
+    pub fn column(mut self, id: &str, title: &str, w: f32, align: Align) -> DataTable {
+        let c = TableColumn::new(id, title).align(align).resizable(false);
+        self.columns.push(if w > 0.0 {
+            c.width(w)
+        } else {
+            c.flex(1.0).min(140.0)
+        });
+        self
+    }
+
+    /// What row `i` shows in column `col`.
+    pub fn cells(mut self, f: impl Fn(&State, usize, &str) -> Cell + 'static) -> DataTable {
+        self.cells = Some(Box::new(f));
+        self
+    }
+
+    /// The fixed actions column, `w` points wide: row `i`'s ghost buttons.
+    pub fn actions(
+        mut self,
+        w: f32,
+        f: impl Fn(&State, usize, &Kit) -> Vec<El> + 'static,
+    ) -> DataTable {
+        self.actions = Some((w, Box::new(f)));
+        self
+    }
+
+    /// Highlights the keymap's `row`; a click or the arrow keys move it through `pick`.
+    pub fn selection(mut self, row: usize, pick: Pick) -> DataTable {
+        self.selection = Some((row, pick));
+        self
+    }
+
+    pub fn empty(mut self, note: impl Into<String>) -> DataTable {
+        self.empty = note.into();
+        self
+    }
+
+    pub fn build(self, s: &State, k: &Kit) -> El {
+        let t = tokens(k);
+        let (len_fn, row_id) = (self.len, self.row_id);
+        let len = len_fn(s);
+        let mut table = Table::new(self.get, self.get_mut, len_fn, move |s: &State, i| {
+            Cow::Owned(row_id(s, i))
+        })
+        .name(self.key.clone())
+        .scroll_wide(true)
+        .style(TableStyle {
+            row_height: ROW_HEIGHT,
+            header_height: HEADER_HEIGHT,
+            font: k.ty.body,
+            // `Cell::mono` keeps the body face, with tabular digits so numbers line up.
+            mono: k.ty.body.features("'tnum' 1"),
+            rule: t.border,
+            selected: Color::TRANSPARENT,
+            ..TableStyle::from_kit(k)
+        });
+        for c in self.columns {
+            table = table.column(c);
+        }
+        if let Some((w, _)) = &self.actions {
+            table = table.column(
+                TableColumn::new("actions", "")
+                    .width(*w)
+                    .align(Align::End)
+                    .resizable(false),
+            );
+        }
+        let selected = self
+            .selection
+            .map(|(row, _)| row.min(len.saturating_sub(1)));
+        if let Some((_, pick)) = self.selection {
+            table = table.on_select(move |s: &mut State, id: &str, _: &mut Tx| {
+                if let Some(i) = (0..len_fn(s)).find(|&i| row_id(s, i) == id) {
+                    pick(s, i);
+                }
+            });
+        }
+        let kit = Rc::new(k.clone());
+        let (cells, actions) = (self.cells, self.actions.map(|(_, f)| f));
+        let (bg, divider, pick) = (k.c.bg_base, t.divider, t.selected);
+        let table = table
+            .cell(move |s: &State, i, col| match (&actions, col) {
+                (Some(f), "actions") => Cell::el(
+                    row()
+                        .key("buttons")
+                        .gap(2.0)
+                        .items_center()
+                        .children(f(s, i, &kit)),
+                ),
+                _ => cells
+                    .as_ref()
+                    .map_or_else(|| Cell::text(""), |f| f(s, i, col)),
+            })
+            .row(move |_: &State, i, r| {
+                let r = r.fill(if selected == Some(i) { pick } else { bg });
+                if i + 1 == len {
+                    return r;
+                }
+                r.child(
+                    el().key("divider")
+                        .pin(Some(0.0), None, Some(0.0), Some(0.0))
+                        .h(1.0)
+                        .fill(divider)
+                        .a11y_hidden(),
+                )
+            })
+            .build(s, k)
+            .h(HEADER_HEIGHT + len.min(MAX_ROWS) as f32 * ROW_HEIGHT)
+            .fill(t.header_bg);
+        let mut out = col()
+            .key(self.key)
+            .w_full()
+            .padding(1.0)
+            .radius(6.0)
+            .clip_rounded(6.0)
+            .border(1.0, t.border)
+            .child(table);
+        if len == 0 {
+            out = out.child(
+                text(self.empty)
+                    .key("empty")
+                    .font(k.ty.body)
+                    .color(k.c.text_muted)
+                    .wrap()
+                    .w_full()
+                    .px(10.0)
+                    .py(12.0)
+                    .fill(bg),
+            );
+        }
+        out
+    }
+}
+
+/// A ghost button for a table's actions column.
+pub fn row_button(k: &Kit, key: &str, label: &str, f: impl Fn(&mut State) + 'static) -> El {
+    Button::new(label)
+        .variant(ButtonVariant::Ghost)
+        .on_press(f)
+        .build(k)
+        .key(key)
 }

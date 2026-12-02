@@ -57,6 +57,7 @@ impl From<&AgencyLeavePolicy> for PolicyInput {
 pub struct ListedPolicy {
     pub policy: AgencyLeavePolicy,
     pub agency_name: String,
+    pub agency_number: Option<String>,
 }
 
 fn refused<T>(msg: impl Into<String>) -> Result<T> {
@@ -253,18 +254,22 @@ impl Db {
 
     /// Every policy, active or not, of every agency, newest first.
     pub fn leave_policies(&self) -> Result<Vec<ListedPolicy>> {
-        let names: std::collections::HashMap<i64, String> = self
+        let agencies: std::collections::HashMap<i64, Agency> = self
             .all::<Agency>()?
             .into_iter()
-            .map(|a| (a.id, a.name))
+            .map(|a| (a.id, a))
             .collect();
         let mut policies = self.all::<AgencyLeavePolicy>()?;
         policies.sort_by_key(|p| std::cmp::Reverse((p.created_at, p.id)));
         Ok(policies
             .into_iter()
-            .map(|p| ListedPolicy {
-                agency_name: names.get(&p.agency_id).cloned().unwrap_or_default(),
-                policy: fixed(p),
+            .map(|p| {
+                let a = agencies.get(&p.agency_id);
+                ListedPolicy {
+                    agency_name: a.map(|a| a.name.clone()).unwrap_or_default(),
+                    agency_number: a.and_then(|a| a.agency_number.clone()),
+                    policy: fixed(p),
+                }
             })
             .collect())
     }
