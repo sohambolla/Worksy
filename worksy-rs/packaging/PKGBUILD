@@ -1,0 +1,57 @@
+# Build and install: cd worksy-rs/packaging && makepkg -si
+# Builds the rust-rewrite branch from GitHub. See INSTALL.md.
+pkgname=worksy
+pkgver=0.1.0
+pkgrel=1
+pkgdesc='Worksy attendance and leave (admin desktop app)'
+arch=('x86_64')
+url='https://github.com/sohambolla/Worksy'
+license=('LicenseRef-proprietary')
+# Only glibc and gcc-libs are linked; the rest is dlopened at run time (see PR #25).
+depends=(
+  'gcc-libs'
+  'glibc'
+  'wayland'
+  'libxkbcommon'
+  'fontconfig'
+  'vulkan-icd-loader'
+  'vulkan-driver'
+  'hicolor-icon-theme'
+)
+optdepends=(
+  'libx11: X11 fallback'
+  'libxcursor: X11 fallback'
+  'libxi: X11 fallback'
+  'libxkbcommon-x11: X11 fallback'
+)
+# Arch's rust matches rust-toolchain.toml; with rustup the pinned toolchain is installed instead.
+makedepends=('cargo' 'git')
+options=('!lto' '!debug')
+source=("$pkgname::git+$url.git#branch=rust-rewrite")
+sha256sums=('SKIP')
+
+pkgver() {
+  cd "$pkgname/worksy-rs"
+  printf '%s.r%s.g%s' \
+    "$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)" \
+    "$(git rev-list --count HEAD)" \
+    "$(git rev-parse --short HEAD)"
+}
+
+prepare() {
+  cd "$pkgname/worksy-rs"
+  cargo fetch --locked --target "$(rustc -vV | sed -n 's/host: //p')"
+}
+
+build() {
+  cd "$pkgname/worksy-rs"
+  # Thin LTO and strip come from [profile.release] in Cargo.toml.
+  cargo build --frozen --release -p worksy
+}
+
+package() {
+  cd "$pkgname/worksy-rs"
+  install -Dm755 target/release/worksy "$pkgdir/usr/bin/worksy"
+  install -Dm644 packaging/worksy.desktop "$pkgdir/usr/share/applications/worksy.desktop"
+  install -Dm644 packaging/worksy.svg "$pkgdir/usr/share/icons/hicolor/scalable/apps/worksy.svg"
+}
