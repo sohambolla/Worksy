@@ -6,6 +6,7 @@ use rune::{Cx, El, TextEdit, Tx, col, row, text};
 use rune_kit::{Button, ButtonVariant, Field, Kit, Sidebar, SidebarRow, TextInput};
 use worksy_core::{Db, Profile, Session};
 
+use crate::holidays::{self, Holidays};
 use crate::widgets::{self, Confirm, Toast};
 
 /// Shell sections, one per feature area of spec #1, in sidebar order.
@@ -74,6 +75,7 @@ pub enum Route {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Action {
     Logout,
+    RemoveHoliday(i64),
 }
 
 pub struct State {
@@ -94,6 +96,7 @@ pub struct State {
     pub form_error: Option<String>,
     pub toast: Option<Toast>,
     pub confirm: Option<Confirm>,
+    pub holidays: Holidays,
 }
 
 impl State {
@@ -116,10 +119,14 @@ impl State {
             form_error: None,
             toast: None,
             confirm: None,
+            holidays: Holidays {
+                year: worksy_core::today().year(),
+                ..Holidays::default()
+            },
         }
     }
 
-    fn db(&self) -> &Db {
+    pub(crate) fn db(&self) -> &Db {
         self.db
             .as_ref()
             .expect("screens past login have a database")
@@ -194,6 +201,10 @@ impl State {
     pub fn go(&mut self, section: Section) {
         self.form_error = None;
         self.route = Route::Shell(section);
+        if section == Section::Calendar {
+            self.clear_holiday_form();
+            self.show_holidays(self.holidays.year);
+        }
         if section == Section::Profile {
             let profile = self.session.as_ref().map(|s| self.db().profile(s));
             match profile {
@@ -223,6 +234,7 @@ impl State {
                 self.route = Route::Login;
                 self.toast = Some(Toast::info("Logged out"));
             }
+            Action::RemoveHoliday(id) => self.remove_holiday(id),
         }
     }
 }
@@ -252,7 +264,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     rune_kit::root(base, layer)
 }
 
-fn heading(k: &Kit, key: &str, t: impl Into<String>) -> El {
+pub(crate) fn heading(k: &Kit, key: &str, t: impl Into<String>) -> El {
     text(t.into())
         .key(key)
         .font(
@@ -265,7 +277,7 @@ fn heading(k: &Kit, key: &str, t: impl Into<String>) -> El {
         .color(k.c.text_base)
 }
 
-fn muted(k: &Kit, key: &str, t: impl Into<String>) -> El {
+pub(crate) fn muted(k: &Kit, key: &str, t: impl Into<String>) -> El {
     text(t.into())
         .key(key)
         .font(k.ty.body)
@@ -284,7 +296,7 @@ fn panel(key: &str, children: Vec<El>) -> El {
         .child(col().key(key).w(360.0).gap(16.0).children(children))
 }
 
-fn error_line(s: &State, k: &Kit) -> Option<El> {
+pub(crate) fn error_line(s: &State, k: &Kit) -> Option<El> {
     let e = s.form_error.as_ref()?;
     Some(
         text(e.clone())
@@ -454,6 +466,7 @@ fn shell(s: &State, k: &Kit, current: Section) -> El {
     );
     let page = match current {
         Section::Profile => profile(s, k),
+        Section::Calendar => holidays::page(s, k),
         other => col()
             .key("placeholder")
             .gap(8.0)

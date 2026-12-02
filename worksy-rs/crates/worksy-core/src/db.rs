@@ -11,7 +11,10 @@ use sha2::{Digest, Sha256};
 use crate::models::Table;
 
 /// Schema migrations. Entry `i` takes the schema to version `i + 1`; the baseline is version 1.
-const MIGRATIONS: &[&str] = &[include_str!("../migrations/0001_baseline.sql")];
+const MIGRATIONS: &[&str] = &[
+    include_str!("../migrations/0001_baseline.sql"),
+    include_str!("../migrations/0002_holidays.sql"),
+];
 
 /// Schema version this build writes.
 pub const LATEST_VERSION: u32 = MIGRATIONS.len() as u32;

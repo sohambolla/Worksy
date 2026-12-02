@@ -33,6 +33,7 @@ enum Command {
     Backup,
 }
 
+mod holidays;
 mod ui;
 mod vulkan;
 mod widgets;
@@ -244,6 +245,92 @@ mod tests {
         s.route = Route::Shell(Section::Attendance);
         s.ask_logout();
         assert_snapshot("logout_confirm", s);
+    }
+
+    /// Signed in on a fresh database, on the holiday screen for 2026.
+    fn holiday_state(dir: &std::path::Path) -> State {
+        let mut s = fresh_state(dir);
+        s.session = Some(worksy_core::Session {
+            user_id: 1,
+            username: "admin".into(),
+            must_change_password: false,
+        });
+        s.holidays.year = 2026;
+        s.go(Section::Calendar);
+        s
+    }
+
+    #[test]
+    fn holiday_screen_snapshot() {
+        let tmp = tempfile::tempdir().unwrap();
+        let s = holiday_state(tmp.path());
+        assert_eq!(s.holidays.list.len(), 25, "seeded 2026 list");
+        assert_snapshot("holidays", s);
+    }
+
+    #[test]
+    fn holiday_add_rename_move_remove() {
+        use worksy_core::DayKind;
+        let tmp = tempfile::tempdir().unwrap();
+        let mut s = holiday_state(tmp.path());
+        let date = |t: &str| t.parse().unwrap();
+
+        s.holidays.date = TextEdit::new("2026-13-01");
+        s.holidays.name = TextEdit::new("Bad");
+        s.save_holiday();
+        assert_eq!(
+            s.form_error.as_deref(),
+            Some("Date must be a real date written YYYY-MM-DD")
+        );
+
+        // Adding a 2027 holiday shows 2027.
+        s.holidays.date = TextEdit::new("2027-01-26");
+        s.holidays.name = TextEdit::new("Republic Day");
+        s.save_holiday();
+        assert_eq!(s.form_error, None);
+        assert_eq!(s.holidays.year, 2027);
+        assert_eq!(s.holidays.list.len(), 1);
+        let id = s.holidays.list[0].id;
+
+        // Rename and move.
+        s.edit_holiday(id);
+        assert_eq!(s.holidays.date.text, "2027-01-26");
+        s.holidays.date = TextEdit::new("2027-01-25");
+        s.holidays.name = TextEdit::new("Republic Day (observed)");
+        s.save_holiday();
+        assert_eq!(s.holidays.editing, None);
+        assert_eq!(s.holidays.list[0].name, "Republic Day (observed)");
+        assert_eq!(
+            s.db().day_kind(date("2027-01-25")).unwrap(),
+            DayKind::Holiday("Republic Day (observed)".into())
+        );
+        assert_eq!(
+            s.db().day_kind(date("2027-01-26")).unwrap(),
+            DayKind::Working
+        );
+
+        // Moving onto a taken date shows core's refusal.
+        s.edit_holiday(id);
+        s.holidays.date = TextEdit::new("2026-01-01");
+        s.save_holiday();
+        assert_eq!(
+            s.form_error.as_deref(),
+            Some("2026-01-01 is already a holiday: New Year's Day")
+        );
+        s.clear_holiday_form();
+
+        // Remove asks first.
+        s.ask_remove_holiday(id);
+        let confirm = s.confirm.clone().expect("remove asks first");
+        assert_eq!(
+            s.holidays.list.len(),
+            1,
+            "nothing removed before confirming"
+        );
+        s.confirm = None;
+        s.run(confirm.action);
+        assert!(s.holidays.list.is_empty());
+        assert_eq!(s.db().holidays(2027).unwrap(), []);
     }
 
     #[test]
