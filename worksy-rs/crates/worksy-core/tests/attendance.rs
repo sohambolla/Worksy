@@ -196,27 +196,36 @@ fn a_batch_saves_all_or_nothing() {
     assert_eq!(saved.len(), 2);
 }
 
-/// Paid leave moves the ledger; until reconciliation (#12) it is neither marked nor touched.
+/// Comp off moves the comp-off ledger; until its reconciliation (#14) it is neither marked nor
+/// touched. Paid leave reconciles (#12): changing the fixture's PL day refunds it.
 #[test]
-fn paid_leave_is_left_alone_until_reconciliation() {
+fn comp_off_is_left_alone_and_paid_leave_reconciles() {
+    use worksy_core::models::{LeaveTransaction, LeaveTransactionType};
     let (_t, db) = fixture();
     let date = d("2026-11-11");
-    let refusal = "Paid leave and comp off can't be marked, changed or deleted here yet";
-    let history = db.attendance_history(24, date).unwrap();
-    for status in [S::PaidLeave, S::CompOff] {
-        let err = db.mark_attendance(date, &[mark(3, status)], "admin");
-        assert_eq!(err.unwrap_err().to_string(), refusal);
-    }
-    // Employee 24's record 21 is paid leave.
-    let err = db.mark_attendance(date, &[mark(24, S::Present)], "admin");
+    let refusal = "Comp off can't be marked, changed or deleted here yet";
+    let err = db.mark_attendance(date, &[mark(3, S::CompOff)], "admin");
     assert_eq!(err.unwrap_err().to_string(), refusal);
+
+    // Employee 24's record 21 is paid leave with its -1 deduction (ledger row 309).
+    db.mark_attendance(date, &[mark(24, S::Present)], "admin")
+        .unwrap();
+    let linked = db
+        .select::<LeaveTransaction>("attendance_record_id = 21", [])
+        .unwrap();
+    let net: f64 = linked.iter().map(|t| t.amount).sum();
+    assert_eq!(net, 0.0, "refunded");
+    let refund = linked.last().unwrap();
     assert_eq!(
-        db.delete_attendance(21, "admin").unwrap_err().to_string(),
-        refusal
+        (refund.kind, refund.amount, refund.remarks.as_deref()),
+        (
+            LeaveTransactionType::Adjustment,
+            1.0,
+            Some("Paid Leave correction/refund for attendance record 21")
+        )
     );
-    let r = db.select::<AttendanceRecord>("id = 21", []).unwrap();
-    assert_eq!(r[0].status, S::PaidLeave);
-    assert_eq!(db.attendance_history(24, date).unwrap(), history);
+    let h = db.attendance_history(24, date).unwrap();
+    assert_eq!(h.last().unwrap().status_after, Some(S::Present));
 }
 
 /// The old backend lists history by `created_at`, then id; the fixture's clock went back once.

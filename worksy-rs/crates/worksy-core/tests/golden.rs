@@ -545,41 +545,168 @@ fn employee_cases() {
     assert_eq!(replayed, 10);
 }
 
-/// `attendance/*` without paid leave. Every case marks paid leave and checks the ledger, which
-/// comes with reconciliation (#12), so only the batch check of `06` (step 1, which fails before
-/// anything is saved) replays here, with a non-leave status.
-#[test]
-fn attendance_cases_without_paid_leave() {
-    let tmp = tempfile::tempdir().unwrap();
-    let (_, case) = load_golden()
-        .into_iter()
-        .find(|(_, c)| {
-            c.name == "06-duplicate-employee-in-batch-rejected-and-resave-not-double-deducted"
-        })
+/// `table`'s rows as JSON objects, every column, by id.
+fn all_rows(db: &worksy_core::Db, table: &str) -> Vec<Row> {
+    let mut stmt = db
+        .conn()
+        .prepare(&format!("SELECT * FROM \"{table}\" ORDER BY id"))
         .unwrap();
-    let db = setup_db(&case.setup, &tmp.path().join("06.sqlite"));
-    let step = &case.steps[0];
-    let Expect::Error(want) = &step.expect else {
-        panic!("06 step 1 is a refusal")
-    };
-    let records = step.args["records"].as_array().unwrap();
-    let marks: Vec<_> = records
-        .iter()
-        .map(|r| worksy_core::Mark {
-            employee_id: r["employee_id"].as_i64().unwrap(),
-            status: worksy_core::models::AttendanceStatus::Present,
-            attendance_type: None,
-            remarks: None,
+    let names: Vec<String> = stmt.column_names().map(str::to_owned).collect();
+    let mut rows = stmt.query([]).unwrap();
+    let mut out = Vec::new();
+    while let Some(r) = rows.next().unwrap() {
+        let mut row = Row::new();
+        for (i, name) in names.iter().enumerate() {
+            let v = match r.get::<_, rusqlite::types::Value>(i).unwrap() {
+                rusqlite::types::Value::Null => Value::Null,
+                rusqlite::types::Value::Integer(n) => n.into(),
+                rusqlite::types::Value::Real(f) => f.into(),
+                rusqlite::types::Value::Text(t) => t.into(),
+                rusqlite::types::Value::Blob(_) => panic!("blob in {table}.{name}"),
+            };
+            row.insert(name.clone(), v);
+        }
+        out.push(row);
+    }
+    out
+}
+
+/// `row` cut to `cols`, numbers as rounded text so amounts compare within 1e-9.
+fn key_of(row: &Row, cols: &[&String]) -> Vec<String> {
+    cols.iter()
+        .map(|&c| match &row[c] {
+            Value::Number(n) => format!("{:.9}", n.as_f64().unwrap()),
+            v => v.to_string(),
         })
+        .collect()
+}
+
+/// Checks `expect_state`: records by id, history in insert order, the ledger as a multiset.
+fn assert_attendance_state(db: &worksy_core::Db, name: &str, want: &BTreeMap<String, Vec<Row>>) {
+    for (table, want) in want {
+        let got = all_rows(db, table);
+        assert_eq!(got.len(), want.len(), "{name} {table} rows");
+        let Some(first) = want.first() else { continue };
+        let cols: Vec<&String> = first.keys().collect();
+        let mut got: Vec<_> = got.iter().map(|r| key_of(r, &cols)).collect();
+        let mut want: Vec<_> = want.iter().map(|r| key_of(r, &cols)).collect();
+        if table == "leave_transactions" {
+            got.sort();
+            want.sort();
+        }
+        assert_eq!(got, want, "{name} {table}");
+    }
+}
+
+/// Runs one `attendance` step through the facade: its result as the golden JSON, or the
+/// refusal's message.
+fn attendance_step(db: &worksy_core::Db, step: &Step) -> Result<Value, String> {
+    let arg = |k: &str| &step.args[k];
+    match step.call.as_str() {
+        "mark_attendance" => {
+            let marks: Vec<_> = arg("records")
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|r| worksy_core::Mark {
+                    employee_id: r["employee_id"].as_i64().unwrap(),
+                    status: r["status"].as_str().unwrap().parse().unwrap(),
+                    attendance_type: None,
+                    remarks: r.get("remarks").and_then(Value::as_str).map(str::to_owned),
+                })
+                .collect();
+            let date = arg("date").as_str().unwrap().parse().unwrap();
+            db.mark_attendance(date, &marks, arg("marked_by").as_str().unwrap())
+                .map(|saved| {
+                    saved
+                        .iter()
+                        .map(|r| {
+                            serde_json::json!({
+                                "id": r.id, "employee_id": r.employee_id,
+                                "date": r.date.to_string(), "status": r.status.as_str(),
+                                "marked_by": r.marked_by, "remarks": r.remarks,
+                            })
+                        })
+                        .collect()
+                })
+                .map_err(|e| e.to_string())
+        }
+        "delete_attendance" => {
+            let id = arg("record_id").as_i64().unwrap();
+            db.delete_attendance(id, arg("changed_by").as_str().unwrap())
+                .map(|()| serde_json::json!({ "message": "Attendance record deleted", "record_id": id }))
+                .map_err(|e| e.to_string())
+        }
+        other => panic!("unexpected call {other}"),
+    }
+}
+
+/// `attendance/*` through the facade, with today pinned to the capture's `as_of`.
+///
+/// - `08` is superseded by #12 (US 74): over-balance paid leave is saved. The 0.25 day the
+///   balance holds is deducted and the other 0.75 is loss of pay. The new result is checked.
+/// - `09` steps 2-3 are the date and month reports, superseded by US 71 and built with the
+///   monthly report (#13); its marks (step 1) replay here.
+#[test]
+fn attendance_cases() {
+    let tmp = tempfile::tempdir().unwrap();
+    let cases: Vec<_> = load_golden()
+        .into_iter()
+        .filter(|(_, c)| c.area == "attendance")
         .collect();
-    let date = step.args["date"].as_str().unwrap().parse().unwrap();
-    let got = db.mark_attendance(date, &marks, step.args["marked_by"].as_str().unwrap());
-    assert_eq!(&got.unwrap_err().to_string(), want);
-    for table in ["attendance_records", "attendance_history"] {
-        let n: i64 = db
-            .conn()
-            .query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r.get(0))
+    assert_eq!(cases.len(), 9);
+    for (_, case) in &cases {
+        let db = setup_db(
+            &case.setup,
+            &tmp.path().join(format!("{}.sqlite", case.name)),
+        );
+        db.set_today(Some(case.as_of.parse().unwrap()));
+        let superseded = case.superseded_by.as_deref();
+        for step in &case.steps {
+            if !matches!(step.call.as_str(), "mark_attendance" | "delete_attendance") {
+                assert_eq!(superseded, Some("US 71"), "{}: {}", case.name, step.call);
+                continue;
+            }
+            let got = attendance_step(&db, step);
+            if superseded == Some("#12") {
+                assert!(matches!(step.expect, Expect::Error(_)), "{}", case.name);
+                assert!(got.is_ok(), "{}: now saved: {got:?}", case.name);
+                continue;
+            }
+            match &step.expect {
+                Expect::Result(want) => assert_eq!(got.as_ref(), Ok(want), "{}", case.name),
+                Expect::Error(want) => assert_eq!(got.as_ref(), Err(want), "{}", case.name),
+            }
+        }
+        if superseded == Some("#12") {
+            assert_superseded_08(&db);
+        } else if let Some(want) = &case.expect_state {
+            assert_attendance_state(&db, &case.name, want);
+        }
+    }
+}
+
+/// `attendance/08` under #12: each employee's 0.25 is deducted and 0.75 is loss of pay.
+fn assert_superseded_08(db: &worksy_core::Db) {
+    use worksy_core::models::{AttendanceRecord, LeaveTransaction, LeaveTransactionType};
+    let records = db.all::<AttendanceRecord>().unwrap();
+    assert_eq!(records.len(), 2);
+    for r in &records {
+        assert_eq!(r.loss_of_pay, 0.75, "record {}", r.id);
+        let linked = db
+            .select::<LeaveTransaction>("attendance_record_id = ?1", [r.id])
             .unwrap();
-        assert_eq!(n, 0, "{table}: nothing saved");
+        assert_eq!(linked.len(), 1);
+        assert_eq!(linked[0].kind, LeaveTransactionType::Deduction);
+        assert_eq!(linked[0].amount, -0.25);
+        assert_eq!(
+            linked[0].remarks.as_deref(),
+            Some(&*format!(
+                "Paid Leave deduction of 0.25 day(s) under agency policy #{} for attendance record {}",
+                r.employee_id, r.id
+            ))
+        );
+        let balance = db.paid_leave_balance(r.employee_id, r.date).unwrap();
+        assert_eq!(balance, Some(0.0), "the balance is used up, not negative");
     }
 }

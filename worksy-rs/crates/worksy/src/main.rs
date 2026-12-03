@@ -1757,8 +1757,32 @@ mod tests {
         assert_eq!(date(&mut rt), worksy_core::today().to_string());
     }
 
+    /// The record of `employee_id` on the shown day: (status, loss of pay).
+    fn lop_of(s: &State, employee_id: i64) -> Option<(AttendanceStatus, f64)> {
+        let r = s
+            .attendance
+            .list
+            .iter()
+            .find(|r| r.employee_id == employee_id);
+        r.and_then(|r| r.record.as_ref())
+            .map(|r| (r.status, r.loss_of_pay))
+    }
+
+    /// Spends employee 24's balance with a manual deduction before 2026-11-11.
+    fn drain_balance(s: &State) {
+        s.db()
+            .conn()
+            .execute(
+                "INSERT INTO leave_transactions (employee_id, type, amount, date, year) \
+                 VALUES (24, 'DEDUCTION', -100, '2026-11-02', 2026)",
+                [],
+            )
+            .unwrap();
+    }
+
+    /// Quick keys switch paid leave, HDPL and half day; the ledger and loss of pay follow.
     #[test]
-    fn paid_leave_rows_show_core_refusal() {
+    fn paid_leave_quick_keys_reconcile() {
         let tmp = tempfile::tempdir().unwrap();
         let mut rt = runtime(attendance_state(tmp.path(), "2026-11-11"));
         rt.update(|s, _| {
@@ -1769,14 +1793,89 @@ mod tests {
                 .position(|r| r.employee_id == 24)
                 .unwrap();
         });
-        press(&mut rt, "p");
+        let balance = |rt: &mut Runtime<State>| {
+            read(rt, |s| {
+                s.db()
+                    .paid_leave_balance(24, "2026-11-11".parse().unwrap())
+                    .unwrap()
+                    .unwrap()
+            })
+        };
+        let start = balance(&mut rt);
+        press(&mut rt, "P");
+        assert_eq!(
+            read(&mut rt, |s| lop_of(s, 24)),
+            Some((AttendanceStatus::HalfDayPl, 0.0))
+        );
+        assert_eq!(
+            balance(&mut rt),
+            start + 0.5,
+            "PL -> HDPL refunds half a day"
+        );
+        press(&mut rt, "h");
+        assert_eq!(
+            read(&mut rt, |s| lop_of(s, 24)),
+            Some((AttendanceStatus::HalfDay, 0.5))
+        );
+        assert_eq!(balance(&mut rt), start + 1.0);
+        press(&mut rt, "l");
+        assert_eq!(
+            read(&mut rt, |s| lop_of(s, 24)),
+            Some((AttendanceStatus::PaidLeave, 0.0))
+        );
+        assert_eq!(balance(&mut rt), start);
+
+        // With no balance left, paid leave is saved as loss of pay, not refused.
+        rt.update(|s, _| drain_balance(s));
+        press(&mut rt, "h");
+        press(&mut rt, "l");
         rt.update(|s, _| {
-            assert_eq!(status_of(s, 24), Some(AttendanceStatus::PaidLeave));
-            assert_eq!(
-                s.toast.as_ref().map(|t| t.text.as_str()),
-                Some("Paid leave and comp off can't be marked, changed or deleted here yet")
-            );
+            assert_eq!(lop_of(s, 24), Some((AttendanceStatus::PaidLeave, 1.0)));
+            assert!(s.toast.is_none(), "{:?}", s.toast.as_ref().map(|t| &t.text));
         });
+        press(&mut rt, "e");
+        rt.update(|s, _| {
+            assert_eq!(s.attendance.form, Some(24));
+            assert!(s.attendance.balance.unwrap() < 0.0);
+        });
+    }
+
+    /// Paid leave past the balance shows its loss of pay; HDPL has its own code and colour.
+    #[test]
+    fn attendance_paid_leave_snapshot() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut s = attendance_state(tmp.path(), "2026-11-11");
+        let by_day = |status| worksy_core::Mark {
+            employee_id: 23,
+            status,
+            attendance_type: None,
+            remarks: None,
+        };
+        s.db()
+            .mark_attendance(
+                "2026-11-11".parse().unwrap(),
+                &[by_day(AttendanceStatus::HalfDayPl)],
+                "admin",
+            )
+            .unwrap();
+        drain_balance(&s);
+        s.db()
+            .mark_attendance(
+                "2026-11-11".parse().unwrap(),
+                &[worksy_core::Mark {
+                    employee_id: 24,
+                    ..by_day(AttendanceStatus::PaidLeave)
+                }],
+                "admin",
+            )
+            .unwrap();
+        s.show_day("2026-11-11".parse().unwrap());
+        assert_eq!(
+            lop_of(&s, 23).map(|(st, _)| st),
+            Some(AttendanceStatus::HalfDayPl)
+        );
+        s.open_attendance_form(24);
+        assert_snapshot("attendance_paid_leave", s);
     }
 
     /// Holding Shift+L: each repeat reloads one day, quickly.
