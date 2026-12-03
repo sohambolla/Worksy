@@ -1,6 +1,7 @@
-//! Exports (#20): the scope picker (all, agencies, employees or one employee), which other
-//! exports reuse, and the attendance export dialog on the monthly grid. The workbook and its
-//! file name come from core; the native save dialog picks where it goes.
+//! Exports (#20, #21): the scope picker (all, agencies, employees or one employee) and the one
+//! export dialog, for the monthly grid's attendance and the employee, leave, comp-off and flag
+//! lists. The workbook and its file name come from core; the native save dialog picks where it
+//! goes.
 
 use std::collections::BTreeSet;
 
@@ -104,11 +105,59 @@ impl ScopePicker {
     }
 }
 
+/// What an export writes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum What {
+    /// The monthly report of (year, month).
+    Attendance(i32, u32),
+    Employees,
+    /// Leave balances and ledger of a year.
+    Leave(i32),
+    CompOff,
+    Flags,
+}
+
+impl What {
+    /// The dialog's title and description.
+    fn text(self) -> (String, &'static str) {
+        match self {
+            What::Attendance(year, month) => (
+                format!(
+                    "Export attendance · {}",
+                    chrono::NaiveDate::from_ymd_opt(year, month, 1)
+                        .map_or_else(String::new, |d| d.format("%B %Y").to_string())
+                ),
+                "One row per employee: the day's code, then Total Days to Payable Days. The \
+                 file name has the month and the scope.",
+            ),
+            What::Employees => (
+                "Export employees".into(),
+                "The employee master data, inactive employees included. The file name has the \
+                 scope.",
+            ),
+            What::Leave(year) => (
+                format!("Export leave · {year}"),
+                "Paid-leave balances with Lapsed and the comp-off balance, and the year's \
+                 ledger on a second sheet.",
+            ),
+            What::CompOff => (
+                "Export comp off".into(),
+                "Comp-off balances today, and every credit, adjustment and day taken on a \
+                 second sheet.",
+            ),
+            What::Flags => (
+                "Export flags".into(),
+                "Every attendance flag of the picked employees, newest first.",
+            ),
+        }
+    }
+}
+
 /// The export dialog.
 #[derive(Default)]
 pub struct Page {
-    /// The month being exported; `None` while the dialog is closed.
-    pub month: Option<(i32, u32)>,
+    /// What is being exported; `None` while the dialog is closed.
+    pub what: Option<What>,
     pub picker: ScopePicker,
     /// Unmarked working days in the picked scope, counted Absent.
     pub unmarked: usize,
@@ -120,17 +169,36 @@ pub struct Page {
 impl State {
     /// Opens the attendance export for the monthly grid's month, every employee picked.
     pub fn open_attendance_export(&mut self) {
-        let (year, month) = (self.monthly.year, self.monthly.month);
+        self.open_export(What::Attendance(self.monthly.year, self.monthly.month));
+    }
+
+    /// Opens the export dialog for `what`, every employee picked.
+    pub fn open_export(&mut self, what: What) {
         let loaded = self.db().agencies("").and_then(|a| {
-            let r = self.db().monthly_report(year, month, &Scope::All)?;
-            Ok((a, r.rows))
+            let rows: Vec<(i64, String, String)> = match what {
+                // Whoever the month's report has.
+                What::Attendance(year, month) => self
+                    .db()
+                    .monthly_report(year, month, &Scope::All)?
+                    .rows
+                    .into_iter()
+                    .map(|r| (r.employee_id, r.name, r.agency_name))
+                    .collect(),
+                _ => self
+                    .db()
+                    .employees("", None)?
+                    .into_iter()
+                    .map(|l| (l.employee.id, l.employee.full_name, l.agency_name))
+                    .collect(),
+            };
+            Ok((a, rows))
         });
         let (agencies, rows) = match loaded {
             Ok(x) => x,
             Err(e) => return self.toast = Some(Toast::error(e.to_string())),
         };
         self.export = Page {
-            month: Some((year, month)),
+            what: Some(what),
             picker: ScopePicker {
                 agencies: agencies
                     .into_iter()
@@ -142,11 +210,7 @@ impl State {
                     .collect(),
                 employees: rows
                     .into_iter()
-                    .map(|r| Choice {
-                        id: r.employee_id,
-                        name: r.name,
-                        detail: r.agency_name,
-                    })
+                    .map(|(id, name, detail)| Choice { id, name, detail })
                     .collect(),
                 ..ScopePicker::default()
             },
@@ -162,7 +226,7 @@ impl State {
     /// Counts the unmarked working days the picked scope would export.
     fn count_unmarked(&mut self) {
         let p = &self.export;
-        let (Some((year, month)), Some(scope)) = (p.month, p.picker.scope()) else {
+        let (Some(What::Attendance(year, month)), Some(scope)) = (p.what, p.picker.scope()) else {
             self.export.unmarked = 0;
             return;
         };
@@ -186,7 +250,7 @@ impl State {
 
     /// Builds the workbook for the picked scope and asks where to save it.
     pub fn start_export(&mut self, tx: &mut Tx) {
-        let Some((year, month)) = self.export.month else {
+        let Some(what) = self.export.what else {
             return;
         };
         let Some(scope) = self.export.picker.scope() else {
@@ -196,10 +260,18 @@ impl State {
             });
             return;
         };
-        match self.db().attendance_export(year, month, &scope) {
+        let db = self.db();
+        let built = match what {
+            What::Attendance(year, month) => db.attendance_export(year, month, &scope),
+            What::Employees => db.employee_export(&scope),
+            What::Leave(year) => db.leave_export(year, &scope),
+            What::CompOff => db.comp_off_export(&scope),
+            What::Flags => db.flag_export(&scope),
+        };
+        match built {
             Ok(e) => {
                 let options = FileDialogOptions {
-                    title: "Save the attendance export".into(),
+                    title: "Save the export".into(),
                     file_name: Some(e.file_name.clone()),
                     ..Default::default()
                 };
@@ -345,14 +417,21 @@ fn picker(s: &State, k: &Kit) -> El {
     out
 }
 
-/// The attendance export dialog: the scope, a warning about unmarked days, then Export.
+/// A screen's Export… button (the same as its `x`), keyed `key`.
+pub fn button(k: &Kit, key: &str, what: fn(&State) -> What) -> El {
+    Button::new("Export…")
+        .on_press(move |s: &mut State| s.open_export(what(s)))
+        .build(k)
+        .key(key)
+}
+
+/// The export dialog: the scope, a warning about unmarked days, then Export.
 pub fn dialog(s: &State, k: &Kit, layer: &mut Vec<El>) {
     let p = &s.export;
-    let Some((year, month)) = p.month else {
+    let Some(what) = p.what else {
         return;
     };
-    let name = chrono::NaiveDate::from_ymd_opt(year, month, 1)
-        .map_or_else(String::new, |d| d.format("%B %Y").to_string());
+    let (title, description) = what.text();
     let danger = k.c.danger.fg;
     let line = |key: &str, msg: String| {
         text(msg)
@@ -406,11 +485,8 @@ pub fn dialog(s: &State, k: &Kit, layer: &mut Vec<El>) {
             .build(k)
             .key("export-confirm"),
         );
-    Dialog::new("export", format!("Export attendance · {name}"))
-        .description(
-            "One row per employee: the day's code, then Total Days to Payable Days. The file \
-             name has the month and the scope.",
-        )
+    Dialog::new("export", title)
+        .description(description)
         .width(640.0)
         .fit()
         .open(true)

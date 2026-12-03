@@ -35,7 +35,10 @@ pub use employee::{
     photo_bytes, photo_from_file,
 };
 pub use employee_import::{ImportReport, ImportRow, employee_import_template};
-pub use export::{Export, PAY_COLUMNS};
+pub use export::{
+    COMP_OFF_COLUMNS, EMPLOYEE_COLUMNS, Export, FLAG_COLUMNS, LEAVE_COLUMNS, LEDGER_COLUMNS,
+    PAY_COLUMNS,
+};
 pub use flag::{FlagCounts, ListedFlag};
 pub use leave::{DayBalance, DayCount, Period, carry_forward, comp_off_days, paid_leave_days};
 pub use opening_balance::{OPENING_MAX_ROWS, OpeningImported, OpeningPreview, OpeningRow};
