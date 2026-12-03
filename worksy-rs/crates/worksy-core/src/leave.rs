@@ -78,28 +78,40 @@ impl DayCount {
         1.0 - self.absent
     }
 
-    /// How `record` counts. Present includes on site; HDPL is 0.5 Present and 0.5 Paid Leave,
-    /// HDCO 0.5 Present and 0.5 Comp Off; a plain half day is 0.5 loss of pay; leave or comp
-    /// off past the balance is loss of pay.
+    /// How `record` counts. Present includes on site; a plain half day is one Half Day, 0.5
+    /// Present and 0.5 loss of pay; HDPL is 0.5 Present and 0.5 Paid Leave, HDCO 0.5 Present
+    /// and 0.5 Comp Off; leave or comp off past the balance (the record's loss of pay) moves
+    /// from Paid Leave or Comp Off to Absent.
     pub fn of(record: &AttendanceRecord) -> DayCount {
         use AttendanceStatus as S;
-        let lop = record.loss_of_pay;
-        let mut c = DayCount {
+        let (status, lop) = (record.status, record.loss_of_pay);
+        let flag = |on: bool| if on { 1.0 } else { 0.0 };
+        DayCount {
+            present: match status {
+                S::Present | S::OnSite => 1.0,
+                S::HalfDay | S::HalfDayPl | S::HalfDayCo => 0.5,
+                _ => 0.0,
+            },
+            half_day: flag(status == S::HalfDay),
+            weekly_off: flag(status == S::WeeklyOff),
+            holiday: flag(status == S::Holiday),
+            // Loss of pay on a leave day is the part its ledger did not cover.
+            paid_leave: (paid_leave_days(status) - lop).max(0.0),
+            comp_off: (comp_off_days(status) - lop).max(0.0),
             absent: lop,
-            ..DayCount::default()
-        };
-        match record.status {
-            S::Present | S::OnSite => c.present = 1.0,
-            S::HalfDay => c.half_day = 1.0,
-            S::WeeklyOff => c.weekly_off = 1.0,
-            S::Holiday => c.holiday = 1.0,
-            S::PaidLeave => c.paid_leave = 1.0 - lop,
-            S::HalfDayPl => (c.present, c.paid_leave) = (0.5, 0.5 - lop),
-            S::CompOff => c.comp_off = 1.0 - lop,
-            S::HalfDayCo => (c.present, c.comp_off) = (0.5, 0.5 - lop),
-            S::Absent => {}
         }
-        c
+    }
+}
+
+impl std::ops::AddAssign for DayCount {
+    fn add_assign(&mut self, c: DayCount) {
+        self.present += c.present;
+        self.half_day += c.half_day;
+        self.weekly_off += c.weekly_off;
+        self.paid_leave += c.paid_leave;
+        self.comp_off += c.comp_off;
+        self.holiday += c.holiday;
+        self.absent += c.absent;
     }
 }
 

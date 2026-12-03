@@ -312,6 +312,11 @@ impl Db {
         &self.conn
     }
 
+    /// For hooks that need it mutable, such as a test tracing the statements run.
+    pub fn conn_mut(&mut self) -> &mut Connection {
+        &mut self.conn
+    }
+
     /// Every row of `T`'s table, by id.
     pub fn all<T: Table>(&self) -> Result<Vec<T>> {
         self.select("1", [])

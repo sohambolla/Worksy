@@ -177,7 +177,9 @@
             }
           ]
         }
-      }
+      },
+      "superseded_by": "#15",
+      "superseded_reason": "Replayed as the monthly report (#15): PAID_LEAVE moves out of Present into its own column (US 71); unmarked working days count as Absent (US 72, US 77) and unmarked Sundays and 2nd/4th Saturdays as Weekly Off (US 78), so Absent and the new Weekly Off column differ from the old summary. statuses are unchanged."
     }
   ]
 }

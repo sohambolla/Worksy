@@ -20,6 +20,7 @@ use crate::flags;
 use crate::holidays::{self, Holidays};
 use crate::keymap::{self, Overlay, Pending};
 use crate::leave;
+use crate::monthly;
 use crate::widgets::{self, Confirm, DataTable, Toast};
 
 /// Shell sections, one per feature area of spec #1, in sidebar order.
@@ -134,6 +135,7 @@ pub struct State {
     pub attendance: attendance::Page,
     pub leave: leave::Page,
     pub comp_offs: comp_offs::Page,
+    pub monthly: monthly::Page,
     /// Decodes photo previews. Made in `AppSpec::setup`, so `None` until the window runs.
     pub images: Option<rune::ImageCache>,
     /// The first-run import, once started.
@@ -185,6 +187,7 @@ impl State {
                 ..leave::Page::default()
             },
             comp_offs: comp_offs::Page::default(),
+            monthly: monthly::Page::default(),
             images: None,
             import: None,
             counts: TableState::default(),
@@ -388,6 +391,10 @@ impl State {
         if section == Section::CompOffs {
             self.close_comp_off_form();
             self.load_comp_offs();
+        }
+        if section == Section::Monthly {
+            self.monthly_escape();
+            self.load_month();
         }
         if section == Section::Flags {
             self.close_flag_review();
@@ -825,6 +832,7 @@ fn shell(s: &State, k: &Kit, current: Section, layer: &mut Vec<El>) -> El {
         Section::Attendance => attendance::page(s, k, layer),
         Section::Leave => leave::page(s, k, layer),
         Section::CompOffs => comp_offs::page(s, k),
+        Section::Monthly => monthly::page(s, k, layer),
         other => col()
             .key("placeholder")
             .gap(8.0)
@@ -852,6 +860,8 @@ fn shell(s: &State, k: &Kit, current: Section, layer: &mut Vec<El>) -> El {
             // Past this the window scrolls instead of squeezing (300% on a small window).
             col()
                 .key("page")
+                // Basis 0: a wide table scrolls inside the page instead of widening it.
+                .w(0.0)
                 .grow(1.0)
                 .h_full()
                 .min_w(PAGE_MIN.0)

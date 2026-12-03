@@ -258,8 +258,8 @@ type Cells = Box<dyn Fn(&State, usize, &str) -> Cell>;
 type Actions = Box<dyn Fn(&State, usize, &Kit) -> Vec<El>>;
 
 /// A bordered table on rune-kit's Table: a sticky header row, thin row dividers, per-column
-/// width and alignment, the keymap's selected row, a fixed actions column on the right and an
-/// empty-state message.
+/// width and alignment, the keymap's selected row, a fixed actions column on the right, frozen
+/// leading columns and an empty-state message.
 pub struct DataTable {
     key: String,
     get: fn(&State) -> &TableState,
@@ -270,6 +270,7 @@ pub struct DataTable {
     cells: Option<Cells>,
     actions: Option<(f32, Actions)>,
     selection: Option<(usize, Pick)>,
+    frozen: usize,
     empty: String,
 }
 
@@ -292,6 +293,7 @@ impl DataTable {
             cells: None,
             actions: None,
             selection: None,
+            frozen: 0,
             empty: String::new(),
         }
     }
@@ -330,6 +332,13 @@ impl DataTable {
         self
     }
 
+    /// Keeps the first `n` columns pinned on the left while the rest scroll sideways under
+    /// them (rune-kit's frozen panes); the header row stays pinned on top as always.
+    pub fn frozen(mut self, n: usize) -> DataTable {
+        self.frozen = n;
+        self
+    }
+
     pub fn empty(mut self, note: impl Into<String>) -> DataTable {
         self.empty = note.into();
         self
@@ -344,6 +353,7 @@ impl DataTable {
         })
         .name(self.key.clone())
         .scroll_wide(true)
+        .frozen_columns(self.frozen)
         .style(TableStyle {
             row_height: ROW_HEIGHT,
             header_height: HEADER_HEIGHT,

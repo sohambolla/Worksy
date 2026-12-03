@@ -69,7 +69,7 @@ impl Page {
 }
 
 /// Days without trailing zeros: `1.25`, `3`.
-fn days(v: f64) -> String {
+pub(crate) fn days(v: f64) -> String {
     format!("{}", v + 0.0)
 }
 
