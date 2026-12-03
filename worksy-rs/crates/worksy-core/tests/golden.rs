@@ -656,7 +656,10 @@ fn attendance_cases() {
         .collect();
     assert_eq!(cases.len(), 9);
     for (_, case) in &cases {
-        let db = setup_db(&case.setup, &tmp.path().join(format!("{}.sqlite", case.name)));
+        let db = setup_db(
+            &case.setup,
+            &tmp.path().join(format!("{}.sqlite", case.name)),
+        );
         db.set_today(Some(case.as_of.parse().unwrap()));
         let superseded = case.superseded_by.as_deref();
         for step in &case.steps {

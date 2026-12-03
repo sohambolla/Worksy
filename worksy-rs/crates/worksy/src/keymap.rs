@@ -278,6 +278,18 @@ const ATTENDANCE: &[Binding] = &[
         Mark(AttendanceStatus::HalfDay),
     ),
     bind(
+        &["l"],
+        "Mark paid leave",
+        Screen,
+        Mark(AttendanceStatus::PaidLeave),
+    ),
+    bind(
+        &["P"],
+        "Mark HDPL (half day + half paid leave)",
+        Screen,
+        Mark(AttendanceStatus::HalfDayPl),
+    ),
+    bind(
         &["a"],
         "Mark absent",
         Screen,

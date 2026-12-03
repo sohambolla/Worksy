@@ -1,7 +1,7 @@
 //! Attendance by date: every active employee on one day, marking and changing records, quick
 //! marks, delete, the change history, and moving through days. The rules live in core.
 
-use rune::{Align, El, ScrollSpec, TextEdit, Tx, col, row, text};
+use rune::{Align, Color, El, ScrollSpec, TextEdit, Tx, col, row, text};
 use rune_kit::{Button, ButtonVariant, Cell, Field, Kit, Select, TableState, TextInput};
 use worksy_core::models::{AttendanceHistory, AttendanceStatus, AttendanceType, Date};
 use worksy_core::{DayKind, DayRow, Mark};
@@ -12,12 +12,13 @@ use crate::widgets::{
     Confirm, DataTable, DatePicker, Toast, date_picker, panel, row_button, search,
 };
 
-/// What the status picker offers. Paid leave, HDPL (#12) and comp off, HDCO (#14) join here
-/// once their ledgers exist.
-const STATUSES: [AttendanceStatus; 6] = [
+/// What the status picker offers. Comp off and HDCO (#14) join here once their ledger exists.
+const STATUSES: [AttendanceStatus; 8] = [
     AttendanceStatus::Present,
     AttendanceStatus::OnSite,
     AttendanceStatus::HalfDay,
+    AttendanceStatus::PaidLeave,
+    AttendanceStatus::HalfDayPl,
     AttendanceStatus::Absent,
     AttendanceStatus::Holiday,
     AttendanceStatus::WeeklyOff,
@@ -44,6 +45,21 @@ pub fn status_label(s: AttendanceStatus) -> &'static str {
         AttendanceStatus::Holiday => "Holiday",
         AttendanceStatus::WeeklyOff => "Weekly off",
         AttendanceStatus::CompOff => "Comp off",
+        AttendanceStatus::HalfDayPl => "HDPL",
+    }
+}
+
+/// Paid leave and HDPL stand out from worked days; loss of pay stands out from both.
+/// `colors` are paid leave, HDPL and loss of pay.
+fn status_cell(colors: [Color; 3], rec: &worksy_core::models::AttendanceRecord) -> Cell {
+    let label = status_label(rec.status);
+    if worksy_core::paid_leave_days(rec.status) > 0.0 && rec.loss_of_pay > 0.0 {
+        return Cell::text(format!("{label} · {} LOP", rec.loss_of_pay)).color(colors[2]);
+    }
+    match rec.status {
+        AttendanceStatus::PaidLeave => Cell::text(label).color(colors[0]),
+        AttendanceStatus::HalfDayPl => Cell::text(label).color(colors[1]),
+        _ => Cell::text(label),
     }
 }
 
@@ -87,6 +103,8 @@ pub struct Page {
     pub kind: Option<AttendanceType>,
     pub remarks: TextEdit,
     pub picker: Option<Picker>,
+    /// The form employee's paid-leave balance on `date`; `None` without an active policy.
+    pub balance: Option<f64>,
     /// The employee whose change history shows, and their changes on `date`.
     pub history: Option<i64>,
     pub changes: Vec<AttendanceHistory>,
@@ -108,6 +126,7 @@ impl Default for Page {
             kind: None,
             remarks: TextEdit::default(),
             picker: None,
+            balance: None,
             history: None,
             changes: Vec::new(),
             cursor: Cursor::default(),
@@ -187,6 +206,13 @@ impl State {
         p.form = Some(employee_id);
         p.picker = None;
         self.form_error = None;
+        match self
+            .db()
+            .paid_leave_balance(employee_id, self.attendance.date)
+        {
+            Ok(b) => self.attendance.balance = b,
+            Err(e) => self.toast = Some(Toast::error(e.to_string())),
+        }
     }
 
     pub fn close_attendance_form(&mut self) {
@@ -435,6 +461,18 @@ fn form_panel(s: &State, k: &Kit, employee_id: i64, layer: &mut Vec<El>) -> El {
                 .font(k.ty.ui_medium)
                 .color(k.c.text_base),
         )
+        .child(muted(
+            k,
+            "form-balance",
+            p.balance.map_or(
+                "No paid leave: the agency has no leave policy for this day".into(),
+                |b| {
+                    format!(
+                        "Paid-leave balance on this day: {b} day(s). Leave past it is loss of pay."
+                    )
+                },
+            ),
+        ))
         .child(Field::new().label("Status").control(status).build(k))
         .child(Field::new().label("Type").control(kind).build(k))
         .child(Field::new().label("Remarks").control(remarks).build(k))
@@ -464,6 +502,7 @@ fn form_panel(s: &State, k: &Kit, employee_id: i64, layer: &mut Vec<El>) -> El {
 
 fn table(s: &State, k: &Kit) -> El {
     let p = &s.attendance;
+    let colors = [k.c.info.fg, k.c.success.fg, k.c.danger.fg];
     DataTable::new(
         "attendance-table",
         (|s| &s.attendance.table, |s| &mut s.attendance.table),
@@ -475,14 +514,14 @@ fn table(s: &State, k: &Kit) -> El {
     .column("status", "Status", 150.0, Align::Start)
     .column("type", "Type", 130.0, Align::Start)
     .column("remarks", "Remarks", 0.0, Align::Start)
-    .cells(|s, i, col| {
+    .cells(move |s, i, col| {
         let p = &s.attendance;
         let r = &p.list[i];
         let rec = r.record.as_ref();
         match (col, rec) {
             ("name", _) => Cell::text(&r.name),
             ("agency", _) => Cell::text(&r.agency_name),
-            ("status", Some(rec)) => Cell::text(status_label(rec.status)),
+            ("status", Some(rec)) => status_cell(colors, rec),
             ("status", None) => Cell::text(default_label(&p.default)).muted(),
             ("type", Some(rec)) => Cell::text(rec.attendance_type.map_or("", type_label)),
             ("remarks", Some(rec)) => Cell::text(rec.remarks.clone().unwrap_or_default()),

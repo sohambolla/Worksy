@@ -2,9 +2,7 @@
 //! HDPL take what the balance covers, the rest is loss of pay; changes and deletes reconcile
 //! in the same transaction as the record and its history.
 
-use worksy_core::models::{
-    AttendanceRecord, AttendanceStatus as S, Date, LeaveTransaction,
-};
+use worksy_core::models::{AttendanceRecord, AttendanceStatus as S, Date, LeaveTransaction};
 use worksy_core::{AgencyInput, DayCount, Db, EmployeeInput, Mark, PolicyInput};
 
 const FIXTURE: &str = concat!(
@@ -96,8 +94,15 @@ fn paid_leave_past_the_balance_is_loss_of_pay_not_refused() {
     mark(&db, e, "2026-01-15", S::PaidLeave).unwrap();
     assert_eq!(state(&db, e, "2026-01-15"), (S::PaidLeave, 0.75, -0.25));
     mark(&db, e, "2026-01-16", S::PaidLeave).unwrap();
-    assert_eq!(state(&db, e, "2026-01-16"), (S::PaidLeave, 1.0, 0.0), "no deduction");
-    assert_eq!(db.paid_leave_balance(e, d("2026-01-31")).unwrap(), Some(0.0));
+    assert_eq!(
+        state(&db, e, "2026-01-16"),
+        (S::PaidLeave, 1.0, 0.0),
+        "no deduction"
+    );
+    assert_eq!(
+        db.paid_leave_balance(e, d("2026-01-31")).unwrap(),
+        Some(0.0)
+    );
 }
 
 #[test]
@@ -108,7 +113,11 @@ fn hdpl_deducts_half_and_a_short_balance_is_loss_of_pay() {
     mark(&db, e, "2026-01-07", S::HalfDayPl).unwrap();
     assert_eq!(state(&db, e, "2026-01-05"), (S::HalfDayPl, 0.0, -0.5));
     assert_eq!(state(&db, e, "2026-01-06"), (S::HalfDayPl, 0.0, -0.5));
-    assert_eq!(state(&db, e, "2026-01-07"), (S::HalfDayPl, 0.5, 0.0), "zero balance");
+    assert_eq!(
+        state(&db, e, "2026-01-07"),
+        (S::HalfDayPl, 0.5, 0.0),
+        "zero balance"
+    );
 
     let (_t, db, e) = setup(0.25);
     mark(&db, e, "2026-01-05", S::HalfDayPl).unwrap();
@@ -174,17 +183,35 @@ fn a_refused_mark_rolls_back_every_record_history_and_ledger_row() {
             .query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r.get(0))
             .unwrap()
     };
-    let before = ["attendance_records", "attendance_history", "leave_transactions"].map(count);
+    let before = [
+        "attendance_records",
+        "attendance_history",
+        "leave_transactions",
+    ]
+    .map(count);
     let marks = [e, other].map(|id| Mark {
         employee_id: id,
         status: S::PaidLeave,
         attendance_type: None,
         remarks: None,
     });
-    let err = db.mark_attendance(d("2026-01-10"), &marks, "admin").unwrap_err();
-    assert_eq!(err.to_string(), "No active leave policy for No Policy's agency");
-    let after = ["attendance_records", "attendance_history", "leave_transactions"].map(count);
-    assert_eq!(after, before, "the first employee's PL and accruals are rolled back too");
+    let err = db
+        .mark_attendance(d("2026-01-10"), &marks, "admin")
+        .unwrap_err();
+    assert_eq!(
+        err.to_string(),
+        "No active leave policy for No Policy's agency"
+    );
+    let after = [
+        "attendance_records",
+        "attendance_history",
+        "leave_transactions",
+    ]
+    .map(count);
+    assert_eq!(
+        after, before,
+        "the first employee's PL and accruals are rolled back too"
+    );
 }
 
 #[test]
@@ -198,15 +225,23 @@ fn opening_balance_and_joining_date_still_refuse() {
         )
         .unwrap();
     assert_eq!(
-        mark(&db, e, "2026-03-31", S::HalfDayPl).unwrap_err().to_string(),
+        mark(&db, e, "2026-03-31", S::HalfDayPl)
+            .unwrap_err()
+            .to_string(),
         "Paid Leave on or before 2026-03-31 is already included in Asha Rao's imported balance"
     );
     assert_eq!(
-        mark(&db, e, "2025-12-31", S::PaidLeave).unwrap_err().to_string(),
+        mark(&db, e, "2025-12-31", S::PaidLeave)
+            .unwrap_err()
+            .to_string(),
         "Paid Leave on or before 2026-03-31 is already included in Asha Rao's imported balance"
     );
     mark(&db, e, "2026-04-02", S::PaidLeave).unwrap();
-    assert_eq!(state(&db, e, "2026-04-02").1, 0.0, "opening balance covers it");
+    assert_eq!(
+        state(&db, e, "2026-04-02").1,
+        0.0,
+        "opening balance covers it"
+    );
     assert!(
         db.select::<LeaveTransaction>("type = 'ACCRUAL' AND date <= '2026-03-31'", [])
             .unwrap()
@@ -223,16 +258,25 @@ fn day_counts_follow_the_pay_rules() {
     mark(&db, e, "2026-01-07", S::PaidLeave).unwrap(); // nothing left
     let count = |date| DayCount::of(&record(&db, e, date));
     let hdpl = count("2026-01-05");
-    assert_eq!((hdpl.present, hdpl.paid_leave, hdpl.absent), (0.5, 0.25, 0.25));
+    assert_eq!(
+        (hdpl.present, hdpl.paid_leave, hdpl.absent),
+        (0.5, 0.25, 0.25)
+    );
     let half = count("2026-01-06");
-    assert_eq!((half.half_day, half.absent, half.payable()), (1.0, 0.5, 0.5));
+    assert_eq!(
+        (half.half_day, half.absent, half.payable()),
+        (1.0, 0.5, 0.5)
+    );
     let pl = count("2026-01-07");
     assert_eq!((pl.paid_leave, pl.absent, pl.payable()), (0.0, 1.0, 0.0));
 
     let (_t, db, e) = setup(1.0);
     mark(&db, e, "2026-01-05", S::HalfDayPl).unwrap();
     let full = DayCount::of(&record(&db, e, "2026-01-05"));
-    assert_eq!((full.present, full.paid_leave, full.payable()), (0.5, 0.5, 1.0));
+    assert_eq!(
+        (full.present, full.paid_leave, full.payable()),
+        (0.5, 0.5, 1.0)
+    );
 }
 
 #[test]
@@ -250,4 +294,23 @@ fn migration_sets_loss_of_pay_for_old_absent_and_half_days() {
         };
         assert_eq!(r.loss_of_pay, want, "record {}", r.id);
     }
+}
+
+#[test]
+fn balance_counts_accruals_due_without_writing_them() {
+    let (_t, db, e) = setup(1.25);
+    assert_eq!(
+        db.paid_leave_balance(e, d("2026-03-15")).unwrap(),
+        Some(3.75)
+    );
+    let n: i64 = db
+        .conn()
+        .query_row("SELECT count(*) FROM leave_transactions", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(n, 0, "nothing written");
+    mark(&db, e, "2026-03-15", S::HalfDayPl).unwrap();
+    assert_eq!(
+        db.paid_leave_balance(e, d("2026-03-15")).unwrap(),
+        Some(3.25)
+    );
 }

@@ -104,10 +104,7 @@ impl Db {
         let tx = self.conn().unchecked_transaction()?;
         let mut saved = Vec::with_capacity(marks.len());
         for m in marks {
-            let Some(employee) = self
-                .select::<Employee>("id = ?1", [m.employee_id])?
-                .pop()
-            else {
+            let Some(employee) = self.select::<Employee>("id = ?1", [m.employee_id])?.pop() else {
                 return refused(format!("Employee {} not found", m.employee_id));
             };
             let remarks = m

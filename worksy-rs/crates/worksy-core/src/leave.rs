@@ -157,7 +157,16 @@ impl Db {
         self.conn().execute(
             "INSERT INTO leave_transactions (employee_id, attendance_record_id, type, amount, \
              date, year, remarks, created_by) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
-            params![employee_id, record_id, kind, amount, date, year, remarks, by],
+            params![
+                employee_id,
+                record_id,
+                kind,
+                amount,
+                date,
+                year,
+                remarks,
+                by
+            ],
         )?;
         Ok(())
     }
@@ -257,10 +266,7 @@ impl Db {
             }
 
             let mut accrued: Vec<Date> = self
-                .select::<LeaveTransaction>(
-                    "employee_id = ?1 AND type = 'ACCRUAL'",
-                    [employee.id],
-                )?
+                .select::<LeaveTransaction>("employee_id = ?1 AND type = 'ACCRUAL'", [employee.id])?
                 .into_iter()
                 .map(|t| t.date)
                 .collect();
@@ -421,7 +427,8 @@ impl Db {
 
     /// `employee_id`'s paid-leave balance on `date`: the ledger from the start of that leave
     /// year up to `date`. `None` when their agency has no active policy or `date` is outside
-    /// its leave year. Reads only: accruals not yet written by a mark don't count.
+    /// its leave year. Accruals and carry-forwards due by `date` count even before a mark
+    /// writes them: they are written in a transaction that is rolled back.
     pub fn paid_leave_balance(&self, employee_id: i64, date: Date) -> Result<Option<f64>> {
         let Some(e) = self.select::<Employee>("id = ?1", [employee_id])?.pop() else {
             return refused("Employee not found");
@@ -432,6 +439,9 @@ impl Db {
         let Ok(c) = cycle(date, &policy) else {
             return Ok(None);
         };
+        let _rollback = self.conn().unchecked_transaction()?;
+        // Before joining or eligibility there is nothing to accrue: the ledger as it is.
+        let _ = self.ensure_policy_accruals(&e, &policy, date);
         let sum: f64 = self.conn().query_row(
             "SELECT coalesce(sum(amount), 0) FROM leave_transactions \
              WHERE employee_id = ?1 AND date >= ?2 AND date <= ?3",
