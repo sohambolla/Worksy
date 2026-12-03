@@ -36,6 +36,7 @@ enum Command {
 mod agencies;
 mod attendance;
 mod comp_offs;
+mod dashboard;
 mod employees;
 mod flags;
 mod holidays;
@@ -43,6 +44,7 @@ mod keymap;
 mod leave;
 mod monthly;
 mod opening;
+mod search;
 mod ui;
 mod vulkan;
 mod widgets;
@@ -195,6 +197,8 @@ mod tests {
     fn fresh_state(dir: &std::path::Path) -> State {
         let db = Db::create(&dir.join("worksy.sqlite")).unwrap();
         db.seed_admin().unwrap();
+        // The dashboard shows today; pin it so snapshots don't change daily.
+        db.set_today(Some("2026-12-03".parse().unwrap()));
         State::new(dir.to_path_buf(), Some(db))
     }
 
@@ -1377,6 +1381,11 @@ mod tests {
         });
         // Ctrl chords still work.
         press(&mut rt, "Ctrl+K");
+        assert_eq!(read(&mut rt, |s| s.overlay), Some(keymap::Overlay::Search));
+        // The search field types; Esc leaves it, Esc again closes the search.
+        press(&mut rt, "j");
+        assert_eq!(read(&mut rt, |s| s.search.query.text.clone()), "j");
+        press(&mut rt, "Esc");
         assert_eq!(read(&mut rt, |s| s.overlay), Some(keymap::Overlay::Search));
         press(&mut rt, "Esc");
         assert_eq!(read(&mut rt, |s| s.overlay), None);
@@ -2635,5 +2644,183 @@ mod tests {
             worksy_core::ReportDay::Record(rec) if rec.status == AttendanceStatus::Absent
         ));
         assert_eq!(after.payable_days(), after.total_days - after.count.absent);
+    }
+
+    /// Signed in on the fixture's dashboard for 2026-12-02, with two records deleted, an open
+    /// flag and half a comp-off day left for employee 3.
+    fn dashboard_state(dir: &std::path::Path) -> State {
+        let mut s = agencies_state(dir);
+        let db = s.db();
+        db.set_today(Some("2026-12-02".parse().unwrap()));
+        let day = db
+            .attendance_by_date("2026-12-02".parse().unwrap())
+            .unwrap();
+        for r in day.rows.iter().filter_map(|r| r.record.as_ref()).take(2) {
+            db.delete_attendance(r.id, "admin").unwrap();
+        }
+        db.conn()
+            .execute(
+                "INSERT INTO attendance_flags (employee_id, date, reason, created_at, updated_at) \
+                 VALUES (5, '2026-12-01', 'Left early', '2026-12-01 18:00:00', '2026-12-01 18:00:00')",
+                [],
+            )
+            .unwrap();
+        db.credit_comp_off(3, "2026-11-20".parse().unwrap(), 0.5, "Overtime", "admin")
+            .unwrap();
+        s.go(Section::Dashboard);
+        s
+    }
+
+    #[test]
+    fn dashboard_snapshot() {
+        let tmp = tempfile::tempdir().unwrap();
+        let s = dashboard_state(tmp.path());
+        let d = s.dashboard.data.as_ref().unwrap();
+        assert_eq!(d.unmarked.len(), 2);
+        assert_eq!(d.open_flags.len(), 1);
+        assert!(d.low.iter().any(|l| l.employee_id == 3 && l.low_comp_off()));
+        assert_snapshot("dashboard", s);
+    }
+
+    #[test]
+    fn search_overlay_snapshot() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut s = dashboard_state(tmp.path());
+        s.search.query = TextEdit::new("le");
+        s.update_search();
+        s.overlay = Some(keymap::Overlay::Search);
+        assert!(s.search.found.len() > 2);
+        assert_snapshot("search", s);
+    }
+
+    /// The dashboard's counts are the day view's and the flag page's; its keys and Ctrl+K jump
+    /// to the screen that deals with a row.
+    #[test]
+    fn dashboard_and_search_by_keyboard() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut rt = runtime(dashboard_state(tmp.path()));
+        let (unmarked, by_status, flags) = read(&mut rt, |s| {
+            let d = s.dashboard.data.clone().unwrap();
+            (d.unmarked, d.by_status, d.flags)
+        });
+
+        // j then Enter: today's attendance form for the second unmarked employee.
+        press(&mut rt, "j");
+        press(&mut rt, "Enter");
+        rt.update(|s, _| {
+            assert_eq!(s.route, Route::Shell(Section::Attendance));
+            assert_eq!(s.attendance.date, "2026-12-02".parse().unwrap());
+            assert_eq!(s.attendance.form, Some(unmarked[1].employee_id));
+            // The same counts as the day view.
+            let l = &s.attendance.list;
+            assert_eq!(
+                l.iter().filter(|r| r.record.is_none()).count(),
+                unmarked.len()
+            );
+            for (status, n) in &by_status {
+                let got = l
+                    .iter()
+                    .filter(|r| r.record.as_ref().is_some_and(|r| r.status == *status))
+                    .count();
+                assert_eq!(got, *n, "{status:?}");
+            }
+        });
+
+        // f to the flag panel, Enter reviews the flag.
+        press(&mut rt, "Esc");
+        press(&mut rt, "Esc");
+        rt.update(|s, _| s.go(Section::Dashboard));
+        rt.frame(0.1);
+        press(&mut rt, "f");
+        assert_eq!(
+            read(&mut rt, |s| s.dashboard.focus),
+            dashboard::Focus::Flags
+        );
+        press(&mut rt, "Enter");
+        rt.update(|s, _| {
+            assert_eq!(s.route, Route::Shell(Section::Flags));
+            assert_eq!(s.flags.counts, flags);
+            let id = s.flags.cursor.pick(&s.flags.list).unwrap().flag.id;
+            assert_eq!(s.flags.review, Some(id));
+        });
+
+        // f again to the low balances: employee 3's comp-off history.
+        press(&mut rt, "Esc");
+        press(&mut rt, "Esc");
+        rt.update(|s, _| s.go(Section::Dashboard));
+        rt.frame(0.2);
+        let row = read(&mut rt, |s| {
+            let d = s.dashboard.data.as_ref().unwrap();
+            d.low.iter().position(|l| l.employee_id == 3).unwrap()
+        });
+        press(&mut rt, "f");
+        press(&mut rt, "f");
+        for _ in 0..row {
+            press(&mut rt, "j");
+        }
+        press(&mut rt, "Enter");
+        rt.update(|s, _| {
+            let low_pl = s.route == Route::Shell(Section::Leave);
+            if low_pl {
+                assert_eq!(s.leave.ledger, Some(3));
+            } else {
+                assert_eq!(s.route, Route::Shell(Section::CompOffs));
+                assert_eq!(s.comp_offs.employee, Some(3));
+            }
+        });
+
+        // Ctrl+K: type an employee's name, Enter selects them on the employee page.
+        let (id, name) = read(&mut rt, |s| {
+            let e = s.db().employees("", None).unwrap().pop().unwrap().employee;
+            (e.id, e.full_name)
+        });
+        press(&mut rt, "Ctrl+K");
+        for c in name.chars().filter(|c| !c.is_whitespace()) {
+            press(&mut rt, &c.to_string());
+        }
+        press(&mut rt, "Enter");
+        rt.update(|s, _| {
+            assert_eq!(s.overlay, None);
+            assert_eq!(s.route, Route::Shell(Section::Employees));
+            let e = s.employees.cursor.pick(&s.employees.list).unwrap();
+            assert_eq!(e.employee.id, id);
+        });
+
+        // An agency, picked with Ctrl+N past the screens that also match.
+        let agency = read(&mut rt, |s| s.db().agencies("").unwrap().remove(0));
+        press(&mut rt, "Ctrl+K");
+        for c in agency.name.chars().filter(|c| !c.is_whitespace()) {
+            press(&mut rt, &c.to_string());
+        }
+        let at = read(&mut rt, |s| {
+            s.search
+                .found
+                .iter()
+                .position(|f| f.jump == search::Jump::Agency(agency.id))
+                .unwrap()
+        });
+        for _ in 0..at {
+            press(&mut rt, "Ctrl+N");
+        }
+        press(&mut rt, "Enter");
+        rt.update(|s, _| {
+            assert_eq!(s.route, Route::Shell(Section::Agencies));
+            assert_eq!(
+                s.agencies.cursor.pick(&s.agencies.agencies).unwrap().id,
+                agency.id
+            );
+        });
+
+        // A screen, by a few of its letters; Esc, then j/k and Enter work too.
+        press(&mut rt, "Ctrl+K");
+        for c in ["f", "l", "g"] {
+            press(&mut rt, c);
+        }
+        press(&mut rt, "Esc");
+        press(&mut rt, "G");
+        press(&mut rt, "g");
+        press(&mut rt, "g");
+        press(&mut rt, "Enter");
+        assert_eq!(read(&mut rt, |s| s.route), Route::Shell(Section::Flags));
     }
 }

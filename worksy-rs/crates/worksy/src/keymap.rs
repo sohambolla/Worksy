@@ -87,6 +87,8 @@ pub enum Cmd {
     Mark(AttendanceStatus),
     /// Write the selected employee's missing monthly accruals.
     Initialize,
+    /// Move to the next panel of a page with several lists.
+    NextPanel,
     ZoomIn,
     ZoomOut,
     ZoomReset,
@@ -175,7 +177,25 @@ pub const DIALOG: &[Binding] = &[
     bind(&["Esc"], "Cancel", Dialog, Escape),
 ];
 
-/// The help and search overlays only close.
+/// The Ctrl+K search: Ctrl+N/P move while typing; j/k and the rest once Esc leaves the field.
+pub const SEARCH: &[Binding] = &[
+    bind(&["Ctrl+N"], "Next result", Dialog, Down),
+    bind(&["Ctrl+P"], "Previous result", Dialog, Up),
+    bind(&["j"], "Next result", Dialog, Down),
+    bind(&["k"], "Previous result", Dialog, Up),
+    bind(&["g", "g"], "First result", Dialog, First),
+    bind(&["G"], "Last result", Dialog, Last),
+    bind(&["Enter"], "Go to the selected result", Dialog, Open),
+    bind(&["/"], "Back to the search field", Dialog, Filter),
+    bind(
+        &["Esc"],
+        "Leave the field, then close the search",
+        Dialog,
+        Escape,
+    ),
+];
+
+/// The help overlay only closes.
 const OVERLAY: &[Binding] = &[
     bind(&["?"], "Close", Dialog, Help),
     bind(&["Esc"], "Close", Dialog, Escape),
@@ -404,6 +424,13 @@ const COMP_OFFS: &[Binding] = &[
     ),
 ];
 
+/// The dashboard: j/k in the focused panel, `f` to the next panel, Enter to deal with the row.
+const DASHBOARD: &[Binding] = &[
+    bind(&["Enter"], "Open the selected row's screen", List, Open),
+    bind(&["e"], "Open the selected row's screen", List, Open),
+    bind(&["f"], "Next panel", Screen, NextPanel),
+];
+
 /// The current screen's own keys, past the global ones.
 fn screen_keys(s: &State) -> Vec<&'static [Binding]> {
     match s.route {
@@ -427,6 +454,7 @@ fn screen_keys(s: &State) -> Vec<&'static [Binding]> {
         Route::Shell(Section::Attendance) => {
             vec![SHELL, &LIST[..6], &LIST[7..], FILTER, ATTENDANCE]
         }
+        Route::Shell(Section::Dashboard) => vec![SHELL, MOVES, DASHBOARD],
         Route::Shell(_) => vec![SHELL],
     }
 }
@@ -442,7 +470,9 @@ pub fn screen_bindings(s: &State) -> Vec<&'static Binding> {
 
 /// The keys that work right now: a dialog's, or the screen's.
 pub fn active(s: &State) -> Vec<&'static Binding> {
-    if s.overlay.is_some() {
+    if s.overlay == Some(Overlay::Search) {
+        SEARCH.iter().chain(ZOOM).collect()
+    } else if s.overlay.is_some() {
         OVERLAY.iter().chain(ZOOM).collect()
     } else if s.confirm.is_some() {
         DIALOG.iter().chain(ZOOM).collect()
@@ -465,7 +495,7 @@ pub fn active(s: &State) -> Vec<&'static Binding> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Overlay {
     Help,
-    /// Placeholder until global search (#16).
+    /// Ctrl+K (`crate::search`).
     Search,
 }
 
@@ -540,8 +570,9 @@ pub fn on_key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
             return false;
         }
     }
-    // A focused button takes its own Enter.
-    if name == "Enter" && tx.focused().is_some() {
+    // A focused button takes its own Enter. Not in the search, where leaving the field
+    // focuses the dialog's close button: there Enter opens the selected result.
+    if name == "Enter" && tx.focused().is_some() && s.overlay != Some(Overlay::Search) {
         return false;
     }
     let now = tx.clock();
@@ -602,6 +633,10 @@ fn run(s: &mut State, cmd: Cmd, tx: &mut Tx) {
         Route::Shell(section) => Some(section),
         _ => None,
     };
+    let zoom = matches!(cmd, ZoomIn | ZoomOut | ZoomReset);
+    if s.overlay == Some(Overlay::Search) && cmd != Escape && !zoom {
+        return s.search_key(cmd, tx);
+    }
     match (cmd, section) {
         (Help, _) => {
             s.overlay = match s.overlay {
@@ -609,7 +644,7 @@ fn run(s: &mut State, cmd: Cmd, tx: &mut Tx) {
                 _ => Some(Overlay::Help),
             }
         }
-        (Search, _) => s.overlay = Some(Overlay::Search),
+        (Search, _) => s.open_search(tx),
         (ZoomIn, _) => s.zoom(1),
         (ZoomOut, _) => s.zoom(-1),
         (ZoomReset, _) => s.zoom(0),
@@ -649,6 +684,7 @@ fn run(s: &mut State, cmd: Cmd, tx: &mut Tx) {
         (_, Some(Section::Leave)) => s.leave_key(cmd, tx),
         (_, Some(Section::CompOffs)) => s.comp_off_key(cmd, tx),
         (_, Some(Section::Monthly)) => s.monthly_key(cmd, tx),
+        (_, Some(Section::Dashboard)) => s.dashboard_key(cmd, tx),
         _ => {}
     }
 }
@@ -671,18 +707,12 @@ fn escape(s: &mut State) {
     }
 }
 
-/// The overlays: `?` help and the Ctrl+K search placeholder.
+/// The overlays: `?` help and the Ctrl+K search.
 pub fn overlay(s: &State, k: &Kit, layer: &mut Vec<El>) {
     let close = |s: &mut State| s.overlay = None;
     match s.overlay {
         None => {}
-        Some(Overlay::Search) => Dialog::new("search", "Search")
-            .description("Searching employees and agencies arrives in a later release.")
-            .width(400.0)
-            .fit()
-            .open(true)
-            .on_close(close)
-            .build(k, layer),
+        Some(Overlay::Search) => crate::search::overlay(s, k, layer),
         Some(Overlay::Help) => {
             let mut list = col().key("help-list").w_full().px(16.0).pb(16.0).gap(4.0);
             let mut scope = None;
@@ -691,7 +721,15 @@ pub fn overlay(s: &State, k: &Kit, layer: &mut Vec<El>) {
                 Route::Shell(Section::Leave) => OPENING,
                 _ => &[],
             };
-            let all = screen_bindings(s).into_iter().chain(DIALOG).chain(import);
+            let search = match s.route {
+                Route::Shell(_) => SEARCH,
+                _ => &[],
+            };
+            let all = screen_bindings(s)
+                .into_iter()
+                .chain(DIALOG)
+                .chain(import)
+                .chain(search);
             for (i, b) in all.enumerate() {
                 if scope != Some(b.scope) {
                     scope = Some(b.scope);
@@ -748,7 +786,7 @@ pub(crate) mod tests {
     const TABLES: &[&[Binding]] = &[
         GLOBAL, ZOOM, SHELL, LIST, FILTER, GRID, DIALOG, OVERLAY, FIRST_RUN, IMPORTED, FORMS,
         AGENCIES, EMPLOYEES, IMPORT, OPENING, PICKER, HOLIDAYS, FLAGS, ATTENDANCE, LEAVE,
-        COMP_OFFS, MONTHLY,
+        COMP_OFFS, MONTHLY, SEARCH, DASHBOARD,
     ];
 
     /// No key (or sequence) in `set` is another's, or the start of another's.

@@ -1,0 +1,249 @@
+//! Ctrl+K: fuzzy search over the screens, employees and agencies, and the jumps it (and the
+//! dashboard) makes to a screen with a record selected. The matching lives in core.
+
+use rune::{Align, El, TextEdit, Tx, col};
+use rune_kit::{Cell, Dialog, Kit, TableState, TextInput};
+use worksy_core::{HitKind, fuzzy_score};
+
+use crate::keymap::{Cmd, Cursor, Overlay};
+use crate::ui::{Section, State, muted};
+use crate::widgets::{DataTable, Toast, row_button_tx};
+
+/// Where a jump lands: a screen, with the record selected and, for the dashboard's rows, its
+/// form or detail open.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Jump {
+    Screen(Section),
+    Employee(i64),
+    Agency(i64),
+    /// Today's attendance form for the employee.
+    Mark(i64),
+    /// The flag's review form.
+    Flag(i64),
+    /// The employee's leave ledger.
+    Leave(i64),
+    /// The employee's comp-off history.
+    CompOff(i64),
+}
+
+/// A search result row.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Found {
+    pub jump: Jump,
+    pub name: String,
+    pub kind: &'static str,
+    pub detail: String,
+}
+
+#[derive(Default)]
+pub struct Search {
+    pub query: TextEdit,
+    pub found: Vec<Found>,
+    pub cursor: Cursor,
+    pub table: TableState,
+}
+
+impl State {
+    pub fn open_search(&mut self, tx: &mut Tx) {
+        self.search = Search::default();
+        self.update_search();
+        self.overlay = Some(Overlay::Search);
+        tx.focus("search-query", true);
+    }
+
+    /// Re-runs the search for the typed query: matching screens first, then records.
+    pub fn update_search(&mut self) {
+        let q = self.search.query.text.clone();
+        let mut screens: Vec<_> = Section::ALL
+            .into_iter()
+            .filter_map(|s| {
+                let score = if q.trim().is_empty() {
+                    Some(0)
+                } else {
+                    fuzzy_score(&q, s.title())
+                };
+                score.map(|n| (n, s))
+            })
+            .collect();
+        screens.sort_by_key(|&(n, _)| n);
+        let mut found: Vec<Found> = screens
+            .into_iter()
+            .map(|(_, s)| Found {
+                jump: Jump::Screen(s),
+                name: s.title().into(),
+                kind: "Screen",
+                detail: String::new(),
+            })
+            .collect();
+        match self.db().search(&q) {
+            Ok(hits) => found.extend(hits.into_iter().map(|h| Found {
+                jump: match h.kind {
+                    HitKind::Employee => Jump::Employee(h.id),
+                    HitKind::Agency => Jump::Agency(h.id),
+                },
+                name: h.name,
+                kind: match h.kind {
+                    HitKind::Employee => "Employee",
+                    HitKind::Agency => "Agency",
+                },
+                detail: h.detail,
+            })),
+            Err(e) => self.toast = Some(Toast::error(e.to_string())),
+        }
+        self.search.found = found;
+        self.search.cursor = Cursor::default();
+    }
+
+    /// Opens the selected result.
+    pub fn open_found(&mut self, tx: &mut Tx) {
+        if let Some(f) = self.search.cursor.pick(&self.search.found) {
+            let jump = f.jump;
+            self.jump(jump, tx);
+        }
+    }
+
+    /// The search overlay's keys.
+    pub fn search_key(&mut self, cmd: Cmd, tx: &mut Tx) {
+        let p = &mut self.search;
+        if p.cursor.step(cmd, p.found.len(), 1) {
+            if let Some(i) = p.cursor.pick(&p.found).map(|_| p.cursor.row) {
+                tx.scroll_into_view_in("search-table", format!("found-{i}"));
+            }
+            return;
+        }
+        match cmd {
+            Cmd::Open => self.open_found(tx),
+            Cmd::Filter => tx.focus("search-query", true),
+            _ => {}
+        }
+    }
+
+    /// Goes to the jump's screen and selects its record, closing the search.
+    pub fn jump(&mut self, to: Jump, tx: &mut Tx) {
+        self.overlay = None;
+        tx.blur();
+        fn select<T>(cursor: &mut Cursor, list: &[T], is: impl Fn(&T) -> bool) -> bool {
+            list.iter().position(is).map(|i| cursor.row = i).is_some()
+        }
+        match to {
+            Jump::Screen(s) => self.go(s),
+            Jump::Employee(id) => {
+                let p = &mut self.employees;
+                (p.agency, p.cursor) = (None, Cursor::default());
+                p.query.clear();
+                self.go(Section::Employees);
+                let p = &mut self.employees;
+                if select(&mut p.cursor, &p.list, |e| e.employee.id == id) {
+                    tx.scroll_into_view_in("employee-table", format!("employee-{id}"));
+                }
+            }
+            Jump::Agency(id) => {
+                self.agencies.query.clear();
+                self.go(Section::Agencies);
+                let p = &mut self.agencies;
+                if select(&mut p.cursor, &p.agencies, |a| a.id == id) {
+                    tx.scroll_into_view_in("agency-table", format!("agency-{id}"));
+                }
+            }
+            Jump::Mark(id) => {
+                self.attendance.date = self.db().today();
+                self.attendance.query.clear();
+                self.go(Section::Attendance);
+                let p = &mut self.attendance;
+                if select(&mut p.cursor, &p.list, |r| r.employee_id == id) {
+                    tx.scroll_into_view_in("attendance-table", format!("att-{id}"));
+                    self.attendance_key(Cmd::Open, tx);
+                }
+            }
+            Jump::Flag(id) => {
+                self.flags.filter = None;
+                self.go(Section::Flags);
+                let p = &mut self.flags;
+                if select(&mut p.cursor, &p.list, |f| f.flag.id == id) {
+                    tx.scroll_into_view_in("flag-table", format!("flag-{id}"));
+                    self.flag_key(Cmd::Open, tx);
+                }
+            }
+            Jump::Leave(id) => {
+                let year = self.db().today().year();
+                let p = &mut self.leave;
+                (p.year, p.agency) = (year, None);
+                p.query.clear();
+                self.go(Section::Leave);
+                let p = &mut self.leave;
+                if select(&mut p.cursor, &p.list, |b| b.employee_id == id) {
+                    tx.scroll_into_view_in("leave-table", format!("leave-{id}"));
+                    self.leave_key(Cmd::Open, tx);
+                }
+            }
+            Jump::CompOff(id) => {
+                self.comp_offs.query.clear();
+                self.go(Section::CompOffs);
+                let p = &mut self.comp_offs;
+                if select(&mut p.cursor, &p.list, |b| b.employee_id == id) {
+                    tx.scroll_into_view_in("comp-off-table", format!("co-{id}"));
+                    self.comp_off_key(Cmd::Open, tx);
+                }
+            }
+        }
+    }
+}
+
+/// The Ctrl+K dialog: the query and its results.
+pub fn overlay(s: &State, k: &Kit, layer: &mut Vec<El>) {
+    let table = DataTable::new(
+        "search-table",
+        (|s| &s.search.table, |s| &mut s.search.table),
+        |s| s.search.found.len(),
+        |_, i| format!("found-{i}"),
+    )
+    .column("name", "Name", 0.0, Align::Start)
+    .column("kind", "Type", 90.0, Align::Start)
+    .column("detail", "Agency / number", 150.0, Align::Start)
+    .cells(|s, i, col| {
+        let f = &s.search.found[i];
+        match col {
+            "name" => Cell::text(&f.name),
+            "kind" => Cell::text(f.kind).muted(),
+            _ => Cell::text(&f.detail).muted(),
+        }
+    })
+    .actions(70.0, |s, i, k| {
+        let jump = s.search.found[i].jump;
+        vec![row_button_tx(k, "go", "Go", move |s, tx| s.jump(jump, tx))]
+    })
+    .selection(s.search.cursor.row, |s, i| s.search.cursor.row = i)
+    .empty("Nothing matches. Try fewer letters.")
+    .build(s, k);
+    let body = col()
+        .key("search-body")
+        .w_full()
+        .px(16.0)
+        .pb(16.0)
+        .gap(12.0)
+        .child(
+            TextInput::new(&s.search.query)
+                .label("Search")
+                .placeholder("Employee, agency or screen")
+                .leading_icon(k.glyph.search)
+                .width(None)
+                .on_edit(|s: &mut State| &mut s.search.query)
+                .on_change(|s: &mut State, _: &mut Tx| s.update_search())
+                .on_submit(|s: &mut State, tx: &mut Tx| s.open_found(tx))
+                .build(k)
+                .key("search-query"),
+        )
+        .child(table)
+        .child(muted(
+            k,
+            "search-keys",
+            "Enter opens the selected result. Ctrl+N / Ctrl+P move; Esc leaves the field, then j / k move.",
+        ));
+    Dialog::new("search", "Search")
+        .width(560.0)
+        .fit()
+        .open(true)
+        .on_close(|s: &mut State| s.overlay = None)
+        .child(body)
+        .build(k, layer);
+}
