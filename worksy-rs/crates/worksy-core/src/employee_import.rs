@@ -245,11 +245,27 @@ fn agency_id(text: &str) -> Option<i64> {
     (n.is_finite() && n.fract() == 0.0 && n > 0.0 && n <= i64::MAX as f64).then_some(n as i64)
 }
 
-/// A workbook part's text, if it is there.
+/// Largest workbook XML part read for the image anchors. A sheet's drawing is a few KB.
+const PART_MAX_BYTES: u64 = 16 * 1024 * 1024;
+
+/// At most `max + 1` bytes of a package entry, so a compressed bomb never inflates past that.
+fn entry(zip: &mut zip::ZipArchive<Cursor<&[u8]>>, name: &str, max: u64) -> Option<Vec<u8>> {
+    let mut bytes = Vec::new();
+    zip.by_name(name)
+        .ok()?
+        .take(max + 1)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    Some(bytes)
+}
+
+/// A workbook part's text, if it is there and not over [`PART_MAX_BYTES`].
 fn part(zip: &mut zip::ZipArchive<Cursor<&[u8]>>, name: &str) -> Option<String> {
-    let mut s = String::new();
-    zip.by_name(name).ok()?.read_to_string(&mut s).ok()?;
-    Some(s)
+    let bytes = entry(zip, name, PART_MAX_BYTES)?;
+    if bytes.len() as u64 > PART_MAX_BYTES {
+        return None;
+    }
+    String::from_utf8(bytes).ok()
 }
 
 /// The value of `name="..."` in the attributes `tag`.
@@ -358,10 +374,8 @@ fn first_sheet_pictures(bytes: &[u8]) -> Vec<Picture> {
             let Some((.., target)) = media.iter().find(|(id, ..)| *id == embed) else {
                 continue;
             };
-            let mut bytes = Vec::new();
-            if let Ok(mut f) = zip.by_name(target) {
-                let _ = f.read_to_end(&mut bytes);
-            }
+            // One byte past the limit is enough to refuse it as too big.
+            let bytes = entry(&mut zip, target, PHOTO_MAX_BYTES as u64).unwrap_or_default();
             pictures.push(Picture {
                 row,
                 col,
@@ -387,21 +401,26 @@ fn inserted_photos(
             continue;
         }
         let row = p.row + 1;
+        let not_image = "Inserted profile photos must be JPEG or PNG images.";
         let kind = match p.extension.as_str() {
             "jpeg" => "image/jpeg",
             "png" => "image/png",
             _ => {
-                photos.insert(
-                    row,
-                    Err("Inserted profile photos must be JPEG or PNG images.".into()),
-                );
+                photos.insert(row, Err(not_image.into()));
                 continue;
             }
+        };
+        // The file must be what its name says, so the stored data URL never lies.
+        let signed = match kind {
+            "image/jpeg" => p.bytes.starts_with(&[0xFF, 0xD8, 0xFF]),
+            _ => p.bytes.starts_with(b"\x89PNG\r\n\x1a\n"),
         };
         let error = if p.bytes.is_empty() {
             "Could not read the inserted profile image."
         } else if p.bytes.len() >= PHOTO_MAX_BYTES {
             "Inserted profile image must be smaller than 100 KB."
+        } else if !signed {
+            not_image
         } else if matches!(photos.get(&row), Some(Ok(_))) {
             "Insert only one profile image per employee."
         } else {
@@ -630,6 +649,24 @@ mod tests {
         for bad in ["0", "-1", "1.5", "x", "inf"] {
             assert_eq!(agency_id(bad), None, "{bad}");
         }
+    }
+
+    #[test]
+    fn package_reads_stop_past_their_cap() {
+        use std::io::Write;
+        let mut out = Cursor::new(Vec::new());
+        let mut w = zip::ZipWriter::new(&mut out);
+        w.start_file(
+            "xl/media/bomb.png",
+            zip::write::SimpleFileOptions::default(),
+        )
+        .unwrap();
+        w.write_all(&vec![0u8; 4 * PHOTO_MAX_BYTES]).unwrap();
+        w.finish().unwrap();
+        let bytes = out.into_inner();
+        let mut zip = zip::ZipArchive::new(Cursor::new(bytes.as_slice())).unwrap();
+        let read = entry(&mut zip, "xl/media/bomb.png", PHOTO_MAX_BYTES as u64).unwrap();
+        assert_eq!(read.len(), PHOTO_MAX_BYTES + 1);
     }
 
     #[test]
