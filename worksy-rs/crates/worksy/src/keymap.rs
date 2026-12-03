@@ -19,7 +19,6 @@ pub enum Scope {
     Global,
     Screen,
     List,
-    #[allow(dead_code, reason = "no grid until the monthly grid (#11)")]
     Grid,
     Dialog,
 }
@@ -46,9 +45,7 @@ pub enum Cmd {
     Escape,
     Down,
     Up,
-    #[allow(dead_code, reason = "no grid until the monthly grid (#11)")]
     Left,
-    #[allow(dead_code, reason = "no grid until the monthly grid (#11)")]
     Right,
     First,
     Last,
@@ -78,6 +75,9 @@ pub enum Cmd {
     PrevDay,
     NextDay,
     Today,
+    PrevMonth,
+    NextMonth,
+    ThisMonth,
     PickDate,
     /// Show the selected row's change history.
     History,
@@ -164,8 +164,7 @@ pub const LIST: &[Binding] = &[
 
 pub const FILTER: &[Binding] = &[bind(&["/"], "Search the list", List, Filter)];
 
-/// Grids move left and right too, on top of [`LIST`]. For the monthly grid.
-#[allow(dead_code, reason = "no grid until the monthly grid (#11)")]
+/// Grids move left and right too, on top of [`LIST`]'s moves.
 pub const GRID: &[Binding] = &[
     bind(&["h"], "Previous column", Grid, Left),
     bind(&["l"], "Next column", Grid, Right),
@@ -364,6 +363,23 @@ const ATTENDANCE: &[Binding] = &[
     ),
 ];
 
+/// The monthly grid: Enter opens the selected day in the day view. The grid is a report, so
+/// no `n` or `dd`: records are made and deleted in the day view.
+const MONTHLY: &[Binding] = &[
+    bind(
+        &["Enter"],
+        "Open the selected day in the day view",
+        List,
+        Open,
+    ),
+    bind(&["e"], "Open the selected day in the day view", List, Open),
+    bind(&["a"], "Filter by agency", Screen, AgencyFilter),
+    bind(&["H"], "Previous month", Screen, PrevMonth),
+    bind(&["L"], "Next month", Screen, NextMonth),
+    bind(&["t"], "This month", Screen, ThisMonth),
+    bind(&["D"], "Pick a month", Screen, PickDate),
+];
+
 /// The comp-off list: Enter shows history, `n` credits, `a` adjusts. Entries are never
 /// deleted (corrections are adjustments), so no `dd`.
 const COMP_OFFS: &[Binding] = &[
@@ -406,6 +422,7 @@ fn screen_keys(s: &State) -> Vec<&'static [Binding]> {
         // The ledger is an audit trail: no dd.
         Route::Shell(Section::Leave) => vec![SHELL, MOVES, FILTER, LEAVE],
         Route::Shell(Section::CompOffs) => vec![SHELL, MOVES, FILTER, COMP_OFFS],
+        Route::Shell(Section::Monthly) => vec![SHELL, MOVES, GRID, FILTER, MONTHLY],
         // Every active employee is already a row, so no `n` (LIST[6]).
         Route::Shell(Section::Attendance) => {
             vec![SHELL, &LIST[..6], &LIST[7..], FILTER, ATTENDANCE]
@@ -433,7 +450,11 @@ pub fn active(s: &State) -> Vec<&'static Binding> {
         IMPORT.iter().chain(ZOOM).collect()
     } else if s.leave.opening.is_some() {
         OPENING.iter().chain(ZOOM).collect()
-    } else if s.employees.picker.is_some() || s.attendance.popup_open() || s.leave.picker {
+    } else if s.employees.picker.is_some()
+        || s.attendance.popup_open()
+        || s.leave.picker
+        || s.monthly.popup_open()
+    {
         PICKER.iter().chain(ZOOM).collect()
     } else {
         screen_bindings(s)
@@ -627,6 +648,7 @@ fn run(s: &mut State, cmd: Cmd, tx: &mut Tx) {
         (_, Some(Section::Attendance)) => s.attendance_key(cmd, tx),
         (_, Some(Section::Leave)) => s.leave_key(cmd, tx),
         (_, Some(Section::CompOffs)) => s.comp_off_key(cmd, tx),
+        (_, Some(Section::Monthly)) => s.monthly_key(cmd, tx),
         _ => {}
     }
 }
@@ -644,6 +666,7 @@ fn escape(s: &mut State) {
         Route::Shell(Section::Attendance) => s.attendance_escape(),
         Route::Shell(Section::Leave) => s.leave_escape(),
         Route::Shell(Section::CompOffs) => s.comp_off_escape(),
+        Route::Shell(Section::Monthly) => s.monthly_escape(),
         _ => s.form_error = None,
     }
 }
@@ -725,7 +748,7 @@ pub(crate) mod tests {
     const TABLES: &[&[Binding]] = &[
         GLOBAL, ZOOM, SHELL, LIST, FILTER, GRID, DIALOG, OVERLAY, FIRST_RUN, IMPORTED, FORMS,
         AGENCIES, EMPLOYEES, IMPORT, OPENING, PICKER, HOLIDAYS, FLAGS, ATTENDANCE, LEAVE,
-        COMP_OFFS,
+        COMP_OFFS, MONTHLY,
     ];
 
     /// No key (or sequence) in `set` is another's, or the start of another's.

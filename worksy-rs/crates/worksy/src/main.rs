@@ -41,6 +41,7 @@ mod flags;
 mod holidays;
 mod keymap;
 mod leave;
+mod monthly;
 mod opening;
 mod ui;
 mod vulkan;
@@ -2459,5 +2460,180 @@ mod tests {
         // Esc closes the history.
         press(&mut rt, "Esc");
         assert_eq!(read(&mut rt, |s| s.comp_offs.employee), None);
+    }
+
+    /// Signed in on a copy of the fixture, on the monthly grid for November 2026.
+    fn monthly_state(dir: &std::path::Path) -> State {
+        let mut s = agencies_state(dir);
+        s.go(Section::Monthly);
+        s.show_month(2026, 11);
+        s
+    }
+
+    /// The grid row of the first active employee (rows are by name; some have left).
+    fn first_active(s: &State) -> usize {
+        let active: Vec<i64> = s
+            .db()
+            .employees("", None)
+            .unwrap()
+            .iter()
+            .map(|e| e.employee.id)
+            .collect();
+        s.monthly
+            .rows
+            .iter()
+            .position(|r| active.contains(&r.employee_id))
+            .unwrap()
+    }
+
+    #[test]
+    fn monthly_grid_snapshot() {
+        let tmp = tempfile::tempdir().unwrap();
+        let s = monthly_state(tmp.path());
+        // 19 active, and 4 deactivated during November (up to the day they left).
+        assert_eq!(s.monthly.rows.len(), 23);
+        assert_eq!(s.monthly.calendar.len(), 30);
+        assert_snapshot("monthly", s);
+    }
+
+    #[test]
+    fn monthly_grid_at_200_percent_snapshot() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut s = monthly_state(tmp.path());
+        s.settings.zoom = 200;
+        assert_snapshot("monthly_200", s);
+    }
+
+    /// The name column and the date header stay put while the body scrolls both ways.
+    #[test]
+    fn monthly_grid_freezes_the_header_row_and_name_columns() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut rt = runtime(monthly_state(tmp.path()));
+        rt.settle_all();
+        let at = |rt: &Runtime<State>, key: &str| {
+            rt.presented(key).unwrap_or_else(|| panic!("no {key}")).0
+        };
+        let first = read(&mut rt, |s| s.monthly.rows[0].employee_id);
+        let name = format!("emp-{first}/name");
+        let (name0, day0) = (at(&rt, &name), at(&rt, &format!("emp-{first}/d1")));
+        // Far right and down: the last day and the totals come into view.
+        for _ in 0..8 {
+            press(&mut rt, "l");
+        }
+        for _ in 0..30 {
+            press(&mut rt, "l");
+        }
+        press(&mut rt, "G");
+        rt.settle_all();
+        let last = read(&mut rt, |s| s.monthly.rows.last().unwrap().employee_id);
+        let cell = at(&rt, &format!("emp-{last}/d30"));
+        let lname = at(&rt, &format!("emp-{last}/name"));
+        assert_eq!(lname[0], name0[0], "the name column stays on the left");
+        assert!(
+            cell[0] > lname[0] + lname[2] - 0.5,
+            "the day is right of it"
+        );
+        assert!(
+            at(&rt, &format!("emp-{last}/d1"))[0] < day0[0],
+            "the days scrolled left"
+        );
+        let header = at(&rt, "monthly-table");
+        assert!(lname[1] > header[1], "rows stay under the header");
+    }
+
+    #[test]
+    fn monthly_keys_move_change_month_filter_and_open_the_day() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut rt = runtime(monthly_state(tmp.path()));
+        let month = |rt: &mut Runtime<State>| read(rt, |s| (s.monthly.year, s.monthly.month));
+        let cursor = |rt: &mut Runtime<State>| read(rt, |s| s.monthly.cursor);
+
+        press(&mut rt, "L");
+        assert_eq!(month(&mut rt), (2026, 12));
+        press(&mut rt, "H");
+        press(&mut rt, "H");
+        assert_eq!(month(&mut rt), (2026, 10));
+        press(&mut rt, "t");
+        let today = worksy_core::today();
+        assert_eq!(
+            month(&mut rt),
+            (today.year(), chrono::Datelike::month(&today.0))
+        );
+        rt.update(|s, _| s.show_month(2026, 11));
+        rt.frame(0.1);
+
+        // h/j/k/l move between cells, gg/G between the first and last rows.
+        for key in ["j", "j", "k", "l", "l", "l", "h"] {
+            press(&mut rt, key);
+        }
+        assert_eq!(cursor(&mut rt), keymap::Cursor { row: 1, col: 2 });
+        press(&mut rt, "G");
+        assert_eq!(cursor(&mut rt).row, 22);
+        press(&mut rt, "g");
+        press(&mut rt, "g");
+        assert_eq!(cursor(&mut rt).row, 0);
+
+        // a opens the agency filter; Esc closes it.
+        press(&mut rt, "a");
+        assert!(read(&mut rt, |s| s.monthly.picker));
+        press(&mut rt, "Esc");
+        assert!(!read(&mut rt, |s| s.monthly.picker));
+        let agency = read(&mut rt, |s| s.monthly.rows[0].agency_id);
+        rt.update(|s, _| s.filter_month(Some(agency)));
+        rt.frame(0.2);
+        assert!(read(&mut rt, |s| s
+            .monthly
+            .rows
+            .iter()
+            .all(|r| r.agency_id == agency)));
+
+        // D opens the month picker; Esc closes it.
+        press(&mut rt, "D");
+        assert!(read(&mut rt, |s| s.monthly.calendar_picker.open));
+        press(&mut rt, "Esc");
+        assert!(!read(&mut rt, |s| s.monthly.calendar_picker.open));
+
+        // Enter opens the 11th in the day view, with the edit form for that employee.
+        rt.update(|s, _| s.filter_month(None));
+        rt.frame(0.3);
+        let row = read(&mut rt, first_active);
+        for _ in 0..row {
+            press(&mut rt, "j");
+        }
+        for _ in 0..8 {
+            press(&mut rt, "l");
+        }
+        let id = read(&mut rt, |s| s.monthly.rows[row].employee_id);
+        press(&mut rt, "Enter");
+        rt.update(|s, _| {
+            assert_eq!(s.route, Route::Shell(Section::Attendance));
+            assert_eq!(s.attendance.date.to_string(), "2026-11-11");
+            assert_eq!(s.attendance.form, Some(id));
+        });
+    }
+
+    /// Changing a day in the day view shows in the grid's cell and totals.
+    #[test]
+    fn a_day_marked_in_the_day_view_shows_in_the_grid() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut s = monthly_state(tmp.path());
+        let row = first_active(&s);
+        let r = s.monthly.rows[row].clone();
+        let unmarked = r
+            .days
+            .iter()
+            .position(|d| *d == worksy_core::ReportDay::Unmarked);
+        // Mark a working day absent (or, if all are marked, the 2nd) through the day view.
+        let day = unmarked.unwrap_or(1);
+        s.open_grid_day(row, day);
+        s.attendance.status = AttendanceStatus::Absent;
+        s.save_attendance_form();
+        s.go(Section::Monthly);
+        let after = &s.monthly.rows[row];
+        assert!(matches!(
+            &after.days[day],
+            worksy_core::ReportDay::Record(rec) if rec.status == AttendanceStatus::Absent
+        ));
+        assert_eq!(after.payable_days(), after.total_days - after.count.absent);
     }
 }

@@ -52,20 +52,54 @@ pub fn status_label(s: AttendanceStatus) -> &'static str {
     }
 }
 
-/// Paid leave, HDPL, comp off and HDCO stand out from worked days; loss of pay stands out
-/// from all of them. `colors` are paid leave, HDPL, comp off, HDCO and loss of pay.
-fn status_cell(colors: [Color; 5], rec: &worksy_core::models::AttendanceRecord) -> Cell {
+/// A status's short code, as the monthly grid shows it.
+pub fn short_code(s: AttendanceStatus) -> &'static str {
+    match s {
+        AttendanceStatus::Present => "P",
+        AttendanceStatus::OnSite => "OS",
+        AttendanceStatus::HalfDay => "H",
+        AttendanceStatus::HalfDayPl => "HDPL",
+        AttendanceStatus::HalfDayCo => "HDCO",
+        AttendanceStatus::WeeklyOff => "WO",
+        AttendanceStatus::PaidLeave => "PL",
+        AttendanceStatus::CompOff => "CO",
+        AttendanceStatus::Holiday => "HO",
+        AttendanceStatus::Absent => "A",
+    }
+}
+
+/// A status's colour in the day view and the monthly grid; `None` is the plain text colour
+/// (worked days). Paid leave or comp off with loss of pay takes the loss-of-pay colour.
+pub fn status_color(k: &Kit, status: AttendanceStatus, loss_of_pay: f64) -> Option<Color> {
+    use AttendanceStatus as S;
+    let leave = worksy_core::paid_leave_days(status) + worksy_core::comp_off_days(status);
+    if leave > 0.0 && loss_of_pay > 0.0 {
+        return Some(k.c.danger.fg);
+    }
+    Some(match status {
+        S::Present | S::OnSite => return None,
+        S::PaidLeave => k.c.info.fg,
+        S::HalfDayPl => k.c.success.fg,
+        S::CompOff => k.c.warning.fg,
+        S::HalfDayCo => k.c.text_accent,
+        S::Absent => k.c.danger.fg,
+        S::HalfDay => k.c.warning.fg.mix(k.c.danger.fg, 0.5),
+        S::WeeklyOff => k.c.text_muted,
+        S::Holiday => k.c.info.fg.mix(k.c.success.fg, 0.5),
+    })
+}
+
+fn status_cell(k: &Kit, rec: &worksy_core::models::AttendanceRecord) -> Cell {
     let label = status_label(rec.status);
     let takes = worksy_core::paid_leave_days(rec.status) + worksy_core::comp_off_days(rec.status);
-    if takes > 0.0 && rec.loss_of_pay > 0.0 {
-        return Cell::text(format!("{label} · {} LOP", rec.loss_of_pay)).color(colors[4]);
-    }
-    match rec.status {
-        AttendanceStatus::PaidLeave => Cell::text(label).color(colors[0]),
-        AttendanceStatus::HalfDayPl => Cell::text(label).color(colors[1]),
-        AttendanceStatus::CompOff => Cell::text(label).color(colors[2]),
-        AttendanceStatus::HalfDayCo => Cell::text(label).color(colors[3]),
-        _ => Cell::text(label),
+    let cell = if takes > 0.0 && rec.loss_of_pay > 0.0 {
+        Cell::text(format!("{label} · {} LOP", rec.loss_of_pay))
+    } else {
+        Cell::text(label)
+    };
+    match status_color(k, rec.status, rec.loss_of_pay) {
+        Some(c) => cell.color(c),
+        None => cell,
     }
 }
 
@@ -527,13 +561,7 @@ fn form_panel(s: &State, k: &Kit, employee_id: i64, layer: &mut Vec<El>) -> El {
 
 fn table(s: &State, k: &Kit) -> El {
     let p = &s.attendance;
-    let colors = [
-        k.c.info.fg,
-        k.c.success.fg,
-        k.c.warning.fg,
-        k.c.text_accent,
-        k.c.danger.fg,
-    ];
+    let kit = k.clone();
     DataTable::new(
         "attendance-table",
         (|s| &s.attendance.table, |s| &mut s.attendance.table),
@@ -552,7 +580,7 @@ fn table(s: &State, k: &Kit) -> El {
         match (col, rec) {
             ("name", _) => Cell::text(&r.name),
             ("agency", _) => Cell::text(&r.agency_name),
-            ("status", Some(rec)) => status_cell(colors, rec),
+            ("status", Some(rec)) => status_cell(&kit, rec),
             ("status", None) => Cell::text(default_label(&p.default)).muted(),
             ("type", Some(rec)) => Cell::text(rec.attendance_type.map_or("", type_label)),
             ("remarks", Some(rec)) => Cell::text(rec.remarks.clone().unwrap_or_default()),
