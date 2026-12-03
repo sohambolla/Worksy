@@ -190,6 +190,12 @@ pub fn photo_from_file(bytes: &[u8]) -> Result<String> {
     Ok(format!("data:image/{kind};base64,{}", BASE64.encode(bytes)))
 }
 
+/// The first password's hash: the phone number.
+pub(crate) fn password_hash(phone: &str) -> Result<String> {
+    bcrypt::hash(phone.trim(), crate::auth::BCRYPT_COST)
+        .map_err(|e| Error::Refused(format!("cannot hash the password: {e}")))
+}
+
 /// The old rule: the name's words run together in lower case (`Soham Bolla` → `sohambolla`).
 fn base_username(full_name: &str) -> String {
     full_name
@@ -318,35 +324,43 @@ impl Db {
     /// login (password = phone, to be changed), all in one transaction.
     pub fn create_employee(&self, input: &EmployeeInput) -> Result<CreatedEmployee> {
         input.check()?;
+        let hash = password_hash(&input.phone)?;
+        let tx = self.conn().unchecked_transaction()?;
+        let created = self.insert_employee(input, &hash)?;
+        tx.commit()?;
+        Ok(created)
+    }
+
+    /// The old `createEmployee` after its input checks, without its own transaction: email
+    /// free, then the agency, then the photo. The caller commits or rolls back.
+    pub(crate) fn insert_employee(
+        &self,
+        input: &EmployeeInput,
+        hash: &str,
+    ) -> Result<CreatedEmployee> {
         let email = input.email.trim().to_lowercase();
         self.check_email_free(&email, None)?;
-        let photo = check_photo(&input.profile_photo)?;
         let username = self.free_username(&input.full_name)?;
-        let phone = input.phone.trim();
-        let hash = bcrypt::hash(phone, crate::auth::BCRYPT_COST)
-            .map_err(|e| Error::Refused(format!("cannot hash the password: {e}")))?;
-
-        let tx = self.conn().unchecked_transaction()?;
         let agency_id = self.employee_agency(input)?;
-        tx.execute(
+        let photo = check_photo(&input.profile_photo)?;
+        self.conn().execute(
             "INSERT INTO employees (full_name, email, phone, agency_id, date_of_joining, profile_photo) \
              VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
             params![
                 input.full_name.trim(),
                 email,
-                phone,
+                input.phone.trim(),
                 agency_id,
                 input.date_of_joining.trim(),
                 photo
             ],
         )?;
-        let id = tx.last_insert_rowid();
-        tx.execute(
+        let id = self.conn().last_insert_rowid();
+        self.conn().execute(
             "INSERT INTO users (username, password_hash, role, employee_id, must_change_password) \
              VALUES (?1, ?2, 'EMPLOYEE', ?3, 1)",
             params![username, hash, id],
         )?;
-        tx.commit()?;
         Ok(CreatedEmployee {
             employee: self.employee(id)?,
             username,

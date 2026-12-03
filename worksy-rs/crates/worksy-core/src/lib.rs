@@ -6,6 +6,7 @@ mod auth;
 mod calendar;
 mod db;
 mod employee;
+mod employee_import;
 mod flag;
 pub mod models;
 mod settings;
@@ -23,6 +24,7 @@ pub use employee::{
     CreatedEmployee, EmployeeInput, FieldError, ListedEmployee, PHOTO_MAX_BYTES, check_photo,
     photo_bytes, photo_from_file,
 };
+pub use employee_import::{ImportReport, ImportRow, employee_import_template};
 pub use flag::{FlagCounts, ListedFlag};
 pub use settings::{Settings, ZOOM_MAX, ZOOM_MIN, ZOOM_STEP, settings_file};
 

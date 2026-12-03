@@ -1,13 +1,15 @@
-//! The employees page: live search, the agency filter, the list, and the create/edit form with
-//! the agency picker and photo. The rules live in core.
+//! The employees page: live search, the agency filter, the list, the create/edit form with
+//! the agency picker and photo, and the Excel import with its template. The rules live in core.
+
+use std::path::PathBuf;
 
 use rune::{
     Align, El, FileDialogOptions, FileDialogResult, Image, ScrollSpec, SurfaceFit, TextEdit, Tx,
     col, el, row, text,
 };
-use rune_kit::{Button, ButtonVariant, Cell, Field, Kit, Select, TableState, TextInput};
+use rune_kit::{Button, ButtonVariant, Cell, Dialog, Field, Kit, Select, TableState, TextInput};
 use worksy_core::models::Agency;
-use worksy_core::{EmployeeInput, ListedEmployee};
+use worksy_core::{EmployeeInput, ImportReport, ImportRow, ListedEmployee};
 
 use crate::keymap::{Cmd, Cursor};
 use crate::ui::{Action, State, error_line, heading, muted};
@@ -15,6 +17,16 @@ use crate::widgets::{Confirm, DataTable, Toast, panel, row_button, search};
 
 /// The filter option for every agency.
 const ALL: &str = "All agencies";
+
+/// An Excel import in its dialog: the picked workbook and what importing it would do, or did.
+pub struct Importing {
+    pub file: PathBuf,
+    pub xlsx: Vec<u8>,
+    pub report: ImportReport,
+    /// Imported: `report` is what happened, not a preview.
+    pub done: bool,
+    pub cursor: Cursor,
+}
 
 /// An open drop-down.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -48,6 +60,9 @@ pub struct Page {
     pub created: Option<String>,
     pub cursor: Cursor,
     pub table: TableState,
+    /// The open import dialog.
+    pub import: Option<Importing>,
+    pub import_table: TableState,
 }
 
 impl Page {
@@ -203,8 +218,99 @@ impl State {
         }
     }
 
-    /// The employee list's keys.
+    /// Previews the picked workbook in the import dialog, or toasts why it can't be read.
+    pub(crate) fn preview_employee_import(&mut self, picked: FileDialogResult) {
+        let file = match picked {
+            Ok(Some(file)) => file,
+            Ok(None) => return,
+            Err(e) => return self.toast = Some(Toast::error(e.to_string())),
+        };
+        let previewed = std::fs::read(&file)
+            .map_err(|e| format!("Cannot read {}: {e}", file.display()))
+            .and_then(|xlsx| {
+                let report = self
+                    .db()
+                    .preview_employee_import(&xlsx)
+                    .map_err(|e| e.to_string())?;
+                Ok((xlsx, report))
+            });
+        match previewed {
+            Ok((xlsx, report)) => {
+                self.employees.import_table = TableState::default();
+                self.employees.import = Some(Importing {
+                    file,
+                    xlsx,
+                    report,
+                    done: false,
+                    cursor: Cursor::default(),
+                });
+            }
+            Err(e) => self.toast = Some(Toast::error(e)),
+        }
+    }
+
+    /// Imports the previewed workbook; the dialog then shows what happened to each row. Once
+    /// done, closes the dialog.
+    pub fn finish_employee_import(&mut self) {
+        let Some(mut imp) = self.employees.import.take() else {
+            return;
+        };
+        if imp.done {
+            return;
+        }
+        match self.db().import_employees(&imp.xlsx) {
+            Ok(report) => {
+                let (ok, skipped) = (report.created(), report.errors().len());
+                self.toast = Some(Toast::info(match skipped {
+                    0 => format!("Imported {ok} employee(s)"),
+                    _ => format!("Imported {ok} employee(s); {skipped} row(s) skipped"),
+                }));
+                imp.report = report;
+                imp.done = true;
+                self.employees.import = Some(imp);
+                self.load_employees();
+            }
+            Err(e) => {
+                self.toast = Some(Toast::error(e.to_string()));
+                self.employees.import = Some(imp);
+            }
+        }
+    }
+
+    pub fn close_employee_import(&mut self) {
+        self.employees.import = None;
+    }
+
+    /// Writes the import template where the save dialog says.
+    fn save_import_template(&mut self, picked: FileDialogResult) {
+        let path = match picked {
+            Ok(Some(path)) => path,
+            Ok(None) => return,
+            Err(e) => return self.toast = Some(Toast::error(e.to_string())),
+        };
+        let saved = worksy_core::employee_import_template()
+            .map_err(|e| e.to_string())
+            .and_then(|x| {
+                std::fs::write(&path, x)
+                    .map_err(|e| format!("Cannot write {}: {e}", path.display()))
+            });
+        self.toast = Some(match saved {
+            Ok(()) => Toast::info(format!("Template saved to {}", path.display())),
+            Err(e) => Toast::error(e),
+        });
+    }
+
+    /// The employee list's keys, or the import dialog's while it is open.
     pub fn employee_key(&mut self, cmd: Cmd, tx: &mut Tx) {
+        if let Some(imp) = &mut self.employees.import {
+            let rows = &imp.report.rows;
+            if imp.cursor.step(cmd, rows.len(), 1)
+                && let Some(r) = imp.cursor.pick(rows)
+            {
+                tx.scroll_into_view_in("import-table", format!("import-row-{}", r.row));
+            }
+            return;
+        }
         let p = &mut self.employees;
         if p.cursor.step(cmd, p.list.len(), 1) {
             if let Some(e) = p.cursor.pick(&p.list) {
@@ -222,6 +328,8 @@ impl State {
                 self.open_employee_form(None);
                 return tx.focus("employee-name", true);
             }
+            Cmd::ImportEmployees => return pick_import(tx),
+            Cmd::ImportTemplate => return save_template(tx),
             _ => {}
         }
         let Some(e) = p.cursor.pick(&p.list).cloned() else {
@@ -237,8 +345,11 @@ impl State {
         }
     }
 
-    /// Esc: closes an open drop-down, else the form.
+    /// Esc: closes the import dialog, else an open drop-down, else the form.
     pub fn employee_escape(&mut self) {
+        if self.employees.import.take().is_some() {
+            return;
+        }
         if self.employees.picker.take().is_none() {
             self.close_employee_form();
         }
@@ -253,6 +364,31 @@ pub fn pick_photo(tx: &mut Tx) {
     tx.open_file(
         options.filter("JPEG, PNG or WebP image", &["jpg", "jpeg", "png", "webp"]),
         |s: &mut State, picked, _: &mut Tx| s.take_photo(picked),
+    );
+}
+
+/// Asks for a workbook with the native open dialog, then previews it.
+pub fn pick_import(tx: &mut Tx) {
+    let options = FileDialogOptions {
+        title: "Import employees from Excel".into(),
+        ..Default::default()
+    };
+    tx.open_file(
+        options.filter("Excel workbook", &["xlsx"]),
+        |s: &mut State, picked, _: &mut Tx| s.preview_employee_import(picked),
+    );
+}
+
+/// Asks where to save the import template with the native save dialog.
+pub fn save_template(tx: &mut Tx) {
+    let options = FileDialogOptions {
+        title: "Save the employee import template".into(),
+        file_name: Some("worksy-employee-import-template.xlsx".into()),
+        ..Default::default()
+    };
+    tx.save_file(
+        options.filter("Excel workbook", &["xlsx"]),
+        |s: &mut State, picked, _: &mut Tx| s.save_import_template(picked),
     );
 }
 
@@ -309,6 +445,15 @@ pub fn page(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
             State::load_employees,
         ),
         filter,
+        Button::new("Download template")
+            .variant(ButtonVariant::Ghost)
+            .on_press_tx(|_: &mut State, tx: &mut Tx| save_template(tx))
+            .build(k)
+            .key("import-template"),
+        Button::new("Import employees…")
+            .on_press_tx(|_: &mut State, tx: &mut Tx| pick_import(tx))
+            .build(k)
+            .key("import-employees"),
         Button::new("Add employee")
             .variant(ButtonVariant::Contrast)
             .on_press(|s: &mut State| s.open_employee_form(None))
@@ -335,6 +480,7 @@ pub fn page(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
     if let Some(id) = p.form {
         page = page.child(form_panel(s, k, id, layer));
     }
+    import_dialog(s, k, layer);
     page = page.child(panel(
         k,
         "employee-panel",
@@ -523,4 +669,131 @@ fn table(s: &State, k: &Kit) -> El {
     .selection(p.cursor.row, |s, i| s.employees.cursor.row = i)
     .empty(empty)
     .build(s, k)
+}
+
+/// The import dialog's table width; the dialog is this plus its padding.
+const IMPORT_TABLE_W: f32 = 928.0;
+
+/// The open import's rows, or none.
+fn import_rows(s: &State) -> &[ImportRow] {
+    s.employees
+        .import
+        .as_ref()
+        .map_or(&[], |i| i.report.rows.as_slice())
+}
+
+/// The import dialog: every non-blank row of the workbook, OK or why it is skipped, then the
+/// import itself.
+fn import_dialog(s: &State, k: &Kit, layer: &mut Vec<El>) {
+    let Some(imp) = &s.employees.import else {
+        return;
+    };
+    let (ok, skipped) = (imp.report.created(), imp.report.errors().len());
+    let file = imp.file.file_name().map_or_else(
+        || imp.file.display().to_string(),
+        |n| n.to_string_lossy().into_owned(),
+    );
+    let description = if imp.done {
+        format!(
+            "Imported {ok} employee(s) from {file}; {skipped} row(s) skipped. Each new employee \
+             signs in with the username shown here and their phone number as the first \
+             password, which they must change."
+        )
+    } else {
+        format!(
+            "{file}: {ok} row(s) ready to import, {skipped} with errors. Rows with errors are \
+             skipped; the rest are imported together."
+        )
+    };
+    let danger = k.c.danger.fg;
+    let table = DataTable::new(
+        "import-table",
+        (
+            |s| &s.employees.import_table,
+            |s| &mut s.employees.import_table,
+        ),
+        |s| import_rows(s).len(),
+        |s, i| format!("import-row-{}", import_rows(s)[i].row),
+    )
+    .column("row", "Row", 56.0, Align::End)
+    .column("name", "Name", 150.0, Align::Start)
+    .column("email", "Email", 180.0, Align::Start)
+    .column("phone", "Phone", 100.0, Align::End)
+    .column("agency", "Agency", 110.0, Align::Start)
+    .column("joined", "Joined", 96.0, Align::End)
+    .column("result", "Result", 0.0, Align::Start)
+    .cells(move |s, i, col| {
+        let r = &import_rows(s)[i];
+        let done = s.employees.import.as_ref().is_some_and(|i| i.done);
+        let input = &r.input;
+        match col {
+            "row" => Cell::text(r.row.to_string()).mono(),
+            "name" => Cell::text(&input.full_name),
+            "email" => Cell::text(&input.email),
+            "phone" => Cell::text(&input.phone).mono(),
+            "agency" => Cell::text(match input.agency_id {
+                Some(id) if input.agency_name.is_empty() => format!("ID {id}"),
+                _ => input.agency_name.clone(),
+            }),
+            "joined" => Cell::text(&input.date_of_joining).mono(),
+            _ => match &r.outcome {
+                Ok(user) if done => Cell::text(format!("Imported as {user}")),
+                Ok(user) => Cell::text(format!("OK, username {user}")),
+                Err(e) => Cell::text(e).color(danger),
+            },
+        }
+    })
+    .selection(imp.cursor.row, |s, i| {
+        if let Some(imp) = &mut s.employees.import {
+            imp.cursor.row = i;
+        }
+    })
+    .empty("The workbook has no employee rows.")
+    .build(s, k);
+    let mut buttons = row()
+        .key("import-actions")
+        .w_full()
+        .gap(8.0)
+        .justify_end()
+        .child(
+            Button::new(if imp.done { "Close" } else { "Cancel" })
+                .variant(ButtonVariant::Ghost)
+                .on_press(|s: &mut State| s.close_employee_import())
+                .build(k)
+                .key("import-cancel"),
+        );
+    if !imp.done && ok > 0 {
+        buttons = buttons.child(
+            Button::new(format!("Import {ok} employee(s)"))
+                .variant(ButtonVariant::Contrast)
+                .on_press(|s: &mut State| s.finish_employee_import())
+                .build(k)
+                .key("import-confirm"),
+        );
+    }
+    Dialog::new(
+        "employee-import",
+        if imp.done {
+            "Import finished"
+        } else {
+            "Import employees"
+        },
+    )
+    .description(description)
+    .width(IMPORT_TABLE_W + 32.0)
+    .fit()
+    .open(true)
+    .close_button(false)
+    .on_close(|s: &mut State| s.close_employee_import())
+    .child(
+        col()
+            .key("import-body")
+            .w_full()
+            .px(16.0)
+            .pb(16.0)
+            .gap(12.0)
+            .child(col().key("import-table-box").w(IMPORT_TABLE_W).child(table))
+            .child(buttons),
+    )
+    .build(k, layer);
 }

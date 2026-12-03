@@ -368,6 +368,7 @@ impl State {
         }
         if section == Section::Employees {
             self.close_employee_form();
+            self.close_employee_import();
             self.load_employees();
         }
         if section == Section::Flags {

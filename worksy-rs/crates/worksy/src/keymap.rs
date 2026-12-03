@@ -68,6 +68,8 @@ pub enum Cmd {
     /// The next status filter chip.
     NextFilter,
     SetFlag(FlagStatus),
+    ImportEmployees,
+    ImportTemplate,
     PrevYear,
     NextYear,
     ThisYear,
@@ -212,7 +214,30 @@ const FLAGS: &[Binding] = &[
         SetFlag(FlagStatus::Resolved),
     ),
 ];
-const EMPLOYEES: &[Binding] = &[bind(&["a"], "Filter by agency", Screen, AgencyFilter)];
+const EMPLOYEES: &[Binding] = &[
+    bind(&["a"], "Filter by agency", Screen, AgencyFilter),
+    bind(
+        &["I"],
+        "Import employees from Excel",
+        Screen,
+        ImportEmployees,
+    ),
+    bind(
+        &["T"],
+        "Download the import template",
+        Screen,
+        ImportTemplate,
+    ),
+];
+/// The employee import dialog: move through its rows, import, or cancel.
+const IMPORT: &[Binding] = &[
+    bind(&["j"], "Next import row", Dialog, Down),
+    bind(&["k"], "Previous import row", Dialog, Up),
+    bind(&["g", "g"], "First import row", Dialog, First),
+    bind(&["G"], "Last import row", Dialog, Last),
+    bind(&["y"], "Import the rows marked OK", Dialog, Confirm),
+    bind(&["Esc"], "Cancel or close the import", Dialog, Escape),
+];
 /// An open drop-down takes the arrows and Enter itself.
 const PICKER: &[Binding] = &[bind(&["Esc"], "Close the list", Dialog, Escape)];
 const HOLIDAYS: &[Binding] = &[
@@ -304,6 +329,8 @@ pub fn active(s: &State) -> Vec<&'static Binding> {
         OVERLAY.iter().chain(ZOOM).collect()
     } else if s.confirm.is_some() {
         DIALOG.iter().chain(ZOOM).collect()
+    } else if s.employees.import.is_some() {
+        IMPORT.iter().chain(ZOOM).collect()
     } else if s.employees.picker.is_some() || s.attendance.popup_open() {
         PICKER.iter().chain(ZOOM).collect()
     } else {
@@ -469,6 +496,8 @@ fn run(s: &mut State, cmd: Cmd, tx: &mut Tx) {
         (Confirm, _) => {
             if let Some(c) = s.confirm.take() {
                 s.run(c.action);
+            } else if s.employees.import.is_some() {
+                s.finish_employee_import();
             }
         }
         (ImportFolder, _) => crate::ui::pick_import(tx, true),
@@ -522,7 +551,11 @@ pub fn overlay(s: &State, k: &Kit, layer: &mut Vec<El>) {
         Some(Overlay::Help) => {
             let mut list = col().key("help-list").w_full().px(16.0).pb(16.0).gap(4.0);
             let mut scope = None;
-            let all = screen_bindings(s).into_iter().chain(DIALOG);
+            let import = match s.route {
+                Route::Shell(Section::Employees) => IMPORT,
+                _ => &[],
+            };
+            let all = screen_bindings(s).into_iter().chain(DIALOG).chain(import);
             for (i, b) in all.enumerate() {
                 if scope != Some(b.scope) {
                     scope = Some(b.scope);
@@ -578,7 +611,7 @@ pub(crate) mod tests {
     /// Every table a screen can put together.
     const TABLES: &[&[Binding]] = &[
         GLOBAL, ZOOM, SHELL, LIST, FILTER, GRID, DIALOG, OVERLAY, FIRST_RUN, IMPORTED, FORMS,
-        AGENCIES, EMPLOYEES, PICKER, HOLIDAYS, FLAGS, ATTENDANCE,
+        AGENCIES, EMPLOYEES, IMPORT, PICKER, HOLIDAYS, FLAGS, ATTENDANCE,
     ];
 
     /// No key (or sequence) in `set` is another's, or the start of another's.
