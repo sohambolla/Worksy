@@ -1,5 +1,5 @@
 //! Loads every `oracle/golden/**/*.json` case and checks its shape, and replays the areas
-//! that core implements so far (`seed`, `calendar`, `employee`).
+//! that core implements so far (`seed`, `calendar`, `employee`, part of `attendance`).
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -470,4 +470,43 @@ fn employee_cases() {
         replayed += 1;
     }
     assert_eq!(replayed, 6);
+}
+
+/// `attendance/*` without paid leave. Every case marks paid leave and checks the ledger, which
+/// comes with reconciliation (#12), so only the batch check of `06` (step 1, which fails before
+/// anything is saved) replays here, with a non-leave status.
+#[test]
+fn attendance_cases_without_paid_leave() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (_, case) = load_golden()
+        .into_iter()
+        .find(|(_, c)| {
+            c.name == "06-duplicate-employee-in-batch-rejected-and-resave-not-double-deducted"
+        })
+        .unwrap();
+    let db = setup_db(&case.setup, &tmp.path().join("06.sqlite"));
+    let step = &case.steps[0];
+    let Expect::Error(want) = &step.expect else {
+        panic!("06 step 1 is a refusal")
+    };
+    let records = step.args["records"].as_array().unwrap();
+    let marks: Vec<_> = records
+        .iter()
+        .map(|r| worksy_core::Mark {
+            employee_id: r["employee_id"].as_i64().unwrap(),
+            status: worksy_core::models::AttendanceStatus::Present,
+            attendance_type: None,
+            remarks: None,
+        })
+        .collect();
+    let date = step.args["date"].as_str().unwrap().parse().unwrap();
+    let got = db.mark_attendance(date, &marks, step.args["marked_by"].as_str().unwrap());
+    assert_eq!(&got.unwrap_err().to_string(), want);
+    for table in ["attendance_records", "attendance_history"] {
+        let n: i64 = db
+            .conn()
+            .query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(n, 0, "{table}: nothing saved");
+    }
 }

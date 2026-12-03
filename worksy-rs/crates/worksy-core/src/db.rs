@@ -14,6 +14,7 @@ use crate::models::Table;
 const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0001_baseline.sql"),
     include_str!("../migrations/0002_holidays.sql"),
+    include_str!("../migrations/0003_attendance_type.sql"),
 ];
 
 /// Schema version this build writes.

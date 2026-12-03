@@ -1,6 +1,7 @@
 //! Worksy domain rules and storage. No UI.
 
 mod agency;
+mod attendance;
 mod auth;
 mod calendar;
 mod db;
@@ -10,6 +11,7 @@ pub mod models;
 mod settings;
 
 pub use agency::{AgencyInput, ListedPolicy, PolicyInput};
+pub use attendance::{Day, DayRow, Mark};
 pub use auth::{MIN_PASSWORD_LEN, Profile, Session};
 pub use calendar::{DayKind, days_in_month, is_weekly_off, next_month, nth_in_month, today};
 pub use db::{
