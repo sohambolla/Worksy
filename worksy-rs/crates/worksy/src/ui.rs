@@ -488,6 +488,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .fill(k.c.bg_base)
         .scroll_xy()
         .child(body);
+    crate::export::dialog(s, &k, &mut layer);
     widgets::confirm(s, &k, &mut layer);
     keymap::overlay(s, &k, &mut layer);
     widgets::toast(s, &k, &mut layer);

@@ -445,15 +445,16 @@ pub fn page(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
             State::load_employees,
         ),
         filter,
-        Button::new("Download template")
+        Button::new("Template")
             .variant(ButtonVariant::Ghost)
             .on_press_tx(|_: &mut State, tx: &mut Tx| save_template(tx))
             .build(k)
             .key("import-template"),
-        Button::new("Import employees…")
+        Button::new("Import…")
             .on_press_tx(|_: &mut State, tx: &mut Tx| pick_import(tx))
             .build(k)
             .key("import-employees"),
+        crate::export::button(k, "employee-export", |_| crate::export::What::Employees),
         Button::new("Add employee")
             .variant(ButtonVariant::Contrast)
             .on_press(|s: &mut State| s.open_employee_form(None))

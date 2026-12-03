@@ -31,7 +31,7 @@ pub enum Scope {
 }
 
 impl Scope {
-    fn holds(&self, e: &Employee) -> bool {
+    pub(crate) fn holds(&self, e: &Employee) -> bool {
         match self {
             Scope::All => true,
             Scope::Agencies(ids) => ids.contains(&e.agency_id),

@@ -8,6 +8,7 @@ use worksy_core::models::AttendanceStatus;
 
 use worksy_core::models::FlagStatus;
 
+use crate::export::What;
 use crate::ui::{Import, Route, Section, State, muted};
 
 /// Seconds the first key of a sequence (the `g` of `gg`) waits for the next one.
@@ -405,6 +406,9 @@ const MONTHLY: &[Binding] = &[
     bind(&["x"], "Export to Excel", Screen, Export),
 ];
 
+/// `x` on a list that exports (#21); the monthly grid has it in [`MONTHLY`].
+const EXPORTS: &[Binding] = &[bind(&["x"], "Export to Excel", Screen, Export)];
+
 /// The export dialog: move, pick rows, change the scope, search, export or cancel.
 const EXPORT: &[Binding] = &[
     bind(&["j"], "Next row", Dialog, Down),
@@ -462,11 +466,11 @@ fn screen_keys(s: &State) -> Vec<&'static [Binding]> {
         Route::Shell(Section::Profile) => vec![SHELL, FORMS],
         Route::Shell(Section::Agencies) => vec![SHELL, LIST, FILTER, AGENCIES],
         Route::Shell(Section::Calendar) => vec![SHELL, LIST, HOLIDAYS],
-        Route::Shell(Section::Employees) => vec![SHELL, LIST, FILTER, EMPLOYEES],
-        Route::Shell(Section::Flags) => vec![SHELL, MOVES, FLAGS],
+        Route::Shell(Section::Employees) => vec![SHELL, LIST, FILTER, EMPLOYEES, EXPORTS],
+        Route::Shell(Section::Flags) => vec![SHELL, MOVES, FLAGS, EXPORTS],
         // The ledger is an audit trail: no dd.
-        Route::Shell(Section::Leave) => vec![SHELL, MOVES, FILTER, LEAVE],
-        Route::Shell(Section::CompOffs) => vec![SHELL, MOVES, FILTER, COMP_OFFS],
+        Route::Shell(Section::Leave) => vec![SHELL, MOVES, FILTER, LEAVE, EXPORTS],
+        Route::Shell(Section::CompOffs) => vec![SHELL, MOVES, FILTER, COMP_OFFS, EXPORTS],
         Route::Shell(Section::Monthly) => vec![SHELL, MOVES, GRID, FILTER, MONTHLY],
         // Every active employee is already a row, so no `n` (LIST[6]).
         Route::Shell(Section::Attendance) => {
@@ -498,7 +502,7 @@ pub fn active(s: &State) -> Vec<&'static Binding> {
         IMPORT.iter().chain(ZOOM).collect()
     } else if s.leave.opening.is_some() {
         OPENING.iter().chain(ZOOM).collect()
-    } else if s.export.month.is_some() {
+    } else if s.export.what.is_some() {
         EXPORT.iter().chain(ZOOM).collect()
     } else if s.employees.picker.is_some()
         || s.attendance.popup_open()
@@ -682,7 +686,7 @@ fn run(s: &mut State, cmd: Cmd, tx: &mut Tx) {
                 s.finish_employee_import();
             } else if s.leave.opening.is_some() {
                 s.finish_opening_import();
-            } else if s.export.month.is_some() {
+            } else if s.export.what.is_some() {
                 s.start_export(tx);
             }
         }
@@ -698,7 +702,11 @@ fn run(s: &mut State, cmd: Cmd, tx: &mut Tx) {
             },
             true,
         ),
-        _ if s.export.month.is_some() => s.export_key(cmd, tx),
+        _ if s.export.what.is_some() => s.export_key(cmd, tx),
+        (Export, Some(Section::Employees)) => s.open_export(What::Employees),
+        (Export, Some(Section::Leave)) => s.open_export(What::Leave(s.leave.year)),
+        (Export, Some(Section::CompOffs)) => s.open_export(What::CompOff),
+        (Export, Some(Section::Flags)) => s.open_export(What::Flags),
         (_, Some(Section::Agencies)) => s.agency_key(cmd, tx),
         (_, Some(Section::Calendar)) => s.holiday_key(cmd, tx),
         (_, Some(Section::Employees)) => s.employee_key(cmd, tx),
@@ -717,7 +725,7 @@ fn escape(s: &mut State) {
     if s.overlay.take().is_some() || s.confirm.take().is_some() {
         return;
     }
-    if s.export.month.is_some() {
+    if s.export.what.is_some() {
         return s.close_export();
     }
     match s.route {
@@ -742,10 +750,19 @@ pub fn overlay(s: &State, k: &Kit, layer: &mut Vec<El>) {
         Some(Overlay::Help) => {
             let mut list = col().key("help-list").w_full().px(16.0).pb(16.0).gap(4.0);
             let mut scope = None;
-            let import = match s.route {
+            let import: &[Binding] = match s.route {
                 Route::Shell(Section::Employees) => IMPORT,
                 Route::Shell(Section::Leave) => OPENING,
-                Route::Shell(Section::Monthly) => EXPORT,
+                _ => &[],
+            };
+            let export = match s.route {
+                Route::Shell(
+                    Section::Monthly
+                    | Section::Employees
+                    | Section::Leave
+                    | Section::CompOffs
+                    | Section::Flags,
+                ) => EXPORT,
                 _ => &[],
             };
             let search = match s.route {
@@ -756,6 +773,7 @@ pub fn overlay(s: &State, k: &Kit, layer: &mut Vec<El>) {
                 .into_iter()
                 .chain(DIALOG)
                 .chain(import)
+                .chain(export)
                 .chain(search);
             for (i, b) in all.enumerate() {
                 if scope != Some(b.scope) {
@@ -813,7 +831,7 @@ pub(crate) mod tests {
     const TABLES: &[&[Binding]] = &[
         GLOBAL, ZOOM, SHELL, LIST, FILTER, GRID, DIALOG, OVERLAY, FIRST_RUN, IMPORTED, FORMS,
         AGENCIES, EMPLOYEES, IMPORT, OPENING, PICKER, HOLIDAYS, FLAGS, ATTENDANCE, LEAVE,
-        COMP_OFFS, MONTHLY, EXPORT, SEARCH, DASHBOARD,
+        COMP_OFFS, MONTHLY, EXPORT, EXPORTS, SEARCH, DASHBOARD,
     ];
 
     /// No key (or sequence) in `set` is another's, or the start of another's.
