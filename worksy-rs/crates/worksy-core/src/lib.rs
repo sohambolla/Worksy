@@ -9,6 +9,7 @@ mod comp_off;
 mod db;
 mod employee;
 mod employee_import;
+mod export;
 mod flag;
 mod leave;
 pub mod models;
@@ -32,6 +33,7 @@ pub use employee::{
     photo_bytes, photo_from_file,
 };
 pub use employee_import::{ImportReport, ImportRow, employee_import_template};
+pub use export::{Export, PAY_COLUMNS};
 pub use flag::{FlagCounts, ListedFlag};
 pub use leave::{DayBalance, DayCount, Period, carry_forward, comp_off_days, paid_leave_days};
 pub use opening_balance::{OPENING_MAX_ROWS, OpeningImported, OpeningPreview, OpeningRow};

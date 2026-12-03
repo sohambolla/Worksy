@@ -37,6 +37,7 @@ mod agencies;
 mod attendance;
 mod comp_offs;
 mod employees;
+mod export;
 mod flags;
 mod holidays;
 mod keymap;
@@ -2635,5 +2636,103 @@ mod tests {
             worksy_core::ReportDay::Record(rec) if rec.status == AttendanceStatus::Absent
         ));
         assert_eq!(after.payable_days(), after.total_days - after.count.absent);
+    }
+
+    #[test]
+    fn export_dialog_snapshot() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut s = monthly_state(tmp.path());
+        s.open_attendance_export();
+        assert!(s.export.unmarked > 0, "November has unmarked days");
+        assert_snapshot("export_all", s);
+    }
+
+    #[test]
+    fn export_employees_scope_snapshot() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut s = monthly_state(tmp.path());
+        s.open_attendance_export();
+        s.export.picker.set_kind(export::Kind::Employees);
+        let id = s.export.picker.employees[1].id;
+        s.export.picker.toggle(id);
+        assert_snapshot("export_employees", s);
+    }
+
+    /// x opens the export, s changes the scope, j/x pick rows, y saves through the save
+    /// dialog with the month and scope in the file name.
+    #[test]
+    fn export_by_keyboard() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut rt = runtime(monthly_state(&tmp.path().join("data")));
+        press(&mut rt, "x");
+        assert_eq!(read(&mut rt, |s| s.export.month), Some((2026, 11)));
+        rt.update(|s, _| keymap::tests::assert_no_clash("export", &keymap::active(s)));
+
+        // All employees warns about the unmarked days before anything is saved.
+        assert!(rt.find("export-unmarked").is_some());
+
+        // s twice: Employees. y with nothing picked asks for a pick.
+        press(&mut rt, "s");
+        press(&mut rt, "s");
+        assert_eq!(
+            read(&mut rt, |s| s.export.picker.kind),
+            export::Kind::Employees
+        );
+        press(&mut rt, "y");
+        assert!(rt.file_dialog().is_none());
+        assert!(rt.find("export-error").is_some());
+
+        // j x picks the 2nd employee; j x the 3rd; x again unpicks it.
+        press(&mut rt, "j");
+        press(&mut rt, "x");
+        press(&mut rt, "j");
+        press(&mut rt, "x");
+        press(&mut rt, "x");
+        let (one, name) = read(&mut rt, |s| {
+            let c = &s.export.picker.employees[1];
+            (c.id, c.name.clone())
+        });
+        assert_eq!(
+            read(&mut rt, |s| s.export.picker.scope()),
+            Some(worksy_core::Scope::Employees(vec![one]))
+        );
+
+        // y builds it and opens the save dialog with the suggested name.
+        press(&mut rt, "y");
+        let file_name = format!(
+            "attendance_2026-11_{}.xlsx",
+            name.to_lowercase().replace(' ', "-")
+        );
+        assert_eq!(
+            rt.file_dialog()
+                .map(|(kind, o)| (kind, o.file_name.clone())),
+            Some((FileDialogKind::Save, Some(file_name)))
+        );
+        let out = tmp.path().join("out.xlsx");
+        rt.resolve_file_dialog(Some(out.clone())).unwrap();
+        rt.frame(0.1);
+        let want = read(&mut rt, |s| {
+            s.db()
+                .attendance_export(2026, 11, &worksy_core::Scope::Employees(vec![one]))
+                .unwrap()
+                .xlsx
+        });
+        // The workbook's timestamp differs; its cells don't.
+        let cells = |xlsx: Vec<u8>| {
+            use calamine::Reader;
+            let mut wb = calamine::Xlsx::new(std::io::Cursor::new(xlsx)).unwrap();
+            let name = wb.sheet_names()[0].clone();
+            wb.worksheet_range(&name).unwrap()
+        };
+        let got = cells(std::fs::read(&out).unwrap());
+        assert_eq!(got.height(), 2, "the header and the one employee");
+        assert_eq!(got, cells(want));
+        assert_eq!(read(&mut rt, |s| s.export.month), None, "saving closes it");
+        assert!(toast_text(&mut rt).unwrap().starts_with("Exported to"));
+
+        // Esc cancels.
+        press(&mut rt, "x");
+        press(&mut rt, "Esc");
+        assert_eq!(read(&mut rt, |s| s.export.month), None);
     }
 }

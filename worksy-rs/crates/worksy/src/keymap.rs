@@ -87,6 +87,10 @@ pub enum Cmd {
     Mark(AttendanceStatus),
     /// Write the selected employee's missing monthly accruals.
     Initialize,
+    /// Open the screen's export dialog (#20).
+    Export,
+    /// Pick or unpick the selected row.
+    Toggle,
     ZoomIn,
     ZoomOut,
     ZoomReset,
@@ -378,6 +382,20 @@ const MONTHLY: &[Binding] = &[
     bind(&["L"], "Next month", Screen, NextMonth),
     bind(&["t"], "This month", Screen, ThisMonth),
     bind(&["D"], "Pick a month", Screen, PickDate),
+    bind(&["x"], "Export to Excel", Screen, Export),
+];
+
+/// The export dialog: move, pick rows, change the scope, search, export or cancel.
+const EXPORT: &[Binding] = &[
+    bind(&["j"], "Next row", Dialog, Down),
+    bind(&["k"], "Previous row", Dialog, Up),
+    bind(&["g", "g"], "First row", Dialog, First),
+    bind(&["G"], "Last row", Dialog, Last),
+    bind(&["x"], "Pick or unpick the selected row", Dialog, Toggle),
+    bind(&["s"], "Next scope", Dialog, NextFilter),
+    bind(&["/"], "Search the list", Dialog, Filter),
+    bind(&["y"], "Export", Dialog, Confirm),
+    bind(&["Esc"], "Cancel the export", Dialog, Escape),
 ];
 
 /// The comp-off list: Enter shows history, `n` credits, `a` adjusts. Entries are never
@@ -450,6 +468,8 @@ pub fn active(s: &State) -> Vec<&'static Binding> {
         IMPORT.iter().chain(ZOOM).collect()
     } else if s.leave.opening.is_some() {
         OPENING.iter().chain(ZOOM).collect()
+    } else if s.export.month.is_some() {
+        EXPORT.iter().chain(ZOOM).collect()
     } else if s.employees.picker.is_some()
         || s.attendance.popup_open()
         || s.leave.picker
@@ -627,6 +647,8 @@ fn run(s: &mut State, cmd: Cmd, tx: &mut Tx) {
                 s.finish_employee_import();
             } else if s.leave.opening.is_some() {
                 s.finish_opening_import();
+            } else if s.export.month.is_some() {
+                s.start_export(tx);
             }
         }
         (ImportFolder, _) => crate::ui::pick_import(tx, true),
@@ -641,6 +663,7 @@ fn run(s: &mut State, cmd: Cmd, tx: &mut Tx) {
             },
             true,
         ),
+        _ if s.export.month.is_some() => s.export_key(cmd, tx),
         (_, Some(Section::Agencies)) => s.agency_key(cmd, tx),
         (_, Some(Section::Calendar)) => s.holiday_key(cmd, tx),
         (_, Some(Section::Employees)) => s.employee_key(cmd, tx),
@@ -657,6 +680,9 @@ fn run(s: &mut State, cmd: Cmd, tx: &mut Tx) {
 fn escape(s: &mut State) {
     if s.overlay.take().is_some() || s.confirm.take().is_some() {
         return;
+    }
+    if s.export.month.is_some() {
+        return s.close_export();
     }
     match s.route {
         Route::Shell(Section::Agencies) => s.close_agency_form(),
@@ -689,6 +715,7 @@ pub fn overlay(s: &State, k: &Kit, layer: &mut Vec<El>) {
             let import = match s.route {
                 Route::Shell(Section::Employees) => IMPORT,
                 Route::Shell(Section::Leave) => OPENING,
+                Route::Shell(Section::Monthly) => EXPORT,
                 _ => &[],
             };
             let all = screen_bindings(s).into_iter().chain(DIALOG).chain(import);
@@ -748,7 +775,7 @@ pub(crate) mod tests {
     const TABLES: &[&[Binding]] = &[
         GLOBAL, ZOOM, SHELL, LIST, FILTER, GRID, DIALOG, OVERLAY, FIRST_RUN, IMPORTED, FORMS,
         AGENCIES, EMPLOYEES, IMPORT, OPENING, PICKER, HOLIDAYS, FLAGS, ATTENDANCE, LEAVE,
-        COMP_OFFS, MONTHLY,
+        COMP_OFFS, MONTHLY, EXPORT,
     ];
 
     /// No key (or sequence) in `set` is another's, or the start of another's.

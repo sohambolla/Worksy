@@ -136,6 +136,8 @@ pub struct State {
     pub leave: leave::Page,
     pub comp_offs: comp_offs::Page,
     pub monthly: monthly::Page,
+    /// The open export dialog (#20).
+    pub export: crate::export::Page,
     /// Decodes photo previews. Made in `AppSpec::setup`, so `None` until the window runs.
     pub images: Option<rune::ImageCache>,
     /// The first-run import, once started.
@@ -188,6 +190,7 @@ impl State {
             },
             comp_offs: comp_offs::Page::default(),
             monthly: monthly::Page::default(),
+            export: Default::default(),
             images: None,
             import: None,
             counts: TableState::default(),
