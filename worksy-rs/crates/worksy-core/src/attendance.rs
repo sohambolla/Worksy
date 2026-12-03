@@ -1,8 +1,8 @@
 //! Attendance by date, with the old `AttendanceService` rules
 //! (`backend/src/attendance/attendance.service.ts`): mark, change and delete records, each
 //! with its `attendance_history` row and its leave-ledger reconciliation in the same
-//! transaction. Paid leave and HDPL past the balance are loss of pay (#12). Comp off moves the
-//! comp-off ledger, so it is marked, changed and deleted only once that exists (#14).
+//! transaction. Paid leave and HDPL past the balance are loss of pay (#12), as are comp off and
+//! HDCO past the comp-off balance (#14).
 
 use std::collections::HashMap;
 
@@ -47,13 +47,6 @@ fn refused<T>(msg: impl Into<String>) -> Result<T> {
     Err(Error::Refused(msg.into()))
 }
 
-/// Comp off moves the comp-off ledger, which only its reconciliation (#14) may touch.
-fn locked(status: AttendanceStatus) -> bool {
-    status == AttendanceStatus::CompOff
-}
-
-const LEDGER_LATER: &str = "Comp off can't be marked, changed or deleted here yet";
-
 impl Db {
     /// The day view for `date`.
     pub fn attendance_by_date(&self, date: Date) -> Result<Day> {
@@ -86,8 +79,8 @@ impl Db {
     }
 
     /// Marks or changes each employee's record for `date`, all or none, writing a `MARKED`
-    /// or `UPDATED` history row for each and reconciling the paid-leave ledger (theirs from
-    /// `date` on) in the same transaction.
+    /// or `UPDATED` history row for each and reconciling the paid-leave and comp-off ledgers
+    /// (theirs from `date` on) in the same transaction.
     pub fn mark_attendance(
         &self,
         date: Date,
@@ -97,9 +90,6 @@ impl Db {
         let mut seen = std::collections::HashSet::new();
         if !marks.iter().all(|m| seen.insert(m.employee_id)) {
             return refused("Each employee can only be included once per attendance date");
-        }
-        if marks.iter().any(|m| locked(m.status)) {
-            return refused(LEDGER_LATER);
         }
         let tx = self.conn().unchecked_transaction()?;
         let mut saved = Vec::with_capacity(marks.len());
@@ -114,7 +104,6 @@ impl Db {
                 .filter(|r| !r.is_empty());
             let existing = self.record_on(m.employee_id, date)?;
             let id = match &existing {
-                Some(r) if locked(r.status) => return refused(LEDGER_LATER),
                 Some(r) => {
                     tx.execute(
                         "UPDATE attendance_records SET status = ?1, attendance_type = ?2, \
@@ -141,7 +130,7 @@ impl Db {
                 }
             };
             let record = self.select::<AttendanceRecord>("id = ?1", [id])?.remove(0);
-            let lop = self.reconcile_paid_leave(&employee, &record, Some(m.status), marked_by)?;
+            let lop = self.reconcile_leave(&employee, &record, Some(m.status), marked_by)?;
             tx.execute(
                 "UPDATE attendance_records SET loss_of_pay = ?1 WHERE id = ?2",
                 params![lop, id],
@@ -169,8 +158,8 @@ impl Db {
         Ok(saved)
     }
 
-    /// Deletes record `record_id`, keeping a `DELETED` history row, refunding its paid leave
-    /// and re-reconciling the employee's later paid leave, all in one transaction.
+    /// Deletes record `record_id`, keeping a `DELETED` history row, refunding its paid leave or
+    /// comp off and re-reconciling the employee's later days, all in one transaction.
     pub fn delete_attendance(&self, record_id: i64, changed_by: &str) -> Result<()> {
         let Some(r) = self
             .select::<AttendanceRecord>("id = ?1", [record_id])?
@@ -178,14 +167,11 @@ impl Db {
         else {
             return refused("Attendance record not found");
         };
-        if locked(r.status) {
-            return refused(LEDGER_LATER);
-        }
         let Some(employee) = self.select::<Employee>("id = ?1", [r.employee_id])?.pop() else {
             return refused("Employee not found");
         };
         let tx = self.conn().unchecked_transaction()?;
-        self.reconcile_paid_leave(&employee, &r, None, changed_by)?;
+        self.reconcile_leave(&employee, &r, None, changed_by)?;
         self.write_history(
             r.id,
             r.employee_id,
