@@ -204,3 +204,17 @@ fn balances_search_and_filter_by_agency() {
             .is_empty()
     );
 }
+
+/// Comp-off rows share the ledger table (#14) but never count toward paid leave.
+#[test]
+fn comp_off_entries_stay_out_of_paid_leave() {
+    let (_tmp, db, id) = setup();
+    let before = db.leave_balance(id, 2026).unwrap().available;
+    let ledger = db.leave_ledger(id, 2026).unwrap().len();
+    db.credit_comp_off(id, d("2026-03-02"), 2.0, "Worked Sunday", "admin")
+        .unwrap();
+    assert_eq!(db.leave_balance(id, 2026).unwrap().available, before);
+    assert_eq!(db.leave_ledger(id, 2026).unwrap().len(), ledger);
+    db.deduct_leave(id, before, d("2026-03-02"), "Taken", "admin")
+        .unwrap();
+}

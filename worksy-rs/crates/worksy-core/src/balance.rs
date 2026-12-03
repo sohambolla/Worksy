@@ -9,7 +9,7 @@ use rusqlite::params;
 
 use crate::db::{Db, Error, Result};
 use crate::leave::round_days;
-use crate::models::{Date, Employee, LeaveTransaction, LeaveTransactionType as T};
+use crate::models::{Date, Employee, LeaveTransaction, LeaveTransactionType as T, LedgerKind};
 
 fn refused<T>(msg: impl Into<String>) -> Result<T> {
     Err(Error::Refused(msg.into()))
@@ -56,7 +56,7 @@ impl Db {
             self.initialize_leaves(employee_id, year, "system")?;
         }
         let rows = self.select::<LeaveTransaction>(
-            "employee_id = ?1 AND year = ?2",
+            "employee_id = ?1 AND year = ?2 AND ledger_kind = 'PL'",
             params![employee_id, year],
         )?;
         let total = |kinds: &[T]| {
@@ -121,8 +121,10 @@ impl Db {
 
     /// `employee_id`'s ledger rows for `year`, oldest first.
     pub fn leave_ledger(&self, employee_id: i64, year: i32) -> Result<Vec<LeaveTransaction>> {
-        let mut rows: Vec<LeaveTransaction> =
-            self.select("employee_id = ?1 AND year = ?2", params![employee_id, year])?;
+        let mut rows: Vec<LeaveTransaction> = self.select(
+            "employee_id = ?1 AND year = ?2 AND ledger_kind = 'PL'",
+            params![employee_id, year],
+        )?;
         rows.sort_by_key(|t| (t.date, t.id));
         Ok(rows)
     }
@@ -154,7 +156,7 @@ impl Db {
     ) -> Result<LeaveTransaction> {
         let taken: i64 = self.conn().query_row(
             "SELECT count(*) FROM leave_transactions \
-             WHERE employee_id = ?1 AND type = 'DEDUCTION' AND date = ?2",
+             WHERE employee_id = ?1 AND type = 'DEDUCTION' AND date = ?2 AND ledger_kind = 'PL'",
             params![employee_id, date],
             |r| r.get(0),
         )?;
@@ -190,7 +192,7 @@ impl Db {
         }
         let sum: f64 = self.conn().query_row(
             "SELECT coalesce(sum(amount), 0) FROM leave_transactions \
-             WHERE employee_id = ?1 AND year = ?2 AND date <= ?3",
+             WHERE employee_id = ?1 AND year = ?2 AND date <= ?3 AND ledger_kind = 'PL'",
             params![employee_id, date.year(), date],
             |r| r.get(0),
         )?;
@@ -221,6 +223,7 @@ impl Db {
         let e = self.employee(employee_id)?;
         let tx = self.conn().unchecked_transaction()?;
         self.add_ledger(
+            LedgerKind::PaidLeave,
             employee_id,
             None,
             kind,
@@ -278,12 +281,13 @@ impl Db {
             }
             let exists: i64 = self.conn().query_row(
                 "SELECT count(*) FROM leave_transactions WHERE employee_id = ?1 \
-                 AND type = 'ACCRUAL' AND date = ?2 AND year = ?3",
+                 AND type = 'ACCRUAL' AND date = ?2 AND year = ?3 AND ledger_kind = 'PL'",
                 params![employee_id, on, year],
                 |r| r.get(0),
             )?;
             if exists == 0 {
                 self.add_ledger(
+                    LedgerKind::PaidLeave,
                     employee_id,
                     None,
                     T::Accrual,

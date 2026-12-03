@@ -5,6 +5,7 @@ mod attendance;
 mod auth;
 mod balance;
 mod calendar;
+mod comp_off;
 mod db;
 mod employee;
 mod employee_import;
@@ -18,6 +19,7 @@ pub use attendance::{Day, DayRow, Mark};
 pub use auth::{MIN_PASSWORD_LEN, Profile, Session};
 pub use balance::LeaveBalance;
 pub use calendar::{DayKind, days_in_month, is_weekly_off, next_month, nth_in_month, today};
+pub use comp_off::CompOffBalance;
 pub use db::{
     DB_FILE, Db, DoctorReport, Error, LATEST_VERSION, MigrateReport, Result, TABLES, backup,
     connect, data_dir, doctor, fingerprint, known_fingerprint, migrate, row_counts, schema_version,
@@ -29,7 +31,7 @@ pub use employee::{
 };
 pub use employee_import::{ImportReport, ImportRow, employee_import_template};
 pub use flag::{FlagCounts, ListedFlag};
-pub use leave::{DayCount, paid_leave_days};
+pub use leave::{DayCount, comp_off_days, paid_leave_days};
 pub use settings::{Settings, ZOOM_MAX, ZOOM_MIN, ZOOM_STEP, settings_file};
 
 /// The app version, shared by every Worksy crate.
