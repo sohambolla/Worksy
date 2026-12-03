@@ -12,7 +12,7 @@ mod leave;
 pub mod models;
 mod settings;
 
-pub use agency::{AgencyInput, ListedPolicy, PolicyInput};
+pub use agency::{AgencyInput, ListedPolicy, PolicyInput, carry_summary};
 pub use attendance::{Day, DayRow, Mark};
 pub use auth::{MIN_PASSWORD_LEN, Profile, Session};
 pub use calendar::{DayKind, days_in_month, is_weekly_off, next_month, nth_in_month, today};
@@ -27,7 +27,7 @@ pub use employee::{
 };
 pub use employee_import::{ImportReport, ImportRow, employee_import_template};
 pub use flag::{FlagCounts, ListedFlag};
-pub use leave::{DayCount, paid_leave_days};
+pub use leave::{DayCount, LeaveBalance, Period, carry_forward, paid_leave_days};
 pub use settings::{Settings, ZOOM_MAX, ZOOM_MIN, ZOOM_STEP, settings_file};
 
 /// The app version, shared by every Worksy crate.

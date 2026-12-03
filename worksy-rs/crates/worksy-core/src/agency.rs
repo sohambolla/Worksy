@@ -1,6 +1,7 @@
 //! Agencies and their leave policies, with the old `AgencyService` rules
 //! (`backend/src/agency/agency.service.ts` and its DTOs).
 
+use chrono::Datelike;
 use rusqlite::{OptionalExtension, params};
 
 use crate::db::{Db, Error, Result};
@@ -21,10 +22,14 @@ pub struct PolicyInput {
     pub leaves_per_month: f64,
     pub leave_year_start_month: u32,
     pub leave_year_end_month: u32,
-    /// Unused leave carries into the next leave year.
+    /// Unused leave carries into the next leave year. Needs `month_carry_forward`.
     pub carry_forward: bool,
     /// Most days carried into the next leave year; 0 is no cap.
     pub max_carry_forward: f64,
+    /// Unused leave carries into the next month; off, it lapses at month end.
+    pub month_carry_forward: bool,
+    /// Most days carried into the next month; 0 is no cap.
+    pub max_month_carry_forward: f64,
 }
 
 impl Default for PolicyInput {
@@ -36,6 +41,8 @@ impl Default for PolicyInput {
             leave_year_end_month: 12,
             carry_forward: true,
             max_carry_forward: 0.0,
+            month_carry_forward: true,
+            max_month_carry_forward: 0.0,
         }
     }
 }
@@ -48,8 +55,49 @@ impl From<&AgencyLeavePolicy> for PolicyInput {
             leave_year_end_month: p.leave_year_end_month,
             carry_forward: p.carry_forward,
             max_carry_forward: p.max_carry_forward,
+            month_carry_forward: p.month_carry_forward,
+            max_month_carry_forward: p.max_month_carry_forward,
         }
     }
+}
+
+impl PolicyInput {
+    /// The carry rules, to tell whether an edit changes them.
+    fn carry_rules(&self) -> (bool, f64, bool, f64) {
+        (
+            self.month_carry_forward,
+            self.max_month_carry_forward,
+            self.carry_forward,
+            self.max_carry_forward,
+        )
+    }
+}
+
+/// The policy's carry-forward rules in plain words, e.g. "Unused leave lapses each month."
+pub fn carry_summary(p: &PolicyInput) -> String {
+    let cap = |c: f64| {
+        if c > 0.0 {
+            format!("up to {c} day(s)")
+        } else {
+            "all of it".into()
+        }
+    };
+    if !p.month_carry_forward {
+        return "Unused leave lapses each month.".into();
+    }
+    let month = format!(
+        "Unused leave carries to the next month ({}).",
+        cap(p.max_month_carry_forward)
+    );
+    let year = if p.carry_forward {
+        format!(
+            "At leave year end it carries into the next year ({}); the rest lapses.",
+            cap(p.max_carry_forward)
+        )
+    } else {
+        "It lapses at leave year end.".into()
+    };
+    format!("{month} {year}")
 }
 
 /// A row of the all-policies list.
@@ -83,6 +131,12 @@ impl PolicyInput {
         }
         if !(self.max_carry_forward.is_finite() && self.max_carry_forward >= 0.0) {
             return refused("Max carry forward must be 0 or more");
+        }
+        if !(self.max_month_carry_forward.is_finite() && self.max_month_carry_forward >= 0.0) {
+            return refused("Max monthly carry forward must be 0 or more");
+        }
+        if self.carry_forward && !self.month_carry_forward {
+            return refused("Yearly carry forward needs monthly carry forward");
         }
         for m in [self.leave_year_start_month, self.leave_year_end_month] {
             if !(1..=12).contains(&m) {
@@ -210,21 +264,29 @@ impl Db {
         self.agency(agency_id)?;
         input.check()?;
         let tx = self.conn().unchecked_transaction()?;
+        let from = match self.active_policy(agency_id)? {
+            Some(old) => self.carry_rules_from(&old, input)?,
+            None => None,
+        };
         tx.execute(
             "UPDATE agency_leave_policies SET active = 0, updated_at = datetime('now') WHERE agency_id = ?1 AND active = 1",
             [agency_id],
         )?;
         tx.execute(
             "INSERT INTO agency_leave_policies (agency_id, leaves_per_month, paid_leave_deduction_days, \
-             allow_negative_balance, leave_year_start_month, leave_year_end_month, carry_forward, max_carry_forward) \
-             VALUES (?1, ?2, 1, 0, ?3, ?4, ?5, ?6)",
+             allow_negative_balance, leave_year_start_month, leave_year_end_month, carry_forward, max_carry_forward, \
+             month_carry_forward, max_month_carry_forward, carry_rules_from) \
+             VALUES (?1, ?2, 1, 0, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
             params![
                 agency_id,
                 input.leaves_per_month,
                 input.leave_year_start_month,
                 input.leave_year_end_month,
                 input.carry_forward,
-                input.max_carry_forward
+                input.max_carry_forward,
+                input.month_carry_forward,
+                input.max_month_carry_forward,
+                from
             ],
         )?;
         let id = tx.last_insert_rowid();
@@ -232,23 +294,48 @@ impl Db {
         self.policy(id)
     }
 
-    /// Changes a policy in place.
+    /// Where `old`'s successor with `input`'s rules starts recomputing lapses and carries.
+    /// Changed carry rules apply from this month: closed months are first brought up to date
+    /// under the old rules, then frozen.
+    fn carry_rules_from(
+        &self,
+        old: &AgencyLeavePolicy,
+        input: &PolicyInput,
+    ) -> Result<Option<crate::models::Date>> {
+        if PolicyInput::from(old).carry_rules() == input.carry_rules() {
+            return Ok(old.carry_rules_from);
+        }
+        if old.active {
+            self.close_periods(old.agency_id, old)?;
+        }
+        let today = self.today();
+        Ok(today.0.with_day(1).map(crate::models::Date))
+    }
+
+    /// Changes a policy in place. Changed carry rules apply from this month on.
     pub fn update_leave_policy(&self, id: i64, input: &PolicyInput) -> Result<AgencyLeavePolicy> {
-        self.policy(id)?;
+        let old = self.policy(id)?;
         input.check()?;
-        self.conn().execute(
+        let tx = self.conn().unchecked_transaction()?;
+        let from = self.carry_rules_from(&old, input)?;
+        tx.execute(
             "UPDATE agency_leave_policies SET leaves_per_month = ?1, paid_leave_deduction_days = 1, \
              allow_negative_balance = 0, leave_year_start_month = ?2, leave_year_end_month = ?3, \
-             carry_forward = ?4, max_carry_forward = ?5, updated_at = datetime('now') WHERE id = ?6",
+             carry_forward = ?4, max_carry_forward = ?5, month_carry_forward = ?6, \
+             max_month_carry_forward = ?7, carry_rules_from = ?8, updated_at = datetime('now') WHERE id = ?9",
             params![
                 input.leaves_per_month,
                 input.leave_year_start_month,
                 input.leave_year_end_month,
                 input.carry_forward,
                 input.max_carry_forward,
+                input.month_carry_forward,
+                input.max_month_carry_forward,
+                from,
                 id
             ],
         )?;
+        tx.commit()?;
         self.policy(id)
     }
 

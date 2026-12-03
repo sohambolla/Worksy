@@ -582,9 +582,20 @@ fn key_of(row: &Row, cols: &[&String]) -> Vec<String> {
 }
 
 /// Checks `expect_state`: records by id, history in insert order, the ledger as a multiset.
-fn assert_attendance_state(db: &worksy_core::Db, name: &str, want: &BTreeMap<String, Vec<Row>>) {
+/// Ledger rows of a type in `skip` are left out.
+fn assert_attendance_state(
+    db: &worksy_core::Db,
+    name: &str,
+    want: &BTreeMap<String, Vec<Row>>,
+    skip: &[&str],
+) {
     for (table, want) in want {
-        let got = all_rows(db, table);
+        let mut got = all_rows(db, table);
+        got.retain(|r| {
+            r.get("type")
+                .and_then(Value::as_str)
+                .is_none_or(|t| !skip.contains(&t))
+        });
         assert_eq!(got.len(), want.len(), "{name} {table} rows");
         let Some(first) = want.first() else { continue };
         let cols: Vec<&String> = first.keys().collect();
@@ -647,6 +658,8 @@ fn attendance_step(db: &worksy_core::Db, step: &Step) -> Result<Value, String> {
 ///   balance holds is deducted and the other 0.75 is loss of pay. The new result is checked.
 /// - `09` steps 2-3 are the date and month reports, superseded by US 71 and built with the
 ///   monthly report (#13); its marks (step 1) replay here.
+/// - `03` is superseded by #24 (US 102): the excess over the yearly carry cap is a `LAPSE`
+///   entry. The rest of the ledger is as captured.
 #[test]
 fn attendance_cases() {
     let tmp = tempfile::tempdir().unwrap();
@@ -680,8 +693,17 @@ fn attendance_cases() {
         }
         if superseded == Some("#12") {
             assert_superseded_08(&db);
+        } else if superseded == Some("#24") {
+            let want = case.expect_state.as_ref().unwrap();
+            assert_attendance_state(&db, &case.name, want, &["LAPSE"]);
+            let lapses = all_rows(&db, "leave_transactions")
+                .into_iter()
+                .filter(|r| r["type"] == "LAPSE")
+                .map(|r| (r["date"].clone(), r["amount"].as_f64().unwrap()))
+                .collect::<Vec<_>>();
+            assert_eq!(lapses, [("2025-12-31".into(), -9.0)], "{}", case.name);
         } else if let Some(want) = &case.expect_state {
-            assert_attendance_state(&db, &case.name, want);
+            assert_attendance_state(&db, &case.name, want, &[]);
         }
     }
 }
@@ -706,7 +728,10 @@ fn assert_superseded_08(db: &worksy_core::Db) {
                 r.employee_id, r.id
             ))
         );
-        let balance = db.paid_leave_balance(r.employee_id, r.date).unwrap();
+        let balance = db
+            .paid_leave_balance(r.employee_id, r.date)
+            .unwrap()
+            .map(|b| b.balance);
         assert_eq!(balance, Some(0.0), "the balance is used up, not negative");
     }
 }

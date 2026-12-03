@@ -1,5 +1,5 @@
-//! Rows of the 9 baseline tables, `holidays` (migration 2), `attendance_type` (migration 3) and
-//! `loss_of_pay` (migration 4),
+//! Rows of the 9 baseline tables, `holidays` (migration 2), `attendance_type` (migration 3),
+//! `loss_of_pay` (migration 4) and the month carry-forward rules (migration 5),
 //! typed so that reading a row and writing it back stores exactly what TypeORM stored (see
 //! `oracle/README.md`, TypeORM sqlite storage formats).
 
@@ -129,6 +129,8 @@ text_enum!(LeaveTransactionType {
     Adjustment = "ADJUSTMENT",
     CarryForward = "CARRY_FORWARD",
     OpeningBalance = "OPENING_BALANCE",
+    // Unused leave that did not carry forward (#24), negative, dated the period's last day.
+    Lapse = "LAPSE",
 });
 text_enum!(FlagStatus { Open = "OPEN", UnderReview = "UNDER_REVIEW", Resolved = "RESOLVED" });
 text_enum!(ApprovalStatus { Pending = "PENDING", Approved = "APPROVED", Expired = "EXPIRED" });
@@ -208,6 +210,13 @@ table!(AgencyLeavePolicy = "agency_leave_policies" {
     active: bool,
     created_at: DateTime,
     updated_at: DateTime,
+    // Month carry-forward rules (migration 5): unused leave rolls into the next month, up to
+    // the cap (0 = none). Off, it lapses at month end.
+    month_carry_forward: bool,
+    max_month_carry_forward: f64,
+    // First day of the month the carry rules last changed; lapse and carry entries before it
+    // are never recomputed.
+    carry_rules_from: Option<Date>,
 });
 
 table!(Employee = "employees" {

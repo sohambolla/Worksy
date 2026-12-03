@@ -581,6 +581,63 @@ mod tests {
         assert_snapshot("policy_edit", s);
     }
 
+    /// Month carry off hides the year rule and the summary says the leave lapses.
+    #[test]
+    fn policy_month_lapse_snapshot() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut s = agencies_state(tmp.path());
+        s.open_policy_form(&agency(&s, "Agency 3"));
+        s.agencies.month_carry_forward = false;
+        s.agencies.carry_forward = false;
+        assert_snapshot("policy_month_lapse", s);
+    }
+
+    /// p opens the policy in insert mode, Esc leaves the field, Enter saves the carry rules.
+    #[test]
+    fn policy_carry_rules_by_keyboard() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut rt = runtime(agencies_state(tmp.path()));
+        press(&mut rt, "j");
+        press(&mut rt, "p");
+        let id = read(&mut rt, |s| match &s.agencies.form {
+            Some(agencies::Form::Policy { agency_id, .. }) => *agency_id,
+            other => panic!("p opens the policy: {other:?}"),
+        });
+        assert!(rt.find("carry-summary").is_some());
+        // Insert mode: j types, the selection stays.
+        press(&mut rt, "j");
+        rt.update(|s, _| {
+            assert_eq!(s.agencies.cursor.row, 1);
+            assert!(s.agencies.leaves_per_month.text.ends_with('j'));
+        });
+        press(&mut rt, "Esc");
+        assert!(
+            read(&mut rt, |s| s.agencies.form.is_some()),
+            "Esc leaves the field first"
+        );
+        rt.update(|s, tx| {
+            s.agencies.leaves_per_month = TextEdit::new("1.5");
+            s.agencies.max_month_carry_forward = TextEdit::new("2");
+            tx.focus("leaves-per-month", true);
+        });
+        rt.frame(0.05);
+        press(&mut rt, "Enter");
+        rt.update(|s, _| {
+            assert_eq!(s.form_error, None);
+            assert_eq!(s.agencies.form, None, "saved");
+            let p = s.db().active_policy(id).unwrap().unwrap();
+            assert_eq!(
+                (p.month_carry_forward, p.max_month_carry_forward),
+                (true, 2.0)
+            );
+        });
+        press(&mut rt, "p");
+        assert_eq!(
+            read(&mut rt, |s| s.agencies.max_month_carry_forward.text.clone()),
+            "2"
+        );
+    }
+
     #[test]
     fn create_agency_then_policy_then_delete() {
         let tmp = tempfile::tempdir().unwrap();
@@ -1799,6 +1856,7 @@ mod tests {
                     .paid_leave_balance(24, "2026-11-11".parse().unwrap())
                     .unwrap()
                     .unwrap()
+                    .balance
             })
         };
         let start = balance(&mut rt);
@@ -1836,7 +1894,7 @@ mod tests {
         press(&mut rt, "e");
         rt.update(|s, _| {
             assert_eq!(s.attendance.form, Some(24));
-            assert!(s.attendance.balance.unwrap() < 0.0);
+            assert!(s.attendance.balance.unwrap().balance < 0.0);
         });
     }
 

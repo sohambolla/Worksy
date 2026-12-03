@@ -4,10 +4,10 @@
 use rune::{Align, El, ScrollSpec, TextEdit, Tx, col, row, text};
 use rune_kit::{Button, ButtonVariant, Cell, Field, Kit, Switch, TableState, TextInput};
 use worksy_core::models::{Agency, AgencyLeavePolicy};
-use worksy_core::{AgencyInput, ListedPolicy, PolicyInput};
+use worksy_core::{AgencyInput, ListedPolicy, PolicyInput, carry_summary};
 
 use crate::keymap::{Cmd, Cursor};
-use crate::ui::{Action, State, error_line, heading};
+use crate::ui::{Action, State, error_line, heading, muted};
 use crate::widgets::{Confirm, DataTable, Toast, panel, row_button, search};
 
 /// The open form, shown above the list.
@@ -36,6 +36,8 @@ pub struct Page {
     pub end_month: TextEdit,
     pub carry_forward: bool,
     pub max_carry_forward: TextEdit,
+    pub month_carry_forward: bool,
+    pub max_month_carry_forward: TextEdit,
     /// The selected agency, for the list keys.
     pub cursor: Cursor,
     pub table: TableState,
@@ -63,6 +65,11 @@ impl Page {
             leave_year_end_month: num(&self.end_month, "Leave year end month")?,
             carry_forward: self.carry_forward,
             max_carry_forward: num(&self.max_carry_forward, "Max carry forward")?,
+            month_carry_forward: self.month_carry_forward,
+            max_month_carry_forward: num(
+                &self.max_month_carry_forward,
+                "Max monthly carry forward",
+            )?,
         })
     }
 }
@@ -106,6 +113,8 @@ impl State {
         p.end_month = TextEdit::new(input.leave_year_end_month.to_string());
         p.carry_forward = input.carry_forward;
         p.max_carry_forward = TextEdit::new(input.max_carry_forward.to_string());
+        p.month_carry_forward = input.month_carry_forward;
+        p.max_month_carry_forward = TextEdit::new(input.max_month_carry_forward.to_string());
         self.form_error = None;
     }
 
@@ -250,11 +259,18 @@ fn months(p: &AgencyLeavePolicy) -> String {
     format!("{}–{}", p.leave_year_start_month, p.leave_year_end_month)
 }
 
+/// The yearly rule as before (#24 left it as is), after the month rule when it is not the
+/// default "carry all".
 fn carry(p: &AgencyLeavePolicy) -> String {
-    match (p.carry_forward, p.max_carry_forward) {
-        (false, _) => "No".into(),
+    let year = match (p.carry_forward, p.max_carry_forward) {
+        (false, _) => "No".to_owned(),
         (true, m) if m > 0.0 => format!("Up to {m} days"),
         (true, _) => "No cap".into(),
+    };
+    match (p.month_carry_forward, p.max_month_carry_forward) {
+        (false, _) => "Lapses each month".into(),
+        (true, m) if m > 0.0 => format!("Monthly up to {m} days · yearly: {year}"),
+        _ => year,
     }
 }
 
@@ -350,7 +366,6 @@ fn form_panel(s: &State, k: &Kit, form: &Form) -> El {
         ),
         Form::Policy { agency_name, .. } => (
             format!("Leave policy for {agency_name}"),
-            // New policy fields (#24's month carry) go in this list.
             vec![
                 input(
                     k,
@@ -377,21 +392,53 @@ fn form_panel(s: &State, k: &Kit, form: &Form) -> El {
                         &p.end_month,
                         |s| &mut s.agencies.end_month,
                     ))),
+                Switch::new(p.month_carry_forward)
+                    .label("Carry unused leave into the next month")
+                    .on_toggle(|s: &mut State| {
+                        let p = &mut s.agencies;
+                        p.month_carry_forward = !p.month_carry_forward;
+                        // Year carry needs month carry.
+                        p.carry_forward &= p.month_carry_forward;
+                    })
+                    .build(k)
+                    .key("month-carry-forward"),
+                input(
+                    k,
+                    "max-month-carry-forward",
+                    "Max days carried to the next month (0 = no cap)",
+                    &p.max_month_carry_forward,
+                    |s| &mut s.agencies.max_month_carry_forward,
+                ),
+            ],
+        ),
+    };
+    if matches!(form, Form::Policy { .. }) {
+        if p.month_carry_forward {
+            fields.push(
                 Switch::new(p.carry_forward)
                     .label("Carry unused leave into the next leave year")
                     .on_toggle(|s: &mut State| s.agencies.carry_forward = !s.agencies.carry_forward)
                     .build(k)
                     .key("carry-forward"),
-                input(
-                    k,
-                    "max-carry-forward",
-                    "Max carry forward days (0 = no cap)",
-                    &p.max_carry_forward,
-                    |s| &mut s.agencies.max_carry_forward,
-                ),
-            ],
-        ),
-    };
+            );
+            fields.push(input(
+                k,
+                "max-carry-forward",
+                "Max carry forward days (0 = no cap)",
+                &p.max_carry_forward,
+                |s| &mut s.agencies.max_carry_forward,
+            ));
+        } else {
+            fields.push(muted(
+                k,
+                "carry-forward-off",
+                "Yearly carry forward needs monthly carry forward.",
+            ));
+        }
+        if let Ok(input) = p.policy_input() {
+            fields.push(muted(k, "carry-summary", carry_summary(&input)));
+        }
+    }
     fields.extend(error_line(s, k));
     col()
         .key("agency-form")
