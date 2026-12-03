@@ -304,7 +304,8 @@ impl Db {
         self.today.set(date);
     }
 
-    pub(crate) fn today(&self) -> crate::models::Date {
+    /// Today, or the date pinned with [`Db::set_today`].
+    pub fn today(&self) -> crate::models::Date {
         self.today.get().unwrap_or_else(crate::calendar::today)
     }
 

@@ -69,6 +69,8 @@ pub enum Cmd {
     NextFilter,
     SetFlag(FlagStatus),
     ImportEmployees,
+    /// Pick an opening-balance workbook (#19).
+    ImportOpening,
     ImportTemplate,
     PrevYear,
     NextYear,
@@ -269,6 +271,28 @@ const LEAVE: &[Binding] = &[
         Screen,
         Initialize,
     ),
+    bind(
+        &["O"],
+        "Import opening balances from Excel",
+        Screen,
+        ImportOpening,
+    ),
+    bind(
+        &["T"],
+        "Download the opening-balance template",
+        Screen,
+        ImportTemplate,
+    ),
+];
+
+/// The opening-balance dialog: move through its rows, import, or cancel.
+const OPENING: &[Binding] = &[
+    bind(&["j"], "Next balance row", Dialog, Down),
+    bind(&["k"], "Previous balance row", Dialog, Up),
+    bind(&["g", "g"], "First balance row", Dialog, First),
+    bind(&["G"], "Last balance row", Dialog, Last),
+    bind(&["y"], "Import the balances marked OK", Dialog, Confirm),
+    bind(&["Esc"], "Cancel or close the import", Dialog, Escape),
 ];
 
 const ATTENDANCE: &[Binding] = &[
@@ -407,6 +431,8 @@ pub fn active(s: &State) -> Vec<&'static Binding> {
         DIALOG.iter().chain(ZOOM).collect()
     } else if s.employees.import.is_some() {
         IMPORT.iter().chain(ZOOM).collect()
+    } else if s.leave.opening.is_some() {
+        OPENING.iter().chain(ZOOM).collect()
     } else if s.employees.picker.is_some() || s.attendance.popup_open() || s.leave.picker {
         PICKER.iter().chain(ZOOM).collect()
     } else {
@@ -578,6 +604,8 @@ fn run(s: &mut State, cmd: Cmd, tx: &mut Tx) {
                 s.run(c.action);
             } else if s.employees.import.is_some() {
                 s.finish_employee_import();
+            } else if s.leave.opening.is_some() {
+                s.finish_opening_import();
             }
         }
         (ImportFolder, _) => crate::ui::pick_import(tx, true),
@@ -637,6 +665,7 @@ pub fn overlay(s: &State, k: &Kit, layer: &mut Vec<El>) {
             let mut scope = None;
             let import = match s.route {
                 Route::Shell(Section::Employees) => IMPORT,
+                Route::Shell(Section::Leave) => OPENING,
                 _ => &[],
             };
             let all = screen_bindings(s).into_iter().chain(DIALOG).chain(import);
@@ -695,7 +724,8 @@ pub(crate) mod tests {
     /// Every table a screen can put together.
     const TABLES: &[&[Binding]] = &[
         GLOBAL, ZOOM, SHELL, LIST, FILTER, GRID, DIALOG, OVERLAY, FIRST_RUN, IMPORTED, FORMS,
-        AGENCIES, EMPLOYEES, IMPORT, PICKER, HOLIDAYS, FLAGS, ATTENDANCE, LEAVE, COMP_OFFS,
+        AGENCIES, EMPLOYEES, IMPORT, OPENING, PICKER, HOLIDAYS, FLAGS, ATTENDANCE, LEAVE,
+        COMP_OFFS,
     ];
 
     /// No key (or sequence) in `set` is another's, or the start of another's.

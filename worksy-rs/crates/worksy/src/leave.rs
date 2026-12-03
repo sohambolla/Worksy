@@ -57,6 +57,9 @@ pub struct Page {
     pub amount: TextEdit,
     pub date: TextEdit,
     pub reason: TextEdit,
+    /// The open opening-balance import (#19).
+    pub opening: Option<crate::opening::Importing>,
+    pub opening_table: TableState,
 }
 
 impl Page {
@@ -210,8 +213,11 @@ impl State {
         }
     }
 
-    /// The balance list's keys.
+    /// The balance list's keys, or the opening-balance dialog's while it is open.
     pub fn leave_key(&mut self, cmd: Cmd, tx: &mut Tx) {
+        if self.leave.opening.is_some() {
+            return self.opening_key(cmd, tx);
+        }
         let p = &mut self.leave;
         if p.cursor.step(cmd, p.list.len(), 1) {
             if let Some(b) = p.cursor.pick(&p.list) {
@@ -229,6 +235,8 @@ impl State {
                 p.picker = true;
                 return;
             }
+            Cmd::ImportOpening => return crate::opening::pick(tx),
+            Cmd::ImportTemplate => return crate::opening::save_template(tx),
             _ => {}
         }
         let Some(id) = p.cursor.pick(&p.list).map(|b| b.employee_id) else {
@@ -249,9 +257,13 @@ impl State {
         }
     }
 
-    /// Esc: closes the drop-down, else the form, else the ledger.
+    /// Esc: closes the opening-balance dialog, else the drop-down, else the form, else the
+    /// ledger.
     pub fn leave_escape(&mut self) {
         let p = &mut self.leave;
+        if p.opening.take().is_some() {
+            return;
+        }
         if std::mem::take(&mut p.picker) {
             return;
         }
@@ -295,6 +307,7 @@ pub fn page(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         filter,
         year_bar(k, "leave-year-bar", p.year, State::show_leave_year),
     ];
+    crate::opening::dialog(s, k, layer);
     let mut page = col()
         .key("leave")
         .w_full()
@@ -304,7 +317,8 @@ pub fn page(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
             k,
             "leave-rule",
             "Balances count the year's ledger. Credits, debits and adjustments need a reason, and re-check paid leave taken after them.",
-        ));
+        ))
+        .child(crate::opening::buttons(k));
     if let (Some(id), Some(kind)) = (p.ledger, p.form) {
         page = page.child(panel(
             k,

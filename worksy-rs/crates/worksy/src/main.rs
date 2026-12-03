@@ -41,6 +41,7 @@ mod flags;
 mod holidays;
 mod keymap;
 mod leave;
+mod opening;
 mod ui;
 mod vulkan;
 mod widgets;
@@ -1966,6 +1967,156 @@ mod tests {
         s.leave.year = 2026;
         s.go(Section::Leave);
         s
+    }
+
+    /// An opening-balance workbook: two good rows, one already imported, one unknown name.
+    fn opening_xlsx(dir: &std::path::Path) -> PathBuf {
+        let mut wb = rust_xlsxwriter::Workbook::new();
+        let sheet = wb.add_worksheet().set_name("Balances").unwrap();
+        let rows = [
+            ("Employee 3", 4.25),
+            ("Employee 4", 0.0),
+            ("Employee 8", 2.0),
+            ("Nobody", 1.0),
+        ];
+        sheet.write_string(0, 0, "Full Name").unwrap();
+        sheet.write_string(0, 1, "Leave Balance (Days)").unwrap();
+        for (r, (name, days)) in (1u32..).zip(rows) {
+            sheet.write_string(r, 0, name).unwrap();
+            sheet.write_number(r, 1, days).unwrap();
+        }
+        let path = dir.join("balances.xlsx");
+        wb.save(&path).unwrap();
+        path
+    }
+
+    #[test]
+    fn opening_balance_preview_snapshot() {
+        let tmp = tempfile::tempdir().unwrap();
+        let file = opening_xlsx(tmp.path());
+        let mut s = leave_state(&tmp.path().join("data"));
+        let before = balance_of(&s, 3);
+        s.preview_opening_import(Ok(Some(file)));
+        let p = s.leave.opening.as_ref().unwrap().preview.as_ref().unwrap();
+        assert_eq!((p.valid_rows(), p.error_count()), (2, 2));
+        s.load_leave();
+        assert_eq!(balance_of(&s, 3), before, "a preview saves nothing");
+        assert_snapshot("opening_balance_preview", s);
+    }
+
+    #[test]
+    fn opening_balance_import_by_keyboard() {
+        let tmp = tempfile::tempdir().unwrap();
+        let file = opening_xlsx(tmp.path());
+        let mut rt = runtime(leave_state(&tmp.path().join("data")));
+
+        // T saves the template through the save dialog.
+        press(&mut rt, "T");
+        assert_eq!(
+            rt.file_dialog()
+                .map(|(kind, o)| (kind, o.file_name.clone())),
+            Some((
+                FileDialogKind::Save,
+                Some("worksy-opening-balance-template.xlsx".into())
+            ))
+        );
+        let template = tmp.path().join("template.xlsx");
+        rt.resolve_file_dialog(Some(template.clone())).unwrap();
+        rt.frame(0.1);
+        let want = read(&mut rt, |s| s.db().opening_balance_template().unwrap());
+        assert_eq!(std::fs::read(&template).unwrap(), want);
+
+        // O previews; j/G move; Esc cancels and nothing is written.
+        let opening =
+            |rt: &mut Runtime<State>| read(rt, |s| s.leave.opening.as_ref().map(|i| i.cursor.row));
+        press(&mut rt, "O");
+        assert_eq!(
+            rt.file_dialog().map(|(kind, _)| kind),
+            Some(FileDialogKind::Open)
+        );
+        rt.resolve_file_dialog(Some(file.clone())).unwrap();
+        rt.frame(0.1);
+        press(&mut rt, "j");
+        assert_eq!(opening(&mut rt), Some(1));
+        press(&mut rt, "G");
+        assert_eq!(opening(&mut rt), Some(3));
+        press(&mut rt, "Esc");
+        assert_eq!(opening(&mut rt), None);
+
+        // A date in the future is refused in the dialog; Enter previews again.
+        press(&mut rt, "O");
+        rt.resolve_file_dialog(Some(file)).unwrap();
+        rt.frame(0.2);
+        rt.update(|s, tx| {
+            s.leave.opening.as_mut().unwrap().as_of = TextEdit::new("2026-12-09");
+            tx.focus("opening-as-of", true);
+        });
+        rt.frame(0.3);
+        press(&mut rt, "y");
+        assert_eq!(
+            read(&mut rt, |s| s
+                .leave
+                .opening
+                .as_ref()
+                .unwrap()
+                .as_of
+                .text
+                .clone()),
+            "2026-12-09y",
+            "y types while the field has focus"
+        );
+        press(&mut rt, "Enter");
+        assert_eq!(
+            read(&mut rt, |s| s.leave.opening.as_ref().unwrap().error.clone()),
+            Some("Choose a valid balance date in YYYY-MM-DD format.".into())
+        );
+        rt.update(|s, tx| {
+            s.leave.opening.as_mut().unwrap().as_of = TextEdit::new("2026-11-30");
+            tx.focus("opening-as-of", true);
+        });
+        rt.frame(0.4);
+        press(&mut rt, "Enter");
+        assert_eq!(
+            read(&mut rt, |s| s
+                .leave
+                .opening
+                .as_ref()
+                .unwrap()
+                .preview
+                .as_ref()
+                .map(|p| p.as_of.to_string())),
+            Some("2026-11-30".into())
+        );
+        press(&mut rt, "Esc");
+        assert!(
+            read(&mut rt, |s| s.leave.opening.is_some()),
+            "the first Esc leaves the field"
+        );
+
+        // y imports the OK rows as of the previewed date; y again closes.
+        press(&mut rt, "y");
+        rt.update(|s, _| {
+            let imp = s.leave.opening.as_ref().expect("the result shows");
+            assert!(imp.done);
+            assert_eq!(
+                s.toast.as_ref().map(|t| t.text.as_str()),
+                Some("Imported 2 opening balance(s) as of 2026-11-30")
+            );
+            let on = |id| {
+                s.db()
+                    .paid_leave_balance(id, "2026-11-30".parse().unwrap())
+                    .unwrap()
+                    .unwrap()
+                    .balance
+            };
+            assert_eq!((on(3), on(4)), (4.25, 0.0));
+        });
+        assert!(
+            rt.find("opening-confirm").is_none(),
+            "nothing left to import"
+        );
+        press(&mut rt, "y");
+        assert_eq!(opening(&mut rt), None, "y closes it");
     }
 
     fn balance_of(s: &State, id: i64) -> f64 {
