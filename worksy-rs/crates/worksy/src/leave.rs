@@ -81,6 +81,7 @@ fn kind_label(t: &LeaveTransaction) -> &'static str {
         T::Adjustment => "Adjustment",
         T::CarryForward => "Carry forward",
         T::OpeningBalance => "Opening balance",
+        T::Credit => "Credit",
     }
 }
 

@@ -196,16 +196,17 @@ fn a_batch_saves_all_or_nothing() {
     assert_eq!(saved.len(), 2);
 }
 
-/// Comp off moves the comp-off ledger; until its reconciliation (#14) it is neither marked nor
-/// touched. Paid leave reconciles (#12): changing the fixture's PL day refunds it.
+/// Comp off marks (#14; with no comp-off balance it is loss of pay) and paid leave reconciles
+/// (#12): changing the fixture's PL day refunds it.
 #[test]
-fn comp_off_is_left_alone_and_paid_leave_reconciles() {
+fn comp_off_marks_and_paid_leave_reconciles() {
     use worksy_core::models::{LeaveTransaction, LeaveTransactionType};
     let (_t, db) = fixture();
     let date = d("2026-11-11");
-    let refusal = "Comp off can't be marked, changed or deleted here yet";
-    let err = db.mark_attendance(date, &[mark(3, S::CompOff)], "admin");
-    assert_eq!(err.unwrap_err().to_string(), refusal);
+    let saved = db
+        .mark_attendance(date, &[mark(3, S::CompOff)], "admin")
+        .unwrap();
+    assert_eq!((saved[0].status, saved[0].loss_of_pay), (S::CompOff, 1.0));
 
     // Employee 24's record 21 is paid leave with its -1 deduction (ledger row 309).
     db.mark_attendance(date, &[mark(24, S::Present)], "admin")
