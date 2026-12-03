@@ -2636,4 +2636,42 @@ mod tests {
         ));
         assert_eq!(after.payable_days(), after.total_days - after.count.absent);
     }
+
+    /// Unmarked days after today are blank in the grid, not highlighted as unmarked.
+    #[test]
+    fn unmarked_future_days_are_blank() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut s = monthly_state(tmp.path());
+        s.db().set_today(Some("2026-11-18".parse().unwrap()));
+        s.load_month();
+        let row = first_active(&s);
+        let id = s.monthly.rows[row].employee_id;
+        // The fixture has records up to the 30th; its unmarked days after the 18th are future.
+        let days = &s.monthly.rows[row].days;
+        let future = (18..days.len())
+            .find(|&d| days[d] == worksy_core::ReportDay::Future)
+            .expect("an unmarked day after the 18th");
+        let past = 0;
+        assert!(matches!(days[past], worksy_core::ReportDay::Calendar(_)));
+        let mut rt = runtime(s);
+        rt.settle_all();
+        let cell = |rt: &Runtime<State>, day: usize| {
+            let at = format!("emp-{id}/d{}/cell/", day + 1);
+            rt.elements()
+                .iter()
+                .find(|e| e.path.contains(&at) && e.role == "text")
+                .map(|e| e.text.clone())
+        };
+        let fill = |rt: &Runtime<State>, day: usize| {
+            let at = format!("emp-{id}/d{}/cell", day + 1);
+            rt.elements()
+                .iter()
+                .find(|e| e.path.ends_with(&at))
+                .map(|e| e.fill)
+        };
+        assert_eq!(cell(&rt, future), Some(Some(String::new())));
+        assert_eq!(fill(&rt, future).unwrap().a, 0.0, "not highlighted");
+        // A past day shows its code.
+        assert_ne!(cell(&rt, past), Some(Some(String::new())));
+    }
 }

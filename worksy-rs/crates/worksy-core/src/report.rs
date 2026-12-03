@@ -6,7 +6,8 @@
 //! A record counts through [`DayCount::of`], using the loss of pay reconciliation stored on
 //! it. A day with no record falls back to the calendar (a standard holiday, else a weekly off);
 //! a working day with no record is Absent. Days before joining, or after an inactive
-//! employee left, are not in Total.
+//! employee left, are not in Total, nor is a day after today with no record (it hasn't
+//! happened yet); a recorded future day, such as planned paid leave, counts as usual.
 //!
 //! Four queries whatever the month's length or the number of employees.
 
@@ -49,13 +50,15 @@ pub enum ReportDay {
     Calendar(DayKind),
     /// A working day with no record: Absent.
     Unmarked,
+    /// After today, with no record: counts toward nothing yet.
+    Future,
 }
 
 impl ReportDay {
     /// The day's share of the columns; `None` when it is not in Total.
     pub fn count(&self) -> Option<DayCount> {
         Some(match self {
-            ReportDay::NotEmployed => return None,
+            ReportDay::NotEmployed | ReportDay::Future => return None,
             ReportDay::Record(r) => DayCount::of(r),
             ReportDay::Calendar(DayKind::WeeklyOff) => DayCount {
                 weekly_off: 1.0,
@@ -131,6 +134,7 @@ impl Db {
         if n == 0 {
             return Err(Error::Refused(format!("No month {month} in {year}")));
         }
+        let today = self.today();
         let day = |d: u32| Date(NaiveDate::from_ymd_opt(year, month, d).expect("in the month"));
         let (first, last) = (day(1), day(n));
 
@@ -176,6 +180,7 @@ impl Db {
                         }
                         match (records.remove(&(e.id, date)), &calendar[d as usize - 1]) {
                             (Some(r), _) => ReportDay::Record(r),
+                            (None, _) if date > today => ReportDay::Future,
                             (None, DayKind::Working) => ReportDay::Unmarked,
                             (None, kind) => ReportDay::Calendar(kind.clone()),
                         }
@@ -227,6 +232,7 @@ mod tests {
         let off = ReportDay::Calendar(DayKind::WeeklyOff).count().unwrap();
         assert_eq!((off.weekly_off, off.absent), (1.0, 0.0));
         assert_eq!(ReportDay::NotEmployed.count(), None);
+        assert_eq!(ReportDay::Future.count(), None);
     }
 
     #[test]
