@@ -106,6 +106,7 @@ text_enum!(AttendanceStatus {
     HalfDay = "HALF_DAY",
     Holiday = "HOLIDAY",
     WeeklyOff = "WEEKLY_OFF",
+    CompOff = "COMP_OFF",
 });
 text_enum!(
     /// Where the day was worked (migration 3). The old desktop app had no type.

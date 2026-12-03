@@ -43,6 +43,7 @@ pub fn status_label(s: AttendanceStatus) -> &'static str {
         AttendanceStatus::HalfDay => "Half day",
         AttendanceStatus::Holiday => "Holiday",
         AttendanceStatus::WeeklyOff => "Weekly off",
+        AttendanceStatus::CompOff => "Comp off",
     }
 }
 

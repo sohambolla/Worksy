@@ -1519,7 +1519,7 @@ mod tests {
             assert_eq!(status_of(s, 24), Some(AttendanceStatus::PaidLeave));
             assert_eq!(
                 s.toast.as_ref().map(|t| t.text.as_str()),
-                Some("Paid leave can't be marked, changed or deleted here yet")
+                Some("Paid leave and comp off can't be marked, changed or deleted here yet")
             );
         });
     }

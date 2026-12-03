@@ -1,7 +1,8 @@
 //! Attendance by date, with the old `AttendanceService` rules
 //! (`backend/src/attendance/attendance.service.ts`): mark, change and delete records, each
 //! with its `attendance_history` row in the same transaction. Paid leave also moves the leave
-//! ledger, so it is marked, changed and deleted only once reconciliation exists (#12).
+//! ledger and comp off the comp-off ledger, so each is marked, changed and deleted only once its
+//! reconciliation exists (#12, #14).
 
 use std::collections::HashMap;
 
@@ -45,12 +46,15 @@ fn refused<T>(msg: impl Into<String>) -> Result<T> {
     Err(Error::Refused(msg.into()))
 }
 
-/// Statuses that move the leave ledger, which only reconciliation (#12) may touch.
+/// Statuses that move a ledger, which only reconciliation (#12, #14) may touch.
 fn moves_ledger(status: AttendanceStatus) -> bool {
-    status == AttendanceStatus::PaidLeave
+    matches!(
+        status,
+        AttendanceStatus::PaidLeave | AttendanceStatus::CompOff
+    )
 }
 
-const LEDGER_LATER: &str = "Paid leave can't be marked, changed or deleted here yet";
+const LEDGER_LATER: &str = "Paid leave and comp off can't be marked, changed or deleted here yet";
 
 impl Db {
     /// The day view for `date`.

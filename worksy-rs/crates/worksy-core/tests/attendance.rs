@@ -201,10 +201,12 @@ fn a_batch_saves_all_or_nothing() {
 fn paid_leave_is_left_alone_until_reconciliation() {
     let (_t, db) = fixture();
     let date = d("2026-11-11");
-    let refusal = "Paid leave can't be marked, changed or deleted here yet";
+    let refusal = "Paid leave and comp off can't be marked, changed or deleted here yet";
     let history = db.attendance_history(24, date).unwrap();
-    let err = db.mark_attendance(date, &[mark(3, S::PaidLeave)], "admin");
-    assert_eq!(err.unwrap_err().to_string(), refusal);
+    for status in [S::PaidLeave, S::CompOff] {
+        let err = db.mark_attendance(date, &[mark(3, status)], "admin");
+        assert_eq!(err.unwrap_err().to_string(), refusal);
+    }
     // Employee 24's record 21 is paid leave.
     let err = db.mark_attendance(date, &[mark(24, S::Present)], "admin");
     assert_eq!(err.unwrap_err().to_string(), refusal);
