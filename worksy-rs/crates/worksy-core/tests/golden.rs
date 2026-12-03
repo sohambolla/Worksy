@@ -411,8 +411,74 @@ fn state_rows(db: &worksy_core::Db, table: &str, want: &[Row]) -> Vec<Row> {
         .collect()
 }
 
-/// `employee/01`-`06` replayed through the facade. `07`-`10` are the Excel template and
-/// import, which come with #18. None is superseded.
+/// The golden `workbook` (sheets of text rows, plus images anchored by their top-left cell)
+/// as an .xlsx file.
+fn golden_xlsx(v: &Value) -> Vec<u8> {
+    use base64::Engine;
+    let mut wb = rust_xlsxwriter::Workbook::new();
+    for sheet in v["sheets"].as_array().unwrap() {
+        let name = sheet["name"].as_str().unwrap();
+        let ws = wb.add_worksheet().set_name(name).unwrap();
+        for (r, row) in (0u32..).zip(sheet["rows"].as_array().unwrap()) {
+            for (c, cell) in (0u16..).zip(row.as_array().unwrap()) {
+                let text = cell.as_str().unwrap();
+                if !text.is_empty() {
+                    ws.write_string(r, c, text).unwrap();
+                }
+            }
+        }
+        let images = v
+            .get("images")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten();
+        for img in images.filter(|i| i["sheet"] == name) {
+            assert_eq!(img["extension"], "png");
+            let bytes = match img.get("base64") {
+                Some(b) => base64::engine::general_purpose::STANDARD
+                    .decode(b.as_str().unwrap())
+                    .unwrap(),
+                // The capture inserted N zero bytes; rust_xlsxwriter needs a real image
+                // header, so this is a 1x1 PNG padded with zeros to the same N bytes.
+                None => {
+                    let mut png = base64::engine::general_purpose::STANDARD
+                        .decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/bT8AAAAASUVORK5CYII=")
+                        .unwrap();
+                    png.resize(img["zero_bytes"].as_u64().unwrap() as usize, 0);
+                    png
+                }
+            };
+            let (row, col) = (
+                img["tl"]["row"].as_u64().unwrap(),
+                img["tl"]["col"].as_u64().unwrap(),
+            );
+            let image = rust_xlsxwriter::Image::new_from_buffer(&bytes).unwrap();
+            ws.insert_image(row as u32, col as u16, &image).unwrap();
+        }
+    }
+    wb.save_to_buffer().unwrap()
+}
+
+/// An .xlsx file's sheets as the golden `workbook` shape: names and rows of text.
+fn workbook_json(xlsx: &[u8]) -> Value {
+    use calamine::Reader;
+    let mut wb = calamine::Xlsx::new(std::io::Cursor::new(xlsx)).unwrap();
+    let sheets: Vec<Value> = wb
+        .sheet_names()
+        .into_iter()
+        .map(|name| {
+            let range = wb.worksheet_range(&name).unwrap();
+            let rows: Vec<Value> = range
+                .rows()
+                .map(|r| r.iter().map(|c| Value::from(c.to_string())).collect())
+                .collect();
+            serde_json::json!({ "name": name, "rows": rows })
+        })
+        .collect();
+    serde_json::json!({ "sheets": sheets })
+}
+
+/// `employee/01`-`10` replayed through the facade. None is superseded.
 #[test]
 fn employee_cases() {
     let tmp = tempfile::tempdir().unwrap();
@@ -424,22 +490,15 @@ fn employee_cases() {
     let mut replayed = 0;
     for (_, case) in cases {
         assert!(case.superseded_by.is_none(), "{}", case.name);
-        if case
-            .steps
-            .iter()
-            .any(|s| s.call == "import_employees" || s.call == "employee_import_template")
-        {
-            continue;
-        }
         let db = setup_db(
             &case.setup,
             &tmp.path().join(format!("{}.sqlite", case.name)),
         );
         for step in &case.steps {
-            let input = employee_input(&step.args["input"]);
+            let input = || employee_input(&step.args["input"]);
             let got = match step.call.as_str() {
                 "validate_employee" => {
-                    let errors: Vec<Value> = input
+                    let errors: Vec<Value> = input()
                         .validate()
                         .into_iter()
                         .map(|e| serde_json::json!({ "field": e.field, "messages": [e.message] }))
@@ -447,8 +506,22 @@ fn employee_cases() {
                     Ok(serde_json::json!({ "errors": errors }))
                 }
                 "create_employee" => db
-                    .create_employee(&input)
+                    .create_employee(&input())
                     .map(|_| Value::from("ok"))
+                    .map_err(|e| e.to_string()),
+                "employee_import_template" => worksy_core::employee_import_template()
+                    .map(|x| workbook_json(&x))
+                    .map_err(|e| e.to_string()),
+                "import_employees" => db
+                    .import_employees(&golden_xlsx(&step.args["workbook"]))
+                    .map(|r| {
+                        let errors: Vec<Value> = r
+                            .errors()
+                            .into_iter()
+                            .map(|(row, message)| serde_json::json!({ "row": row, "message": message }))
+                            .collect();
+                        serde_json::json!({ "created": r.created(), "errors": errors })
+                    })
                     .map_err(|e| e.to_string()),
                 other => panic!("{}: unexpected call {other}", case.name),
             };
@@ -469,5 +542,5 @@ fn employee_cases() {
         }
         replayed += 1;
     }
-    assert_eq!(replayed, 6);
+    assert_eq!(replayed, 10);
 }

@@ -836,6 +836,153 @@ mod tests {
         assert_eq!(read(&mut rt, |s| s.employees.list.len()), 1);
     }
 
+    /// An import workbook: two good rows and two bad ones (missing name, unknown agency ID).
+    fn import_xlsx(dir: &std::path::Path) -> PathBuf {
+        let mut wb = rust_xlsxwriter::Workbook::new();
+        let sheet = wb.add_worksheet().set_name("Employees").unwrap();
+        let rows: [[&str; 5]; 5] = [
+            [
+                "Full Name",
+                "Email",
+                "Phone",
+                "Agency ID",
+                "Date of Joining",
+            ],
+            [
+                "Asha Rao",
+                "asha@example.com",
+                "9123456780",
+                "3",
+                "2026-11-02",
+            ],
+            ["", "nobody@example.com", "9123456781", "3", "2026-11-02"],
+            [
+                "Ravi Kumar",
+                "ravi@example.com",
+                "9123456782",
+                "999",
+                "02/11/2026",
+            ],
+            [
+                "Meera Das",
+                "meera@example.com",
+                "9123456783",
+                "4",
+                "02/11/2026",
+            ],
+        ];
+        for (r, row) in (0u32..).zip(rows) {
+            for (c, v) in (0u16..).zip(row) {
+                if !v.is_empty() {
+                    sheet.write_string(r, c, v).unwrap();
+                }
+            }
+        }
+        let path = dir.join("people.xlsx");
+        wb.save(&path).unwrap();
+        path
+    }
+
+    #[test]
+    fn employee_import_preview_snapshot() {
+        let tmp = tempfile::tempdir().unwrap();
+        let file = import_xlsx(tmp.path());
+        let mut s = employees_state(&tmp.path().join("data"));
+        s.preview_employee_import(Ok(Some(file)));
+        let imp = s.employees.import.as_ref().expect("the dialog opens");
+        assert_eq!((imp.report.created(), imp.report.errors().len()), (2, 2));
+        assert_eq!(s.employees.list.len(), 19, "a preview saves nothing");
+        assert_snapshot("employee_import_preview", s);
+    }
+
+    #[test]
+    fn employee_import_and_template_by_keyboard() {
+        let tmp = tempfile::tempdir().unwrap();
+        let file = import_xlsx(tmp.path());
+        let mut rt = runtime(employees_state(&tmp.path().join("data")));
+
+        // T saves the template through the save dialog.
+        press(&mut rt, "T");
+        assert_eq!(
+            rt.file_dialog()
+                .map(|(kind, o)| (kind, o.file_name.clone())),
+            Some((
+                FileDialogKind::Save,
+                Some("worksy-employee-import-template.xlsx".into())
+            ))
+        );
+        let template = tmp.path().join("template.xlsx");
+        rt.resolve_file_dialog(Some(template.clone())).unwrap();
+        rt.frame(0.1);
+        assert_eq!(
+            std::fs::read(&template).unwrap(),
+            worksy_core::employee_import_template().unwrap()
+        );
+
+        // I picks a workbook and previews it; j/G move, Esc cancels.
+        press(&mut rt, "I");
+        assert_eq!(
+            rt.file_dialog().map(|(kind, _)| kind),
+            Some(FileDialogKind::Open)
+        );
+        rt.resolve_file_dialog(Some(file.clone())).unwrap();
+        rt.frame(0.1);
+        press(&mut rt, "j");
+        assert_eq!(
+            read(&mut rt, |s| s
+                .employees
+                .import
+                .as_ref()
+                .map(|i| i.cursor.row)),
+            Some(1)
+        );
+        press(&mut rt, "G");
+        assert_eq!(
+            read(&mut rt, |s| s
+                .employees
+                .import
+                .as_ref()
+                .map(|i| i.cursor.row)),
+            Some(3)
+        );
+        assert_eq!(
+            read(&mut rt, |s| s.employees.cursor.row),
+            0,
+            "the list stays"
+        );
+        press(&mut rt, "Esc");
+        assert!(read(&mut rt, |s| s.employees.import.is_none()));
+        assert_eq!(read(&mut rt, |s| s.employees.list.len()), 19);
+
+        // Again, and y imports the OK rows; the dialog then shows the result.
+        press(&mut rt, "I");
+        rt.resolve_file_dialog(Some(file)).unwrap();
+        rt.frame(0.2);
+        press(&mut rt, "y");
+        rt.update(|s, _| {
+            let imp = s.employees.import.as_ref().expect("the result shows");
+            assert!(imp.done);
+            assert_eq!(
+                imp.report.errors(),
+                [(3, "Full Name is required."), (4, "Agency not found")]
+            );
+            assert_eq!(s.employees.list.len(), 21);
+            assert_eq!(
+                s.toast.as_ref().map(|t| t.text.as_str()),
+                Some("Imported 2 employee(s); 2 row(s) skipped")
+            );
+        });
+        assert!(
+            rt.find("import-confirm").is_none(),
+            "nothing left to import"
+        );
+        press(&mut rt, "y");
+        assert!(
+            read(&mut rt, |s| s.employees.import.is_none()),
+            "y closes it"
+        );
+    }
+
     /// Presses the key `name` names in the keymap (`j`, `G`, `Esc`, `Ctrl+K`) and draws a
     /// frame 50 ms later.
     fn press(rt: &mut Runtime<State>, name: &str) {
