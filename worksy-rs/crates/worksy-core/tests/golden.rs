@@ -683,6 +683,11 @@ fn attendance_cases() {
         db.set_today(Some(case.as_of.parse().unwrap()));
         let superseded = case.superseded_by.as_deref();
         for step in &case.steps {
+            if step.call == "month_summary" {
+                assert_eq!(step.superseded_by.as_deref(), Some("#15"), "{}", case.name);
+                assert_month_summary_15(&db, step);
+                continue;
+            }
             if !matches!(step.call.as_str(), "mark_attendance" | "delete_attendance") {
                 assert_eq!(superseded, Some("US 71"), "{}: {}", case.name, step.call);
                 assert_report_us_71(&db, step);
@@ -744,67 +749,85 @@ fn assert_superseded_08(db: &worksy_core::Db) {
     }
 }
 
-/// `attendance/09` steps 2-3 under US 71, through [`worksy_core::DayCount`] (the monthly
-/// report's per-day share): paid leave is its own column and no longer inside Present. The
-/// old counts are moved accordingly: new Present = old present − old paid leave + on site.
+/// `attendance/09` step 2, the date report, under US 71, through [`worksy_core::DayCount`]:
+/// paid leave is its own column and no longer inside Present. The old counts are moved
+/// accordingly: new Present = old present − old paid leave + on site.
 fn assert_report_us_71(db: &worksy_core::Db, step: &Step) {
     use worksy_core::DayCount;
-    use worksy_core::models::AttendanceRecord;
+    assert_eq!(step.call, "attendance_by_date");
     let Expect::Result(want) = &step.expect else {
         panic!("09 reports have results");
     };
-    let n = |v: &Value, k: &str| v[k].as_f64().unwrap();
-    let sum = |records: &[AttendanceRecord]| {
-        records
+    let n = |k: &str| want[k].as_f64().unwrap();
+    let date = step.args["date"].as_str().unwrap().parse().unwrap();
+    let day = db.attendance_by_date(date).unwrap();
+    let mut got = DayCount::default();
+    for r in day.rows.iter().filter_map(|r| r.record.as_ref()) {
+        got += DayCount::of(r);
+    }
+    let marked = day.rows.iter().filter(|r| r.record.is_some()).count();
+    assert_eq!(day.rows.len() as f64, n("total_employees"));
+    assert_eq!((day.rows.len() - marked) as f64, n("unmarked"));
+    assert_eq!(got.present, n("present") - n("paid_leave") + n("on_site"));
+    assert_eq!(got.paid_leave, n("paid_leave"));
+    assert_eq!(got.absent, n("absent"));
+    assert_eq!(got.half_day, n("half_day"));
+    assert_eq!(got.holiday, n("holiday"));
+}
+
+/// A report row's columns, Total to Payable, as the monthly report shows them.
+fn columns(r: &worksy_core::ReportRow) -> [f64; 9] {
+    let c = &r.count;
+    [
+        r.total_days,
+        c.present,
+        c.half_day,
+        c.weekly_off,
+        c.paid_leave,
+        c.comp_off,
+        c.holiday,
+        c.absent,
+        r.payable_days(),
+    ]
+}
+
+/// `attendance/09` step 3, the February 2026 month summary, under #15 as the monthly report.
+/// Each employee's one PL day (on Sunday the 15th: the record overrides the weekly off) is
+/// Paid Leave and payable, no longer Present. The 22 working days left unmarked are Absent and
+/// the other 5 Sundays and 2nd/4th Saturdays are Weekly Off: 28 − 22 = 6 payable.
+fn assert_month_summary_15(db: &worksy_core::Db, step: &Step) {
+    let (year, month) = (step.args["year"].as_i64(), step.args["month"].as_i64());
+    let report = db
+        .monthly_report(
+            year.unwrap() as i32,
+            month.unwrap() as u32,
+            &worksy_core::Scope::All,
+        )
+        .unwrap();
+    let Expect::Result(want) = &step.expect else {
+        panic!("09 reports have results");
+    };
+    let ids: Vec<i64> = want["employees"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| e["id"].as_i64().unwrap())
+        .collect();
+    assert_eq!(
+        report
+            .rows
             .iter()
-            .map(DayCount::of)
-            .fold(DayCount::default(), |a, c| DayCount {
-                present: a.present + c.present,
-                half_day: a.half_day + c.half_day,
-                weekly_off: a.weekly_off + c.weekly_off,
-                paid_leave: a.paid_leave + c.paid_leave,
-                comp_off: a.comp_off + c.comp_off,
-                holiday: a.holiday + c.holiday,
-                absent: a.absent + c.absent,
-            })
-    };
-    let check = |got: DayCount, old: &Value, what: &str| {
+            .map(|r| r.employee_id)
+            .collect::<Vec<_>>(),
+        ids
+    );
+    for r in &report.rows {
         assert_eq!(
-            got.present,
-            n(old, "present") - n(old, "paid_leave") + n(old, "on_site"),
-            "{what} present"
+            columns(r),
+            [28.0, 0.0, 0.0, 5.0, 1.0, 0.0, 0.0, 22.0, 6.0],
+            "employee {}",
+            r.employee_id
         );
-        assert_eq!(got.paid_leave, n(old, "paid_leave"), "{what} paid leave");
-        assert_eq!(got.absent, n(old, "absent"), "{what} absent");
-        assert_eq!(got.half_day, n(old, "half_day"), "{what} half day");
-        assert_eq!(got.holiday, n(old, "holiday"), "{what} holiday");
-    };
-    match step.call.as_str() {
-        "attendance_by_date" => {
-            let date = step.args["date"].as_str().unwrap().parse().unwrap();
-            let day = db.attendance_by_date(date).unwrap();
-            let records: Vec<_> = day.rows.iter().filter_map(|r| r.record.clone()).collect();
-            assert_eq!(day.rows.len() as f64, n(want, "total_employees"));
-            assert_eq!((day.rows.len() - records.len()) as f64, n(want, "unmarked"));
-            check(sum(&records), want, "date report");
-        }
-        "month_summary" => {
-            let (year, month) = (step.args["year"].as_i64(), step.args["month"].as_i64());
-            let prefix = format!("{}-{:02}-", year.unwrap(), month.unwrap());
-            for e in want["employees"].as_array().unwrap() {
-                let records = db
-                    .select::<AttendanceRecord>(
-                        "employee_id = ?1 AND date LIKE ?2 || '%'",
-                        rusqlite::params![e["id"].as_i64().unwrap(), prefix],
-                    )
-                    .unwrap();
-                let got = sum(&records);
-                check(got, &e["stats"], &format!("month employee {}", e["id"]));
-                let payable: f64 = records.iter().map(|r| DayCount::of(r).payable()).sum();
-                assert_eq!(payable, records.len() as f64, "covered paid leave is paid");
-            }
-        }
-        other => panic!("unexpected report {other}"),
     }
 }
 
@@ -1043,6 +1066,49 @@ fn fixture_balance_cases() {
         };
         let got = leave_step(&db, step).unwrap();
         assert!(same(&got, want), "{}:\n{got}\n{want}", case.name);
-        assert_eq!(case.steps[1].superseded_by.as_deref(), Some("US 71"));
+        assert_monthly_15(&db, &case.name, &case.steps[1]);
     }
+}
+
+/// `fixture/*` step 2, an employee's November 2026 summary, replayed as the monthly report
+/// (#15). The statuses are as captured. The columns are the old counts with PAID_LEAVE taken
+/// out of Present (US 71); November has no standard holiday, so the 7 unmarked Sundays and
+/// 2nd/4th Saturdays are Weekly Off (US 78), and there are no unmarked working days to add
+/// to Absent (US 72). Worked out from the fixture by hand.
+fn assert_monthly_15(db: &worksy_core::Db, name: &str, step: &Step) {
+    use worksy_core::ReportDay;
+    assert_eq!(step.call, "employee_monthly_attendance");
+    assert_eq!(step.superseded_by.as_deref(), Some("#15"), "{name}");
+    let id = step.args["employee_id"].as_i64().unwrap();
+    let (year, month) = (step.args["year"].as_i64(), step.args["month"].as_i64());
+    let report = db
+        .monthly_report(
+            year.unwrap() as i32,
+            month.unwrap() as u32,
+            &worksy_core::Scope::Employees(vec![id]),
+        )
+        .unwrap();
+    assert_eq!(report.rows.len(), 1, "{name}");
+    let row = &report.rows[0];
+    let Expect::Result(want) = &step.expect else {
+        panic!("{name}: a summary");
+    };
+    let statuses: serde_json::Map<String, Value> = row
+        .days
+        .iter()
+        .filter_map(|d| match d {
+            ReportDay::Record(r) => Some((r.date.to_string(), r.status.as_str().into())),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(&Value::Object(statuses), &want["statuses"], "{name}");
+    let expected = match id {
+        //     Total P     HD   WO   PL   CO   HO   A    Payable
+        3 => [30.0, 18.0, 0.0, 7.0, 1.0, 0.0, 1.0, 3.0, 27.0],
+        6 | 13 => [30.0, 21.0, 0.0, 7.0, 1.0, 0.0, 1.0, 0.0, 30.0],
+        22 | 24 => [30.0, 22.0, 0.0, 7.0, 1.0, 0.0, 0.0, 0.0, 30.0],
+        _ => panic!("{name}: no expectation"),
+    };
+    assert_eq!(columns(row), expected, "{name}");
+    assert_eq!(row.unmarked(), 0, "{name}");
 }

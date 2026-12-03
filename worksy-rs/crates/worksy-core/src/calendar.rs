@@ -52,6 +52,16 @@ pub fn next_month(year: i32, month: u32) -> (i32, u32) {
     }
 }
 
+/// What `date` is by default, given its standard holiday if it has one. The holiday wins over
+/// a weekly off.
+pub(crate) fn kind_of(date: Date, holiday: Option<Holiday>) -> DayKind {
+    match holiday {
+        Some(h) => DayKind::Holiday(h.name),
+        None if is_weekly_off(date) => DayKind::WeeklyOff,
+        None => DayKind::Working,
+    }
+}
+
 fn refused<T>(msg: impl Into<String>) -> Result<T> {
     Err(Error::Refused(msg.into()))
 }
@@ -68,20 +78,16 @@ impl Db {
     /// What `date` is by default. A standard holiday wins over a weekly off, so a holiday
     /// on a Sunday still shows its name. Optional holidays are working days.
     pub fn day_kind(&self, date: Date) -> Result<DayKind> {
-        if let Some(h) = self
-            .select::<Holiday>(
-                "date = ?1 AND kind = ?2",
-                params![date, HolidayKind::Standard],
-            )?
-            .pop()
-        {
-            return Ok(DayKind::Holiday(h.name));
-        }
-        Ok(if is_weekly_off(date) {
-            DayKind::WeeklyOff
-        } else {
-            DayKind::Working
-        })
+        let holiday = self.standard_holidays(date, date)?.pop();
+        Ok(kind_of(date, holiday))
+    }
+
+    /// The standard holidays from `from` to `to`, by id.
+    pub(crate) fn standard_holidays(&self, from: Date, to: Date) -> Result<Vec<Holiday>> {
+        self.select(
+            "date >= ?1 AND date <= ?2 AND kind = ?3",
+            params![from, to, HolidayKind::Standard],
+        )
     }
 
     /// The holidays of `year`, by date.

@@ -40,10 +40,10 @@ assert the new behaviour instead). The tag is on the case, or on one step when o
 |---|---|---|
 | `attendance/03` | #24 (US 102) | The 9 days over the yearly carry cap are written as a `LAPSE` entry dated the leave year's last day; balances are unchanged |
 | `attendance/08` | #12 (US 74) | Over-balance PL is saved: the balance it has is deducted and the uncovered part is loss of pay |
-| `attendance/09` | US 71 | PL is its own column, not counted in Present |
+| `attendance/09` | US 71 | PL is its own column, not counted in Present (step 3 also #15, below) |
 | `seed/01`–`03` | US 7 | Seed is `admin/admin` + forced change when no admin exists; no production mode |
 | `calendar/01`–`03` | US 78 | Sunday and 2nd/4th Saturday become Weekly Off, not Holiday |
-| `fixture/*` step 2 | US 71 | `summary.present` includes PAID_LEAVE days |
+| `fixture/*` step 2, `attendance/09` step 3 | #15 | Replayed as the monthly report: PAID_LEAVE leaves Present (US 71), unmarked working days are Absent (US 72, US 77) and unmarked Sundays and 2nd/4th Saturdays are Weekly Off (US 78) |
 
 ## JSON shape
 
