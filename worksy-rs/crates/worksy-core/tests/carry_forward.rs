@@ -452,3 +452,90 @@ fn fixture_balances_are_unchanged_by_the_migration() {
     }
     assert_eq!(checked, 414);
 }
+
+/// Comp off (#14) is its own ledger: it never lapses or carries forward, and a credit or a
+/// comp-off day leaves the paid-leave lapses and carry-forwards exactly as they were.
+#[test]
+fn comp_off_does_not_change_carry_forward_or_lapses() {
+    use worksy_core::models::LedgerKind;
+    let input = rules((true, 2.0), (true, 5.0));
+    let run = |with_comp_off: bool| {
+        let (t, db, e) = setup(&input, "2026-03-15", "2025-01-01");
+        if with_comp_off {
+            db.credit_comp_off(e, d("2025-03-15"), 3.0, "Worked Sunday", "admin")
+                .unwrap();
+            db.credit_comp_off(e, d("2025-12-20"), 2.0, "Worked Sunday", "admin")
+                .unwrap();
+            mark(&db, e, "2025-06-02", S::CompOff);
+        }
+        materialize(&db, e, "2026-03-02");
+        let carried: Vec<(String, f64)> = db
+            .select::<LeaveTransaction>("employee_id = ?1 AND type = 'CARRY_FORWARD'", [e])
+            .unwrap()
+            .iter()
+            .map(|t| (t.date.to_string(), t.amount))
+            .collect();
+        let pl = db
+            .select::<LeaveTransaction>(
+                "employee_id = ?1 AND type IN ('LAPSE', 'CARRY_FORWARD')",
+                [e],
+            )
+            .unwrap();
+        assert!(pl.iter().all(|t| t.ledger_kind == LedgerKind::PaidLeave));
+        let balances: Vec<f64> = ["2025-03-31", "2025-12-31", "2026-01-01", "2026-03-15"]
+            .iter()
+            .map(|day| balance(&db, e, day))
+            .collect();
+        let comp_off = db.comp_off_balance(e, d("2026-03-15")).unwrap();
+        (t, lapses(&db, e), carried, balances, comp_off)
+    };
+    let (_a, lapses_without, carried_without, balances_without, _) = run(false);
+    let (_b, lapses_with, carried_with, balances_with, comp_off) = run(true);
+    assert!(!lapses_without.is_empty() && !carried_without.is_empty());
+    assert_eq!(lapses_with, lapses_without);
+    assert_eq!(carried_with, carried_without);
+    assert_eq!(balances_with, balances_without);
+    assert_eq!(comp_off, 4.0, "5 credited, 1 taken, nothing lapsed");
+}
+
+/// The leave page's year balance (#13) counts lapses: available and the year-end projection
+/// take them off, and the ledger lists them.
+#[test]
+fn year_balance_projection_and_ledger_count_lapses() {
+    let (_t, db, e) = setup(
+        &rules((false, 0.0), (false, 0.0)),
+        "2026-03-15",
+        "2025-01-01",
+    );
+    let b = db.leave_balance(e, 2026).unwrap();
+    assert_eq!(
+        (b.accrued, b.lapsed, b.available, b.projected_year_end),
+        (3.0, 2.0, 1.0, 10.0),
+        "January and February lapsed; March is left; 12 accrue in the year"
+    );
+    let ledger: Vec<(T, String, f64)> = db
+        .leave_ledger(e, 2026)
+        .unwrap()
+        .iter()
+        .filter(|t| t.kind == T::Lapse)
+        .map(|t| (t.kind, t.date.to_string(), t.amount))
+        .collect();
+    assert_eq!(
+        ledger,
+        [
+            (T::Lapse, "2026-01-31".into(), -1.0),
+            (T::Lapse, "2026-02-28".into(), -1.0),
+        ]
+    );
+
+    let last = db.leave_balance(e, 2025).unwrap();
+    assert_eq!(
+        (
+            last.accrued,
+            last.lapsed,
+            last.available,
+            last.projected_year_end
+        ),
+        (12.0, 12.0, 0.0, 0.0)
+    );
+}

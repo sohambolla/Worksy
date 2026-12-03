@@ -14,10 +14,12 @@ use worksy_core::{DB_FILE, Db, MigrateReport, Profile, Session, Settings};
 
 use crate::agencies;
 use crate::attendance;
+use crate::comp_offs;
 use crate::employees;
 use crate::flags;
 use crate::holidays::{self, Holidays};
 use crate::keymap::{self, Overlay, Pending};
+use crate::leave;
 use crate::widgets::{self, Confirm, DataTable, Toast};
 
 /// Shell sections, one per feature area of spec #1, in sidebar order.
@@ -130,6 +132,8 @@ pub struct State {
     pub employees: employees::Page,
     pub flags: flags::Page,
     pub attendance: attendance::Page,
+    pub leave: leave::Page,
+    pub comp_offs: comp_offs::Page,
     /// Decodes photo previews. Made in `AppSpec::setup`, so `None` until the window runs.
     pub images: Option<rune::ImageCache>,
     /// The first-run import, once started.
@@ -176,6 +180,11 @@ impl State {
             employees: employees::Page::default(),
             flags: flags::Page::default(),
             attendance: attendance::Page::default(),
+            leave: leave::Page {
+                year: worksy_core::today().year(),
+                ..leave::Page::default()
+            },
+            comp_offs: comp_offs::Page::default(),
             images: None,
             import: None,
             counts: TableState::default(),
@@ -370,6 +379,15 @@ impl State {
             self.close_employee_form();
             self.close_employee_import();
             self.load_employees();
+        }
+        if section == Section::Leave {
+            self.leave.picker = false;
+            self.close_leave_form();
+            self.load_leave();
+        }
+        if section == Section::CompOffs {
+            self.close_comp_off_form();
+            self.load_comp_offs();
         }
         if section == Section::Flags {
             self.close_flag_review();
@@ -805,6 +823,8 @@ fn shell(s: &State, k: &Kit, current: Section, layer: &mut Vec<El>) -> El {
         Section::Employees => employees::page(s, k, layer),
         Section::Flags => flags::page(s, k),
         Section::Attendance => attendance::page(s, k, layer),
+        Section::Leave => leave::page(s, k, layer),
+        Section::CompOffs => comp_offs::page(s, k),
         other => col()
             .key("placeholder")
             .gap(8.0)

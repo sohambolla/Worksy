@@ -656,8 +656,8 @@ fn attendance_step(db: &worksy_core::Db, step: &Step) -> Result<Value, String> {
 ///
 /// - `08` is superseded by #12 (US 74): over-balance paid leave is saved. The 0.25 day the
 ///   balance holds is deducted and the other 0.75 is loss of pay. The new result is checked.
-/// - `09` steps 2-3 are the date and month reports, superseded by US 71 and built with the
-///   monthly report (#13); its marks (step 1) replay here.
+/// - `09` steps 2-3 are the date and month reports, superseded by US 71: they are checked
+///   with the old counts moved to the new columns ([`assert_report_us_71`]).
 /// - `03` is superseded by #24 (US 102): the excess over the yearly carry cap is a `LAPSE`
 ///   entry. The rest of the ledger is as captured.
 #[test]
@@ -678,6 +678,7 @@ fn attendance_cases() {
         for step in &case.steps {
             if !matches!(step.call.as_str(), "mark_attendance" | "delete_attendance") {
                 assert_eq!(superseded, Some("US 71"), "{}: {}", case.name, step.call);
+                assert_report_us_71(&db, step);
                 continue;
             }
             let got = attendance_step(&db, step);
@@ -733,5 +734,266 @@ fn assert_superseded_08(db: &worksy_core::Db) {
             .unwrap()
             .map(|b| b.balance);
         assert_eq!(balance, Some(0.0), "the balance is used up, not negative");
+    }
+}
+
+/// `attendance/09` steps 2-3 under US 71, through [`worksy_core::DayCount`] (the monthly
+/// report's per-day share): paid leave is its own column and no longer inside Present. The
+/// old counts are moved accordingly: new Present = old present − old paid leave + on site.
+fn assert_report_us_71(db: &worksy_core::Db, step: &Step) {
+    use worksy_core::DayCount;
+    use worksy_core::models::AttendanceRecord;
+    let Expect::Result(want) = &step.expect else {
+        panic!("09 reports have results");
+    };
+    let n = |v: &Value, k: &str| v[k].as_f64().unwrap();
+    let sum = |records: &[AttendanceRecord]| {
+        records
+            .iter()
+            .map(DayCount::of)
+            .fold(DayCount::default(), |a, c| DayCount {
+                present: a.present + c.present,
+                half_day: a.half_day + c.half_day,
+                weekly_off: a.weekly_off + c.weekly_off,
+                paid_leave: a.paid_leave + c.paid_leave,
+                comp_off: a.comp_off + c.comp_off,
+                holiday: a.holiday + c.holiday,
+                absent: a.absent + c.absent,
+            })
+    };
+    let check = |got: DayCount, old: &Value, what: &str| {
+        assert_eq!(
+            got.present,
+            n(old, "present") - n(old, "paid_leave") + n(old, "on_site"),
+            "{what} present"
+        );
+        assert_eq!(got.paid_leave, n(old, "paid_leave"), "{what} paid leave");
+        assert_eq!(got.absent, n(old, "absent"), "{what} absent");
+        assert_eq!(got.half_day, n(old, "half_day"), "{what} half day");
+        assert_eq!(got.holiday, n(old, "holiday"), "{what} holiday");
+    };
+    match step.call.as_str() {
+        "attendance_by_date" => {
+            let date = step.args["date"].as_str().unwrap().parse().unwrap();
+            let day = db.attendance_by_date(date).unwrap();
+            let records: Vec<_> = day.rows.iter().filter_map(|r| r.record.clone()).collect();
+            assert_eq!(day.rows.len() as f64, n(want, "total_employees"));
+            assert_eq!((day.rows.len() - records.len()) as f64, n(want, "unmarked"));
+            check(sum(&records), want, "date report");
+        }
+        "month_summary" => {
+            let (year, month) = (step.args["year"].as_i64(), step.args["month"].as_i64());
+            let prefix = format!("{}-{:02}-", year.unwrap(), month.unwrap());
+            for e in want["employees"].as_array().unwrap() {
+                let records = db
+                    .select::<AttendanceRecord>(
+                        "employee_id = ?1 AND date LIKE ?2 || '%'",
+                        rusqlite::params![e["id"].as_i64().unwrap(), prefix],
+                    )
+                    .unwrap();
+                let got = sum(&records);
+                check(got, &e["stats"], &format!("month employee {}", e["id"]));
+                let payable: f64 = records.iter().map(|r| DayCount::of(r).payable()).sum();
+                assert_eq!(payable, records.len() as f64, "covered paid leave is paid");
+            }
+        }
+        other => panic!("unexpected report {other}"),
+    }
+}
+
+/// Numbers compare within 1e-9 (`0` equals `0.0`); everything else exactly.
+fn same(a: &Value, b: &Value) -> bool {
+    match (a, b) {
+        (Value::Number(x), Value::Number(y)) => {
+            (x.as_f64().unwrap() - y.as_f64().unwrap()).abs() < 1e-9
+        }
+        (Value::Object(x), Value::Object(y)) => {
+            x.len() == y.len() && x.iter().all(|(k, v)| y.get(k).is_some_and(|w| same(v, w)))
+        }
+        (Value::Array(x), Value::Array(y)) => {
+            x.len() == y.len() && x.iter().zip(y).all(|(v, w)| same(v, w))
+        }
+        _ => a == b,
+    }
+}
+
+/// A balance as the old `getProjectedBalance` returned it.
+fn balance_json(b: &worksy_core::LeaveBalance) -> Value {
+    let mut v = serde_json::json!({
+        "employee_id": b.employee_id, "year": b.year,
+        "total_accrued": b.accrued, "total_deducted": b.deducted, "leaves_taken": b.deducted,
+        "total_adjustments": b.adjustments, "manual_adjustments": b.adjustments,
+        "carry_forward": b.carry_forward,
+        "available_balance": b.available, "balance": b.available,
+        "leaves_per_month": b.leaves_per_month, "projected_year_end": b.projected_year_end,
+        "employee_name": b.employee_name, "agency_name": b.agency_name,
+        "date_of_joining": b.date_of_joining.to_string(),
+    });
+    if let Some(m) = b.eligible_months {
+        v["total_eligible_months"] = m.into();
+    }
+    v
+}
+
+/// The old service's default remarks, which the facade now requires as the reason.
+fn default_reason(call: &str) -> &'static str {
+    match call {
+        "add_accrual" => "Manual accrual",
+        "deduct_leave" => "Leave taken",
+        _ => "Manual adjustment",
+    }
+}
+
+/// Runs one leave step through the facade. `created_by` is left out of ledger rows: the old
+/// specs called the service without a user, the facade always records one.
+fn leave_step(db: &worksy_core::Db, step: &Step) -> Result<Value, String> {
+    let arg = |k: &str| &step.args[k];
+    let id = || arg("employee_id").as_i64().unwrap();
+    match step.call.as_str() {
+        "projected_balance" => db
+            .leave_balance(id(), arg("year").as_i64().unwrap() as i32)
+            .map(|b| balance_json(&b))
+            .map_err(|e| e.to_string()),
+        call @ ("add_accrual" | "deduct_leave" | "add_adjustment") => {
+            let amount = arg("amount").as_f64().unwrap();
+            let date: worksy_core::models::Date = arg("date").as_str().unwrap().parse().unwrap();
+            assert_eq!(
+                arg("year").as_i64(),
+                Some(date.year().into()),
+                "year is the date's"
+            );
+            let reason = default_reason(call);
+            let saved = match call {
+                "add_accrual" => db.add_accrual(id(), amount, date, reason, "admin"),
+                "deduct_leave" => db.deduct_leave(id(), amount, date, reason, "admin"),
+                _ => db.add_adjustment(id(), amount, date, reason, "admin"),
+            };
+            saved
+                .map(|t| {
+                    serde_json::json!({
+                        "id": t.id, "employee_id": t.employee_id,
+                        "attendance_record_id": t.attendance_record_id,
+                        "type": t.kind.as_str(), "amount": t.amount, "date": t.date.to_string(),
+                        "year": t.year, "remarks": t.remarks,
+                    })
+                })
+                .map_err(|e| e.to_string())
+        }
+        other => panic!("unexpected call {other}"),
+    }
+}
+
+fn without_created_by(mut v: Value) -> Value {
+    if let Some(o) = v.as_object_mut() {
+        o.remove("created_by");
+    }
+    v
+}
+
+/// `leave/*` through the facade, with today pinned to `as_of`. In `02` the opening-balance
+/// preview and import belong to #19: its import step is stood in for by writing the row the
+/// import makes (from `expect_state`), and the balance after it replays here.
+#[test]
+fn leave_cases() {
+    let tmp = tempfile::tempdir().unwrap();
+    let cases: Vec<_> = load_golden()
+        .into_iter()
+        .filter(|(_, c)| c.area == "leave")
+        .collect();
+    assert_eq!(cases.len(), 6);
+    for (_, case) in &cases {
+        assert!(case.superseded_by.is_none(), "{}", case.name);
+        let db = setup_db(
+            &case.setup,
+            &tmp.path().join(format!("{}.sqlite", case.name)),
+        );
+        db.set_today(Some(case.as_of.parse().unwrap()));
+        for step in &case.steps {
+            match step.call.as_str() {
+                "opening_balance_preview" => continue,
+                "opening_balance_import" => {
+                    let row = &case.expect_state.as_ref().unwrap()["leave_transactions"][0];
+                    assert_eq!(row["type"], "OPENING_BALANCE");
+                    db.conn()
+                        .execute(
+                            "INSERT INTO leave_transactions \
+                             (employee_id, type, amount, date, year, remarks, created_by) \
+                             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                            rusqlite::params![
+                                row["employee_id"].as_i64(),
+                                row["type"].as_str(),
+                                row["amount"].as_f64(),
+                                row["date"].as_str(),
+                                row["year"].as_i64(),
+                                row["remarks"].as_str(),
+                                row["created_by"].as_str(),
+                            ],
+                        )
+                        .unwrap();
+                    continue;
+                }
+                _ => {}
+            }
+            let got = leave_step(&db, step);
+            match &step.expect {
+                Expect::Result(want) => {
+                    let got = without_created_by(got.unwrap());
+                    let want = without_created_by(want.clone());
+                    assert!(
+                        same(&got, &want),
+                        "{} {}:\n{got}\n{want}",
+                        case.name,
+                        step.call
+                    );
+                }
+                Expect::Error(want) => assert_eq!(got.as_ref(), Err(want), "{}", case.name),
+            }
+        }
+        if let Some(want) = &case.expect_state {
+            let want: BTreeMap<String, Vec<Row>> = want
+                .iter()
+                .map(|(t, rows)| {
+                    let rows = rows
+                        .iter()
+                        .map(|r| {
+                            let mut r = r.clone();
+                            r.remove("created_by");
+                            r
+                        })
+                        .collect();
+                    (t.clone(), rows)
+                })
+                .collect();
+            assert_attendance_state(&db, &case.name, &want, &[]);
+        }
+    }
+}
+
+/// `fixture/*` step 1, the projected balance of a real (anonymized) employee, on a copy of
+/// the fixture. Step 2, the month's attendance summary, is the monthly report (#15).
+#[test]
+fn fixture_balance_cases() {
+    let cases: Vec<_> = load_golden()
+        .into_iter()
+        .filter(|(_, c)| c.area == "fixture")
+        .collect();
+    assert_eq!(cases.len(), 5);
+    for (_, case) in &cases {
+        let tmp = tempfile::tempdir().unwrap();
+        let Setup::Fixture { fixture } = &case.setup else {
+            panic!("{}: fixture setup", case.name);
+        };
+        let from = Path::new(GOLDEN).join("../..").join(fixture);
+        let report = worksy_core::migrate(&from, tmp.path(), false).unwrap();
+        let db = worksy_core::Db::open(&report.target).unwrap();
+        db.set_today(Some(case.as_of.parse().unwrap()));
+        let step = &case.steps[0];
+        assert_eq!(step.call, "projected_balance");
+        let Expect::Result(want) = &step.expect else {
+            panic!("{}: a balance", case.name);
+        };
+        let got = leave_step(&db, step).unwrap();
+        assert!(same(&got, want), "{}:\n{got}\n{want}", case.name);
+        assert_eq!(case.steps[1].superseded_by.as_deref(), Some("US 71"));
     }
 }

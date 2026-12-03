@@ -8,6 +8,10 @@
 //! Carry-forward (#24): at each month end the policy's month rule, and at the leave year's end
 //! its year rule too, decide what carries on; the rest is written as a `LAPSE` entry dated
 //! that last day. A lapse counts from the day after it, so leave on the last day still has it.
+//!
+//! Comp off (1 day) and HDCO (0.5) do the same against the comp-off ledger (#14): the same
+//! table with `ledger_kind = 'COMP_OFF'`, credited and adjusted by hand, with no accrual,
+//! expiry or carry-forward. Every paid-leave query here filters on `ledger_kind = 'PL'`.
 
 use chrono::{Datelike, NaiveDate};
 use rusqlite::params;
@@ -15,7 +19,7 @@ use rusqlite::params;
 use crate::db::{Db, Error, Result};
 use crate::models::{
     AgencyLeavePolicy, AttendanceRecord, AttendanceStatus, Date, Employee, LeaveTransaction,
-    LeaveTransactionType as T,
+    LeaveTransactionType as T, LedgerKind,
 };
 
 fn refused<T>(msg: impl Into<String>) -> Result<T> {
@@ -32,6 +36,15 @@ pub fn paid_leave_days(status: AttendanceStatus) -> f64 {
     match status {
         AttendanceStatus::PaidLeave => 1.0,
         AttendanceStatus::HalfDayPl => 0.5,
+        _ => 0.0,
+    }
+}
+
+/// Days of comp off a status takes from the comp-off ledger.
+pub fn comp_off_days(status: AttendanceStatus) -> f64 {
+    match status {
+        AttendanceStatus::CompOff => 1.0,
+        AttendanceStatus::HalfDayCo => 0.5,
         _ => 0.0,
     }
 }
@@ -65,8 +78,9 @@ impl DayCount {
         1.0 - self.absent
     }
 
-    /// How `record` counts. Present includes on site; HDPL is 0.5 Present and 0.5 Paid Leave;
-    /// a plain half day is 0.5 loss of pay; leave past the balance is loss of pay.
+    /// How `record` counts. Present includes on site; HDPL is 0.5 Present and 0.5 Paid Leave,
+    /// HDCO 0.5 Present and 0.5 Comp Off; a plain half day is 0.5 loss of pay; leave or comp
+    /// off past the balance is loss of pay.
     pub fn of(record: &AttendanceRecord) -> DayCount {
         use AttendanceStatus as S;
         let lop = record.loss_of_pay;
@@ -82,6 +96,7 @@ impl DayCount {
             S::PaidLeave => c.paid_leave = 1.0 - lop,
             S::HalfDayPl => (c.present, c.paid_leave) = (0.5, 0.5 - lop),
             S::CompOff => c.comp_off = 1.0 - lop,
+            S::HalfDayCo => (c.present, c.comp_off) = (0.5, 0.5 - lop),
             S::Absent => {}
         }
         c
@@ -117,7 +132,7 @@ pub fn carry_forward(p: &AgencyLeavePolicy, balance: f64, period: Period) -> (f6
 
 /// `employee_id`'s leave balance on `date`, and what lapsed in its leave year before it.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct LeaveBalance {
+pub struct DayBalance {
     pub balance: f64,
     /// Days lapsed so far this leave year, as a positive number.
     pub lapsed: f64,
@@ -178,12 +193,13 @@ fn cycle(date: Date, p: &AgencyLeavePolicy) -> Result<Cycle> {
 
 impl Db {
     fn ledger_rows(&self, employee_id: i64) -> Result<Vec<LeaveTransaction>> {
-        self.select("employee_id = ?1", [employee_id])
+        self.select("employee_id = ?1 AND ledger_kind = 'PL'", [employee_id])
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn add_ledger(
+    pub(crate) fn add_ledger(
         &self,
+        ledger: LedgerKind,
         employee_id: i64,
         record_id: Option<i64>,
         kind: T,
@@ -195,7 +211,8 @@ impl Db {
     ) -> Result<()> {
         self.conn().execute(
             "INSERT INTO leave_transactions (employee_id, attendance_record_id, type, amount, \
-             date, year, remarks, created_by) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+             date, year, remarks, created_by, ledger_kind) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
             params![
                 employee_id,
                 record_id,
@@ -204,7 +221,8 @@ impl Db {
                 date,
                 year,
                 remarks,
-                by
+                by,
+                ledger
             ],
         )?;
         Ok(())
@@ -215,7 +233,8 @@ impl Db {
     fn balance_on(&self, employee_id: i64, start: Date, date: Date) -> Result<f64> {
         let sum: f64 = self.conn().query_row(
             "SELECT coalesce(sum(amount), 0) FROM leave_transactions WHERE employee_id = ?1 \
-             AND date >= ?2 AND date <= ?3 AND NOT (type = 'LAPSE' AND date = ?3)",
+             AND ledger_kind = 'PL' AND date >= ?2 AND date <= ?3 \
+             AND NOT (type = 'LAPSE' AND date = ?3)",
             params![employee_id, start, date],
             |r| r.get(0),
         )?;
@@ -236,7 +255,7 @@ impl Db {
         let (_, lapsed) = carry_forward(policy, balance, period);
         let existing: f64 = self.conn().query_row(
             "SELECT coalesce(sum(amount), 0) FROM leave_transactions \
-             WHERE employee_id = ?1 AND type = 'LAPSE' AND date = ?2",
+             WHERE employee_id = ?1 AND ledger_kind = 'PL' AND type = 'LAPSE' AND date = ?2",
             params![employee.id, end],
             |r| r.get(0),
         )?;
@@ -249,6 +268,7 @@ impl Db {
             Period::Year => "leave year",
         };
         self.add_ledger(
+            LedgerKind::PaidLeave,
             employee.id,
             None,
             T::Lapse,
@@ -266,7 +286,7 @@ impl Db {
     fn opening_balance(&self, employee_id: i64) -> Result<Option<LeaveTransaction>> {
         Ok(self
             .select::<LeaveTransaction>(
-                "employee_id = ?1 AND type = 'OPENING_BALANCE'",
+                "employee_id = ?1 AND type = 'OPENING_BALANCE' AND ledger_kind = 'PL'",
                 [employee_id],
             )?
             .into_iter()
@@ -344,6 +364,7 @@ impl Db {
                 let delta = round_days(carry - existing);
                 if delta != 0.0 {
                     self.add_ledger(
+                        LedgerKind::PaidLeave,
                         employee.id,
                         None,
                         T::CarryForward,
@@ -360,7 +381,10 @@ impl Db {
             }
 
             let mut accrued: Vec<Date> = self
-                .select::<LeaveTransaction>("employee_id = ?1 AND type = 'ACCRUAL'", [employee.id])?
+                .select::<LeaveTransaction>(
+                    "employee_id = ?1 AND type = 'ACCRUAL' AND ledger_kind = 'PL'",
+                    [employee.id],
+                )?
                 .into_iter()
                 .map(|t| t.date)
                 .collect();
@@ -371,6 +395,7 @@ impl Db {
                 let joined = (year, month) >= (join_year, join_month);
                 if after_opening && joined && !accrued.contains(&on) {
                     self.add_ledger(
+                        LedgerKind::PaidLeave,
                         employee.id,
                         None,
                         T::Accrual,
@@ -414,7 +439,10 @@ impl Db {
         status: Option<AttendanceStatus>,
         by: &str,
     ) -> Result<f64> {
-        let linked = self.select::<LeaveTransaction>("attendance_record_id = ?1", [record.id])?;
+        let linked = self.select::<LeaveTransaction>(
+            "attendance_record_id = ?1 AND ledger_kind = 'PL'",
+            [record.id],
+        )?;
         let existing = round_days(linked.iter().map(|t| t.amount).sum());
         let policy = self.active_policy(employee.agency_id)?;
         let need = status.map_or(0.0, paid_leave_days);
@@ -434,7 +462,7 @@ impl Db {
             // record's refunded entries stay in the ledger and must not block a new mark).
             let same_day = self.select::<LeaveTransaction>(
                 "employee_id = ?1 AND date = ?2 AND type IN ('DEDUCTION', 'ADJUSTMENT') \
-                 AND (attendance_record_id IS NULL OR attendance_record_id != ?3)",
+                 AND ledger_kind = 'PL' AND (attendance_record_id IS NULL OR attendance_record_id != ?3)",
                 params![employee.id, date, record.id],
             )?;
             let manual = same_day
@@ -475,6 +503,7 @@ impl Db {
             .as_ref()
             .map_or_else(|| "unknown".to_owned(), |p| p.id.to_string());
         self.add_ledger(
+            LedgerKind::PaidLeave,
             employee.id,
             Some(record.id),
             if refund { T::Adjustment } else { T::Deduction },
@@ -503,16 +532,87 @@ impl Db {
         Ok(lop)
     }
 
-    /// Re-reconciles `employee`'s paid leave and HDPL after `date`, oldest first, since a
-    /// change on `date` moves the balance they draw on. Updates their loss of pay.
+    /// Brings `record`'s comp-off entries in line with `status` (`None` when deleting) and
+    /// returns the comp-off loss of pay. Comp off and HDCO deduct what the comp-off balance up
+    /// to their date covers; the uncovered part is loss of pay.
+    fn reconcile_comp_off(
+        &self,
+        employee: &Employee,
+        record: &AttendanceRecord,
+        status: Option<AttendanceStatus>,
+        by: &str,
+    ) -> Result<f64> {
+        let existing: f64 = self.conn().query_row(
+            "SELECT coalesce(sum(amount), 0) FROM leave_transactions \
+             WHERE attendance_record_id = ?1 AND ledger_kind = 'COMP_OFF'",
+            [record.id],
+            |r| r.get(0),
+        )?;
+        let existing = round_days(existing);
+        let need = status.map_or(0.0, comp_off_days);
+        let date = record.date;
+        let (desired, lop) = if need > 0.0 {
+            let balance = self.comp_off_balance(employee.id, date)?;
+            let covered = round_days(balance - existing).max(0.0).min(need);
+            (-covered, round_days(need - covered))
+        } else {
+            (0.0, 0.0)
+        };
+        let delta = round_days(desired - existing);
+        if delta != 0.0 {
+            let refund = delta > 0.0;
+            self.add_ledger(
+                LedgerKind::CompOff,
+                employee.id,
+                Some(record.id),
+                if refund { T::Adjustment } else { T::Deduction },
+                delta,
+                date,
+                date.year(),
+                if refund {
+                    format!(
+                        "Comp off correction/refund for attendance record {}",
+                        record.id
+                    )
+                } else {
+                    format!(
+                        "Comp off deduction of {:.2} day(s) for attendance record {}",
+                        delta.abs(),
+                        record.id
+                    )
+                },
+                by,
+            )?;
+        }
+        Ok(lop)
+    }
+
+    /// Reconciles `record` with both ledgers for `status` (`None` when deleting) and returns
+    /// its loss of pay: the status's own, or the part its balance does not cover.
+    pub(crate) fn reconcile_leave(
+        &self,
+        employee: &Employee,
+        record: &AttendanceRecord,
+        status: Option<AttendanceStatus>,
+        by: &str,
+    ) -> Result<f64> {
+        let pl = self.reconcile_paid_leave(employee, record, status, by)?;
+        let co = self.reconcile_comp_off(employee, record, status, by)?;
+        Ok(pl + co)
+    }
+
+    /// Re-reconciles `employee`'s paid leave, HDPL, comp off and HDCO after `date`, oldest
+    /// first, since a change on `date` moves the balances they draw on. Updates their loss of
+    /// pay.
     pub(crate) fn reconcile_later(&self, employee: &Employee, date: Date, by: &str) -> Result<()> {
         let mut later = self.select::<AttendanceRecord>(
-            "employee_id = ?1 AND date > ?2 AND status IN ('PAID_LEAVE', 'HALF_DAY_PL')",
+            "employee_id = ?1 AND date > ?2 \
+             AND status IN ('PAID_LEAVE', 'HALF_DAY_PL', 'COMP_OFF', 'HALF_DAY_CO')",
             params![employee.id, date],
         )?;
         later.sort_by_key(|r| r.date);
         for r in later {
-            let lop = self.reconcile_paid_leave(employee, &r, Some(r.status), by)?;
+            let lop = self.reconcile_leave(employee, &r, Some(r.status), by)?;
             if lop != r.loss_of_pay {
                 self.conn().execute(
                     "UPDATE attendance_records SET loss_of_pay = ?1 WHERE id = ?2",
@@ -538,12 +638,29 @@ impl Db {
         Ok(())
     }
 
+    /// Writes what `policy` has due for `e` up to `date` (accruals, lapses, carry-forwards), for
+    /// a balance read. Nothing when `e` is not yet eligible or `date` is outside the leave year.
+    pub(crate) fn materialize_policy(
+        &self,
+        e: &Employee,
+        policy: &AgencyLeavePolicy,
+        date: Date,
+    ) -> Result<()> {
+        let tx = self.conn().unchecked_transaction()?;
+        match self.ensure_policy_accruals(e, policy, date) {
+            Ok(()) | Err(Error::Refused(_)) => {}
+            Err(e) => return Err(e),
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
     /// `employee_id`'s paid-leave balance on `date`: the ledger from the start of that leave
     /// year up to `date`, and what lapsed before it. `None` when their agency has no active
     /// policy or `date` is outside its leave year. Accruals, lapses and carry-forwards due by
     /// `date` count even before a mark writes them: they are written in a transaction that is
     /// rolled back.
-    pub fn paid_leave_balance(&self, employee_id: i64, date: Date) -> Result<Option<LeaveBalance>> {
+    pub fn paid_leave_balance(&self, employee_id: i64, date: Date) -> Result<Option<DayBalance>> {
         let Some(e) = self.select::<Employee>("id = ?1", [employee_id])?.pop() else {
             return refused("Employee not found");
         };
@@ -558,11 +675,12 @@ impl Db {
         let _ = self.ensure_policy_accruals(&e, &policy, date);
         let lapsed: f64 = self.conn().query_row(
             "SELECT coalesce(sum(amount), 0) FROM leave_transactions \
-             WHERE employee_id = ?1 AND type = 'LAPSE' AND date >= ?2 AND date < ?3",
+             WHERE employee_id = ?1 AND ledger_kind = 'PL' AND type = 'LAPSE' \
+             AND date >= ?2 AND date < ?3",
             params![employee_id, c.start, date],
             |r| r.get(0),
         )?;
-        Ok(Some(LeaveBalance {
+        Ok(Some(DayBalance {
             balance: self.balance_on(employee_id, c.start, date)?,
             lapsed: round_days(-lapsed),
         }))

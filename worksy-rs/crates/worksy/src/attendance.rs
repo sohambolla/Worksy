@@ -12,13 +12,15 @@ use crate::widgets::{
     Confirm, DataTable, DatePicker, Toast, date_picker, panel, row_button, search,
 };
 
-/// What the status picker offers. Comp off and HDCO (#14) join here once their ledger exists.
-const STATUSES: [AttendanceStatus; 8] = [
+/// What the status picker offers.
+const STATUSES: [AttendanceStatus; 10] = [
     AttendanceStatus::Present,
     AttendanceStatus::OnSite,
     AttendanceStatus::HalfDay,
     AttendanceStatus::PaidLeave,
     AttendanceStatus::HalfDayPl,
+    AttendanceStatus::CompOff,
+    AttendanceStatus::HalfDayCo,
     AttendanceStatus::Absent,
     AttendanceStatus::Holiday,
     AttendanceStatus::WeeklyOff,
@@ -46,19 +48,23 @@ pub fn status_label(s: AttendanceStatus) -> &'static str {
         AttendanceStatus::WeeklyOff => "Weekly off",
         AttendanceStatus::CompOff => "Comp off",
         AttendanceStatus::HalfDayPl => "HDPL",
+        AttendanceStatus::HalfDayCo => "HDCO",
     }
 }
 
-/// Paid leave and HDPL stand out from worked days; loss of pay stands out from both.
-/// `colors` are paid leave, HDPL and loss of pay.
-fn status_cell(colors: [Color; 3], rec: &worksy_core::models::AttendanceRecord) -> Cell {
+/// Paid leave, HDPL, comp off and HDCO stand out from worked days; loss of pay stands out
+/// from all of them. `colors` are paid leave, HDPL, comp off, HDCO and loss of pay.
+fn status_cell(colors: [Color; 5], rec: &worksy_core::models::AttendanceRecord) -> Cell {
     let label = status_label(rec.status);
-    if worksy_core::paid_leave_days(rec.status) > 0.0 && rec.loss_of_pay > 0.0 {
-        return Cell::text(format!("{label} · {} LOP", rec.loss_of_pay)).color(colors[2]);
+    let takes = worksy_core::paid_leave_days(rec.status) + worksy_core::comp_off_days(rec.status);
+    if takes > 0.0 && rec.loss_of_pay > 0.0 {
+        return Cell::text(format!("{label} · {} LOP", rec.loss_of_pay)).color(colors[4]);
     }
     match rec.status {
         AttendanceStatus::PaidLeave => Cell::text(label).color(colors[0]),
         AttendanceStatus::HalfDayPl => Cell::text(label).color(colors[1]),
+        AttendanceStatus::CompOff => Cell::text(label).color(colors[2]),
+        AttendanceStatus::HalfDayCo => Cell::text(label).color(colors[3]),
         _ => Cell::text(label),
     }
 }
@@ -104,7 +110,9 @@ pub struct Page {
     pub remarks: TextEdit,
     pub picker: Option<Picker>,
     /// The form employee's paid-leave balance on `date`; `None` without an active policy.
-    pub balance: Option<worksy_core::LeaveBalance>,
+    pub balance: Option<worksy_core::DayBalance>,
+    /// The form employee's comp-off balance on `date`.
+    pub comp_off: f64,
     /// The employee whose change history shows, and their changes on `date`.
     pub history: Option<i64>,
     pub changes: Vec<AttendanceHistory>,
@@ -127,6 +135,7 @@ impl Default for Page {
             remarks: TextEdit::default(),
             picker: None,
             balance: None,
+            comp_off: 0.0,
             history: None,
             changes: Vec::new(),
             cursor: Cursor::default(),
@@ -206,11 +215,13 @@ impl State {
         p.form = Some(employee_id);
         p.picker = None;
         self.form_error = None;
-        match self
+        let date = self.attendance.date;
+        let balances = self
             .db()
-            .paid_leave_balance(employee_id, self.attendance.date)
-        {
-            Ok(b) => self.attendance.balance = b,
+            .paid_leave_balance(employee_id, date)
+            .and_then(|pl| Ok((pl, self.db().comp_off_balance(employee_id, date)?)));
+        match balances {
+            Ok((pl, co)) => (self.attendance.balance, self.attendance.comp_off) = (pl, co),
             Err(e) => self.toast = Some(Toast::error(e.to_string())),
         }
     }
@@ -479,6 +490,14 @@ fn form_panel(s: &State, k: &Kit, employee_id: i64, layer: &mut Vec<El>) -> El {
                 },
             ),
         ))
+        .child(muted(
+            k,
+            "form-comp-off",
+            format!(
+                "Comp-off balance on this day: {} day(s). Comp off past it is loss of pay.",
+                p.comp_off
+            ),
+        ))
         .child(Field::new().label("Status").control(status).build(k))
         .child(Field::new().label("Type").control(kind).build(k))
         .child(Field::new().label("Remarks").control(remarks).build(k))
@@ -508,7 +527,13 @@ fn form_panel(s: &State, k: &Kit, employee_id: i64, layer: &mut Vec<El>) -> El {
 
 fn table(s: &State, k: &Kit) -> El {
     let p = &s.attendance;
-    let colors = [k.c.info.fg, k.c.success.fg, k.c.danger.fg];
+    let colors = [
+        k.c.info.fg,
+        k.c.success.fg,
+        k.c.warning.fg,
+        k.c.text_accent,
+        k.c.danger.fg,
+    ];
     DataTable::new(
         "attendance-table",
         (|s| &s.attendance.table, |s| &mut s.attendance.table),

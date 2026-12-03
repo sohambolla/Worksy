@@ -1,5 +1,6 @@
 //! Rows of the 9 baseline tables, `holidays` (migration 2), `attendance_type` (migration 3),
-//! `loss_of_pay` (migration 4) and the month carry-forward rules (migration 5),
+//! `loss_of_pay` (migration 4), `ledger_kind` (migration 5) and the month carry-forward rules
+//! (migration 6),
 //! typed so that reading a row and writing it back stores exactly what TypeORM stored (see
 //! `oracle/README.md`, TypeORM sqlite storage formats).
 
@@ -110,6 +111,8 @@ text_enum!(AttendanceStatus {
     CompOff = "COMP_OFF",
     // Half day worked + half day paid leave (#12).
     HalfDayPl = "HALF_DAY_PL",
+    // Half day worked + half day comp off (#14).
+    HalfDayCo = "HALF_DAY_CO",
 });
 text_enum!(
     /// Where the day was worked (migration 3). The old desktop app had no type.
@@ -129,9 +132,15 @@ text_enum!(LeaveTransactionType {
     Adjustment = "ADJUSTMENT",
     CarryForward = "CARRY_FORWARD",
     OpeningBalance = "OPENING_BALANCE",
+    // A comp-off day earned, credited by hand (#14).
+    Credit = "CREDIT",
     // Unused leave that did not carry forward (#24), negative, dated the period's last day.
     Lapse = "LAPSE",
 });
+text_enum!(
+    /// Which ledger a leave transaction is in (migration 5).
+    LedgerKind { PaidLeave = "PL", CompOff = "COMP_OFF" }
+);
 text_enum!(FlagStatus { Open = "OPEN", UnderReview = "UNDER_REVIEW", Resolved = "RESOLVED" });
 text_enum!(ApprovalStatus { Pending = "PENDING", Approved = "APPROVED", Expired = "EXPIRED" });
 text_enum!(
@@ -270,6 +279,7 @@ table!(LeaveTransaction = "leave_transactions" {
     remarks: Option<String>,
     created_by: Option<String>,
     created_at: DateTime,
+    ledger_kind: LedgerKind,
 });
 
 table!(AttendanceFlag = "attendance_flags" {

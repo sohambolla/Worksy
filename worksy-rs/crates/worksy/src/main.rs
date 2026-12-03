@@ -35,10 +35,12 @@ enum Command {
 
 mod agencies;
 mod attendance;
+mod comp_offs;
 mod employees;
 mod flags;
 mod holidays;
 mod keymap;
+mod leave;
 mod ui;
 mod vulkan;
 mod widgets;
@@ -1955,5 +1957,356 @@ mod tests {
             per_key < std::time::Duration::from_millis(250),
             "{per_key:?} per key"
         );
+    }
+
+    /// Signed in on a copy of the fixture, today pinned to 2026-12-02, on the 2026 leave.
+    fn leave_state(dir: &std::path::Path) -> State {
+        let mut s = agencies_state(dir);
+        s.db().set_today(Some("2026-12-02".parse().unwrap()));
+        s.leave.year = 2026;
+        s.go(Section::Leave);
+        s
+    }
+
+    fn balance_of(s: &State, id: i64) -> f64 {
+        s.leave
+            .list
+            .iter()
+            .find(|b| b.employee_id == id)
+            .unwrap()
+            .available
+    }
+
+    #[test]
+    fn leave_balances_snapshot() {
+        let tmp = tempfile::tempdir().unwrap();
+        let s = leave_state(tmp.path());
+        assert_eq!(s.leave.list.len(), 19);
+        assert_snapshot("leave", s);
+    }
+
+    #[test]
+    fn leave_ledger_and_form_snapshot() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut s = leave_state(tmp.path());
+        s.open_leave_form(24);
+        s.leave.date = TextEdit::new("2026-12-02");
+        assert!(!s.leave.rows.is_empty());
+        assert_snapshot("leave_ledger", s);
+    }
+
+    /// Lapsed leave (#24) shows in the year balance and as "Lapsed" rows in the ledger.
+    #[test]
+    fn leave_page_shows_lapses() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut s = leave_state(tmp.path());
+        let before = balance_of(&s, 24);
+        // Employee 24's agency stops carrying leave between months (from the start).
+        s.db()
+            .conn()
+            .execute(
+                "UPDATE agency_leave_policies SET month_carry_forward = 0, carry_forward = 0 \
+                 WHERE active = 1 AND agency_id = (SELECT agency_id FROM employees WHERE id = 24)",
+                [],
+            )
+            .unwrap();
+        s.open_ledger(24);
+        let b = s.leave.list.iter().find(|b| b.employee_id == 24).unwrap();
+        assert!(b.lapsed > 0.0, "{b:?}");
+        assert!(b.available < before);
+        assert!(
+            s.leave
+                .rows
+                .iter()
+                .any(|t| t.kind == worksy_core::models::LeaveTransactionType::Lapse)
+        );
+        let mut rt = runtime(s);
+        rt.settle_all();
+        let lapsed_rows = rt
+            .elements()
+            .iter()
+            .filter(|e| e.text.as_deref() == Some("Lapsed"))
+            .count();
+        assert!(
+            lapsed_rows >= 2,
+            "the column header and at least one ledger row"
+        );
+    }
+
+    /// Search, open a ledger, credit by keyboard, move years, initialize, filter, close.
+    #[test]
+    fn leave_keys_search_ledger_credit_years() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut rt = runtime(leave_state(tmp.path()));
+        let before = read(&mut rt, |s| balance_of(s, 24));
+
+        // Under the full list, the ledger opens below the fold and scrolls into view.
+        press(&mut rt, "G");
+        press(&mut rt, "e");
+        rt.settle_all();
+        let (_, y) = rt.find("ledger-panel").expect("the ledger shows");
+        assert!(
+            (0.0..800.0).contains(&y),
+            "the ledger scrolls into view: {y}"
+        );
+        press(&mut rt, "Esc");
+        assert_eq!(read(&mut rt, |s| s.leave.ledger), None);
+
+        press(&mut rt, "/");
+        for c in "Employee 24".chars() {
+            press(&mut rt, &c.to_string());
+        }
+        press(&mut rt, "Esc");
+        assert_eq!(read(&mut rt, |s| s.leave.list.len()), 1, "/ searches");
+        press(&mut rt, "e");
+        assert_eq!(read(&mut rt, |s| s.leave.ledger), Some(24));
+
+        // n opens the form in insert mode on the amount.
+        press(&mut rt, "n");
+        press(&mut rt, "2");
+        rt.update(|s, _| {
+            assert_eq!(s.leave.form, Some(leave::Entry::Credit));
+            assert_eq!(s.leave.amount.text, "2");
+            s.leave.date = TextEdit::new("2026-12-01");
+        });
+        press(&mut rt, "Enter");
+        assert_eq!(
+            read(&mut rt, |s| s.form_error.clone()),
+            Some("Give a reason for the leave entry".into())
+        );
+        rt.update(|s, _| s.leave.reason = TextEdit::new("Worked a holiday"));
+        press(&mut rt, "Enter");
+        rt.update(|s, _| {
+            assert_eq!(s.form_error, None);
+            assert_eq!(s.leave.form, None, "saved");
+            assert_eq!(balance_of(s, 24), before + 2.0, "the balance follows");
+            let last = s
+                .leave
+                .rows
+                .iter()
+                .find(|t| t.date.to_string() == "2026-12-01");
+            assert!(
+                s.leave
+                    .rows
+                    .iter()
+                    .any(|t| t.remarks.as_deref() == Some("Worked a holiday")),
+                "{last:?}"
+            );
+            assert_eq!(
+                s.toast.as_ref().map(|t| t.text.clone()).as_deref(),
+                Some("Credit of 2 day(s) saved for Employee 24")
+            );
+        });
+
+        press(&mut rt, "Esc");
+        press(&mut rt, "L");
+        assert_eq!(read(&mut rt, |s| s.leave.year), 2027);
+        press(&mut rt, "H");
+        press(&mut rt, "H");
+        assert_eq!(read(&mut rt, |s| s.leave.year), 2025);
+        press(&mut rt, "t");
+        assert_eq!(read(&mut rt, |s| s.leave.year), worksy_core::today().year());
+        rt.update(|s, _| s.show_leave_year(2026));
+        press(&mut rt, "I");
+        assert_eq!(
+            read(&mut rt, |s| s.toast.as_ref().map(|t| t.text.clone())).as_deref(),
+            Some("0 monthly accrual(s) written for Employee 24")
+        );
+        press(&mut rt, "a");
+        assert!(read(&mut rt, |s| s.leave.picker));
+        press(&mut rt, "Esc");
+        assert!(!read(&mut rt, |s| s.leave.picker));
+        press(&mut rt, "Esc");
+        assert_eq!(
+            read(&mut rt, |s| s.leave.ledger),
+            None,
+            "Esc closes the ledger"
+        );
+    }
+
+    /// Signed in on a copy of the fixture, on comp offs, with employee 3 credited 1.5 days on
+    /// 2026-11-20 and taking comp off on 2026-11-27, and employee 4 taking HDCO with no balance
+    /// that day.
+    fn comp_off_state(dir: &std::path::Path) -> State {
+        let mut s = agencies_state(dir);
+        let db = s.db();
+        db.credit_comp_off(
+            3,
+            "2026-11-20".parse().unwrap(),
+            1.5,
+            "Worked Sunday",
+            "admin",
+        )
+        .unwrap();
+        let mark = |employee_id, status| worksy_core::Mark {
+            employee_id,
+            status,
+            attendance_type: None,
+            remarks: None,
+        };
+        db.mark_attendance(
+            "2026-11-27".parse().unwrap(),
+            &[
+                mark(3, AttendanceStatus::CompOff),
+                mark(4, AttendanceStatus::HalfDayCo),
+            ],
+            "admin",
+        )
+        .unwrap();
+        s.go(Section::CompOffs);
+        s
+    }
+
+    fn comp_off_row(s: &State, employee_id: i64) -> usize {
+        s.comp_offs
+            .list
+            .iter()
+            .position(|b| b.employee_id == employee_id)
+            .unwrap()
+    }
+
+    #[test]
+    fn comp_offs_snapshot() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut s = comp_off_state(tmp.path());
+        let row = comp_off_row(&s, 3);
+        assert_eq!(s.comp_offs.list[row].balance, 0.5);
+        s.show_comp_off_history(3);
+        assert_eq!(s.comp_offs.history.len(), 2);
+        assert_snapshot("comp_offs", s);
+    }
+
+    #[test]
+    fn comp_off_adjust_form_snapshot() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut s = comp_off_state(tmp.path());
+        s.open_comp_off_form(3, comp_offs::Entry::Adjust);
+        s.comp_offs.date = TextEdit::new("2026-11-30");
+        assert_snapshot("comp_off_adjust", s);
+    }
+
+    /// Comp off and HDCO have their own codes and colours; past the balance they show their
+    /// loss of pay. The form shows the comp-off balance.
+    #[test]
+    fn attendance_comp_off_snapshot() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut s = comp_off_state(tmp.path());
+        s.go(Section::Attendance);
+        s.show_day("2026-11-27".parse().unwrap());
+        assert_eq!(lop_of(&s, 3), Some((AttendanceStatus::CompOff, 0.0)));
+        assert_eq!(lop_of(&s, 4), Some((AttendanceStatus::HalfDayCo, 0.5)));
+        s.open_attendance_form(3);
+        assert_eq!(s.attendance.comp_off, 0.5);
+        assert_snapshot("attendance_comp_off", s);
+    }
+
+    /// The keyboard: credit on the comp-off screen, take it with `C` and `c` on the day view,
+    /// then a refused adjustment, and Esc out.
+    #[test]
+    fn comp_off_keys_credit_mark_and_adjust() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut s = agencies_state(tmp.path());
+        s.go(Section::CompOffs);
+        let mut rt = runtime(s);
+        let row = read(&mut rt, |s| comp_off_row(s, 3));
+        press(&mut rt, "g");
+        press(&mut rt, "g");
+        for _ in 0..row {
+            press(&mut rt, "j");
+        }
+        press(&mut rt, "n");
+        assert!(read(&mut rt, |s| s.comp_offs.form
+            == Some(comp_offs::Entry::Credit)));
+        assert_eq!(read(&mut rt, |s| s.comp_offs.employee), Some(3));
+        // n opens in insert mode: keys type into the days field.
+        press(&mut rt, "5");
+        rt.update(|s, _| {
+            assert_eq!(s.comp_offs.days.text.chars().last(), Some('5'));
+            s.comp_offs.days = TextEdit::new("1");
+            s.comp_offs.note = TextEdit::new("Worked Sunday");
+        });
+        click(&mut rt, "comp-off-save", 0.1);
+        let today = worksy_core::today();
+        rt.update(|s, _| {
+            assert_eq!(s.form_error, None);
+            assert_eq!(s.comp_offs.form, None, "saved");
+            assert_eq!(s.comp_offs.list[comp_off_row(s, 3)].balance, 1.0);
+            assert_eq!(s.comp_offs.history.len(), 1);
+        });
+        for _ in 0..5 {
+            press(&mut rt, "K");
+        }
+        press(&mut rt, "t");
+        rt.update(|s, _| {
+            assert_eq!(s.route, Route::Shell(Section::Attendance));
+            assert_eq!(s.attendance.date, today);
+            s.attendance.cursor.row = s
+                .attendance
+                .list
+                .iter()
+                .position(|r| r.employee_id == 3)
+                .unwrap();
+        });
+        press(&mut rt, "C");
+        assert_eq!(
+            read(&mut rt, |s| lop_of(s, 3)),
+            Some((AttendanceStatus::HalfDayCo, 0.0))
+        );
+        press(&mut rt, "c");
+        assert_eq!(
+            read(&mut rt, |s| lop_of(s, 3)),
+            Some((AttendanceStatus::CompOff, 0.0))
+        );
+        let balance =
+            |rt: &mut Runtime<State>| read(rt, |s| s.db().comp_off_balance(3, today).unwrap());
+        assert_eq!(balance(&mut rt), 0.0);
+
+        for _ in 0..5 {
+            press(&mut rt, "J");
+        }
+        assert_eq!(read(&mut rt, |s| s.route), Route::Shell(Section::CompOffs));
+        press(&mut rt, "Enter");
+        // The credit, HDCO's half day, then the other half when it became comp off.
+        assert_eq!(read(&mut rt, |s| s.comp_offs.history.len()), 3);
+        let adjust = |rt: &mut Runtime<State>, days: &str, t: f64| {
+            press(rt, "a");
+            rt.update(|s, _| {
+                assert_eq!(s.comp_offs.form, Some(comp_offs::Entry::Adjust));
+                s.comp_offs.days = TextEdit::new(days);
+                s.comp_offs.note = TextEdit::new("Credited by mistake");
+            });
+            // Lay the form out before clicking its button.
+            rt.frame(t);
+            click(rt, "comp-off-save", t + 0.05);
+        };
+        adjust(&mut rt, "-2", 0.2);
+        rt.update(|s, _| {
+            assert_eq!(
+                s.form_error.as_deref(),
+                Some("That leaves Employee 3's comp-off balance below 0 (-1)")
+            );
+        });
+        assert_eq!(
+            read(&mut rt, |s| s.comp_offs.history.len()),
+            3,
+            "nothing written"
+        );
+        // Esc closes the form.
+        press(&mut rt, "Esc");
+        assert_eq!(read(&mut rt, |s| s.comp_offs.form), None);
+
+        // Taking the whole credit back uncovers the day: it becomes loss of pay.
+        adjust(&mut rt, "-1", 0.3);
+        rt.update(|s, _| {
+            assert_eq!(s.form_error, None);
+            assert_eq!(s.comp_offs.form, None);
+            assert_eq!(s.comp_offs.list[comp_off_row(s, 3)].balance, 0.0);
+            let day = s.db().attendance_by_date(today).unwrap();
+            let r = day.rows.iter().find(|r| r.employee_id == 3).unwrap();
+            assert_eq!(r.record.as_ref().unwrap().loss_of_pay, 1.0);
+        });
+        // Esc closes the history.
+        press(&mut rt, "Esc");
+        assert_eq!(read(&mut rt, |s| s.comp_offs.employee), None);
     }
 }
