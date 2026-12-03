@@ -12,7 +12,7 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use calamine::{Data, Reader, Xlsx};
 use chrono::NaiveDate;
-use rust_xlsxwriter::{Color, Format, Workbook, XlsxError};
+use rust_xlsxwriter::{Color, DocProperties, ExcelDateTime, Format, Workbook, XlsxError};
 
 use crate::db::{Db, Error, Result};
 use crate::employee::{EmployeeInput, PHOTO_MAX_BYTES, password_hash};
@@ -120,9 +120,18 @@ pub(crate) fn xlsx_error(e: XlsxError) -> Error {
     Error::Refused(format!("Could not write the workbook: {e}"))
 }
 
+/// A workbook for a downloadable template. Its creation time is fixed so the same template
+/// is the same bytes, whenever it is written.
+pub(crate) fn template_workbook() -> Workbook {
+    let created = ExcelDateTime::from_ymd(2026, 1, 1).expect("a valid date");
+    let mut wb = Workbook::new();
+    wb.set_properties(&DocProperties::new().set_creation_datetime(&created));
+    wb
+}
+
 /// The employee import template: the Employees header row and the Instructions sheet.
 pub fn employee_import_template() -> Result<Vec<u8>> {
-    let mut wb = Workbook::new();
+    let mut wb = template_workbook();
     let header = Format::new()
         .set_bold()
         .set_font_color(Color::White)
