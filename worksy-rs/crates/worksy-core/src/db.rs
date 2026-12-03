@@ -15,6 +15,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0001_baseline.sql"),
     include_str!("../migrations/0002_holidays.sql"),
     include_str!("../migrations/0003_attendance_type.sql"),
+    include_str!("../migrations/0004_loss_of_pay.sql"),
 ];
 
 /// Schema version this build writes.
@@ -263,6 +264,8 @@ pub fn row_counts(conn: &Connection) -> Result<Vec<(&'static str, i64)>> {
 /// An open Worksy database at the latest schema.
 pub struct Db {
     conn: Connection,
+    /// Today for the rules, when a test pins it; else the local date.
+    today: std::cell::Cell<Option<crate::models::Date>>,
 }
 
 impl Db {
@@ -270,7 +273,10 @@ impl Db {
     pub fn open(path: &Path) -> Result<Db> {
         let conn = connect(path)?;
         apply_pending(&conn)?;
-        Ok(Db { conn })
+        Ok(Db {
+            conn,
+            today: Default::default(),
+        })
     }
 
     /// Creates a new, empty database at the latest schema. Refuses an existing file.
@@ -284,7 +290,20 @@ impl Db {
         run_migrations(&tx, 0, LATEST_VERSION)?;
         tx.pragma_update(None, "user_version", LATEST_VERSION)?;
         tx.commit()?;
-        Ok(Db { conn })
+        Ok(Db {
+            conn,
+            today: Default::default(),
+        })
+    }
+
+    /// Pins the date the rules treat as today (accruals run up to it). For tests that replay
+    /// a capture made on a known day.
+    pub fn set_today(&self, date: Option<crate::models::Date>) {
+        self.today.set(date);
+    }
+
+    pub(crate) fn today(&self) -> crate::models::Date {
+        self.today.get().unwrap_or_else(crate::calendar::today)
     }
 
     pub fn conn(&self) -> &Connection {

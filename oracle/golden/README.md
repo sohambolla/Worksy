@@ -38,7 +38,7 @@ assert the new behaviour instead). The tag is on the case, or on one step when o
 
 | Case | `superseded_by` | Why |
 |---|---|---|
-| `attendance/08` | US 74 | Over-balance PL is saved as loss of pay, not rejected |
+| `attendance/08` | #12 (US 74) | Over-balance PL is saved: the balance it has is deducted and the uncovered part is loss of pay |
 | `attendance/09` | US 71 | PL is its own column, not counted in Present |
 | `seed/01`–`03` | US 7 | Seed is `admin/admin` + forced change when no admin exists; no production mode |
 | `calendar/01`–`03` | US 78 | Sunday and 2nd/4th Saturday become Weekly Off, not Holiday |

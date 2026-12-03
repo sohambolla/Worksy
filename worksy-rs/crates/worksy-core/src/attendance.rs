@@ -1,17 +1,18 @@
 //! Attendance by date, with the old `AttendanceService` rules
 //! (`backend/src/attendance/attendance.service.ts`): mark, change and delete records, each
-//! with its `attendance_history` row in the same transaction. Paid leave also moves the leave
-//! ledger and comp off the comp-off ledger, so each is marked, changed and deleted only once its
-//! reconciliation exists (#12, #14).
+//! with its `attendance_history` row and its leave-ledger reconciliation in the same
+//! transaction. Paid leave and HDPL past the balance are loss of pay (#12). Comp off moves the
+//! comp-off ledger, so it is marked, changed and deleted only once that exists (#14).
 
 use std::collections::HashMap;
 
-use rusqlite::{OptionalExtension, params};
+use rusqlite::params;
 
 use crate::calendar::DayKind;
 use crate::db::{Db, Error, Result};
 use crate::models::{
-    AttendanceHistory, AttendanceRecord, AttendanceStatus, AttendanceType, Date, HistoryAction,
+    AttendanceHistory, AttendanceRecord, AttendanceStatus, AttendanceType, Date, Employee,
+    HistoryAction,
 };
 
 /// One employee's attendance to save for a date.
@@ -46,15 +47,12 @@ fn refused<T>(msg: impl Into<String>) -> Result<T> {
     Err(Error::Refused(msg.into()))
 }
 
-/// Statuses that move a ledger, which only reconciliation (#12, #14) may touch.
-fn moves_ledger(status: AttendanceStatus) -> bool {
-    matches!(
-        status,
-        AttendanceStatus::PaidLeave | AttendanceStatus::CompOff
-    )
+/// Comp off moves the comp-off ledger, which only its reconciliation (#14) may touch.
+fn locked(status: AttendanceStatus) -> bool {
+    status == AttendanceStatus::CompOff
 }
 
-const LEDGER_LATER: &str = "Paid leave and comp off can't be marked, changed or deleted here yet";
+const LEDGER_LATER: &str = "Comp off can't be marked, changed or deleted here yet";
 
 impl Db {
     /// The day view for `date`.
@@ -88,7 +86,8 @@ impl Db {
     }
 
     /// Marks or changes each employee's record for `date`, all or none, writing a `MARKED`
-    /// or `UPDATED` history row for each.
+    /// or `UPDATED` history row for each and reconciling the paid-leave ledger (theirs from
+    /// `date` on) in the same transaction.
     pub fn mark_attendance(
         &self,
         date: Date,
@@ -99,22 +98,18 @@ impl Db {
         if !marks.iter().all(|m| seen.insert(m.employee_id)) {
             return refused("Each employee can only be included once per attendance date");
         }
-        if marks.iter().any(|m| moves_ledger(m.status)) {
+        if marks.iter().any(|m| locked(m.status)) {
             return refused(LEDGER_LATER);
         }
         let tx = self.conn().unchecked_transaction()?;
         let mut saved = Vec::with_capacity(marks.len());
         for m in marks {
-            let known: Option<i64> = tx
-                .query_row(
-                    "SELECT id FROM employees WHERE id = ?1",
-                    [m.employee_id],
-                    |r| r.get(0),
-                )
-                .optional()?;
-            if known.is_none() {
+            let Some(employee) = self
+                .select::<Employee>("id = ?1", [m.employee_id])?
+                .pop()
+            else {
                 return refused(format!("Employee {} not found", m.employee_id));
-            }
+            };
             let remarks = m
                 .remarks
                 .as_deref()
@@ -122,7 +117,7 @@ impl Db {
                 .filter(|r| !r.is_empty());
             let existing = self.record_on(m.employee_id, date)?;
             let id = match &existing {
-                Some(r) if moves_ledger(r.status) => return refused(LEDGER_LATER),
+                Some(r) if locked(r.status) => return refused(LEDGER_LATER),
                 Some(r) => {
                     tx.execute(
                         "UPDATE attendance_records SET status = ?1, attendance_type = ?2, \
@@ -148,6 +143,12 @@ impl Db {
                     tx.last_insert_rowid()
                 }
             };
+            let record = self.select::<AttendanceRecord>("id = ?1", [id])?.remove(0);
+            let lop = self.reconcile_paid_leave(&employee, &record, Some(m.status), marked_by)?;
+            tx.execute(
+                "UPDATE attendance_records SET loss_of_pay = ?1 WHERE id = ?2",
+                params![lop, id],
+            )?;
             let before = existing.map(|r| r.status);
             let action = if before.is_some() {
                 HistoryAction::Updated
@@ -164,13 +165,15 @@ impl Db {
                 marked_by,
                 remarks,
             )?;
+            self.reconcile_later(&employee, date, marked_by)?;
             saved.extend(self.select::<AttendanceRecord>("id = ?1", [id])?);
         }
         tx.commit()?;
         Ok(saved)
     }
 
-    /// Deletes record `record_id`, keeping a `DELETED` history row.
+    /// Deletes record `record_id`, keeping a `DELETED` history row, refunding its paid leave
+    /// and re-reconciling the employee's later paid leave, all in one transaction.
     pub fn delete_attendance(&self, record_id: i64, changed_by: &str) -> Result<()> {
         let Some(r) = self
             .select::<AttendanceRecord>("id = ?1", [record_id])?
@@ -178,10 +181,14 @@ impl Db {
         else {
             return refused("Attendance record not found");
         };
-        if moves_ledger(r.status) {
+        if locked(r.status) {
             return refused(LEDGER_LATER);
         }
+        let Some(employee) = self.select::<Employee>("id = ?1", [r.employee_id])?.pop() else {
+            return refused("Employee not found");
+        };
         let tx = self.conn().unchecked_transaction()?;
+        self.reconcile_paid_leave(&employee, &r, None, changed_by)?;
         self.write_history(
             r.id,
             r.employee_id,
@@ -193,6 +200,7 @@ impl Db {
             r.remarks.as_deref(),
         )?;
         tx.execute("DELETE FROM attendance_records WHERE id = ?1", [r.id])?;
+        self.reconcile_later(&employee, r.date, changed_by)?;
         tx.commit()?;
         Ok(())
     }

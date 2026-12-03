@@ -164,8 +164,8 @@ const CASES: Case[] = [
     area: 'attendance', name: '08-insufficient-balance-blocks-pl-even-with-legacy-allow-negative',
     source: `${SPEC.att} › blocks insufficient balance even when a saved legacy policy permits negative balances`,
     description: 'Policies accrue 0.25/month; PL on 2026-01-15 needs 1. Rejected for both employees, including the one whose policy has allow_negative_balance; nothing saved.',
-    superseded_by: 'US 74',
-    superseded_reason: 'Over-balance PL is saved as loss of pay with no deduction instead of being rejected.',
+    superseded_by: '#12',
+    superseded_reason: 'US 74: over-balance PL is saved, not rejected. The balance it has (0.25) is deducted and the uncovered 0.75 day is loss of pay.',
     setup: {
       ...empty(),
       agencies: [agency(1, 'No Credit'), agency(2, 'Negative Allowed')],

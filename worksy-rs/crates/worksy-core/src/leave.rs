@@ -1,0 +1,462 @@
+//! The paid-leave ledger behind attendance: the old `AttendanceService` reconciliation,
+//! policy accruals and leave cycle (`reconcilePaidLeave`, `ensurePolicyAccruals`,
+//! `getLeaveCycle` in `backend/src/attendance/attendance.service.ts`), with loss of pay (#12).
+//!
+//! Paid leave (1 day) and HDPL (0.5) take what the balance covers. The rest of the day is loss
+//! of pay with no deduction, where the old app refused the mark.
+
+use chrono::{Datelike, NaiveDate};
+use rusqlite::params;
+
+use crate::db::{Db, Error, Result};
+use crate::models::{
+    AgencyLeavePolicy, AttendanceRecord, AttendanceStatus, Date, Employee, LeaveTransaction,
+    LeaveTransactionType as T,
+};
+
+fn refused<T>(msg: impl Into<String>) -> Result<T> {
+    Err(Error::Refused(msg.into()))
+}
+
+/// The old `roundDays`: JavaScript's `Math.round(v * 100) / 100`.
+pub(crate) fn round_days(v: f64) -> f64 {
+    (v * 100.0 + 0.5).floor() / 100.0
+}
+
+/// Days of paid leave a status takes from the ledger.
+pub fn paid_leave_days(status: AttendanceStatus) -> f64 {
+    match status {
+        AttendanceStatus::PaidLeave => 1.0,
+        AttendanceStatus::HalfDayPl => 0.5,
+        _ => 0.0,
+    }
+}
+
+/// Loss of pay a status has on its own, without a ledger: absent all day, a plain half day
+/// half of it.
+fn own_loss_of_pay(status: AttendanceStatus) -> f64 {
+    match status {
+        AttendanceStatus::Absent => 1.0,
+        AttendanceStatus::HalfDay => 0.5,
+        _ => 0.0,
+    }
+}
+
+/// One day's share of the monthly report columns (spec #1, Monthly pay calculation).
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct DayCount {
+    pub present: f64,
+    pub half_day: f64,
+    pub weekly_off: f64,
+    pub paid_leave: f64,
+    pub comp_off: f64,
+    pub holiday: f64,
+    /// Loss of pay.
+    pub absent: f64,
+}
+
+impl DayCount {
+    /// The paid part of the day: 1 − loss of pay.
+    pub fn payable(&self) -> f64 {
+        1.0 - self.absent
+    }
+
+    /// How `record` counts. Present includes on site; HDPL is 0.5 Present and 0.5 Paid Leave;
+    /// a plain half day is 0.5 loss of pay; leave past the balance is loss of pay.
+    pub fn of(record: &AttendanceRecord) -> DayCount {
+        use AttendanceStatus as S;
+        let lop = record.loss_of_pay;
+        let mut c = DayCount {
+            absent: lop,
+            ..DayCount::default()
+        };
+        match record.status {
+            S::Present | S::OnSite => c.present = 1.0,
+            S::HalfDay => c.half_day = 1.0,
+            S::WeeklyOff => c.weekly_off = 1.0,
+            S::Holiday => c.holiday = 1.0,
+            S::PaidLeave => c.paid_leave = 1.0 - lop,
+            S::HalfDayPl => (c.present, c.paid_leave) = (0.5, 0.5 - lop),
+            S::CompOff => c.comp_off = 1.0 - lop,
+            S::Absent => {}
+        }
+        c
+    }
+}
+
+fn month_start(year: i32, month: u32) -> Date {
+    Date(NaiveDate::from_ymd_opt(year, month, 1).expect("month 1-12"))
+}
+
+fn month_end(year: i32, month: u32) -> Date {
+    let (y, m) = if month == 12 {
+        (year + 1, 1)
+    } else {
+        (year, month + 1)
+    };
+    Date(month_start(y, m).0.pred_opt().expect("after year 1"))
+}
+
+/// The policy's leave year crosses New Year (e.g. April to March).
+fn wraps(p: &AgencyLeavePolicy) -> bool {
+    p.leave_year_start_month > p.leave_year_end_month
+}
+
+fn in_cycle_month(p: &AgencyLeavePolicy, month: u32) -> bool {
+    let (start, end) = (p.leave_year_start_month, p.leave_year_end_month);
+    if wraps(p) {
+        month >= start || month <= end
+    } else {
+        month >= start && month <= end
+    }
+}
+
+/// The leave year `date` falls in.
+struct Cycle {
+    start_year: i32,
+    start: Date,
+}
+
+fn cycle(date: Date, p: &AgencyLeavePolicy) -> Result<Cycle> {
+    let (start, end) = (p.leave_year_start_month, p.leave_year_end_month);
+    if !(1..=12).contains(&start) || !(1..=12).contains(&end) {
+        return refused("Agency leave policy has invalid leave-year months");
+    }
+    let month = date.0.month();
+    if !in_cycle_month(p, month) {
+        return refused("Paid leave date is outside the agency leave year");
+    }
+    let start_year = if wraps(p) && month < start {
+        date.year() - 1
+    } else {
+        date.year()
+    };
+    Ok(Cycle {
+        start_year,
+        start: month_start(start_year, start),
+    })
+}
+
+impl Db {
+    fn ledger_rows(&self, employee_id: i64) -> Result<Vec<LeaveTransaction>> {
+        self.select("employee_id = ?1", [employee_id])
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn add_ledger(
+        &self,
+        employee_id: i64,
+        record_id: Option<i64>,
+        kind: T,
+        amount: f64,
+        date: Date,
+        year: i32,
+        remarks: String,
+        by: &str,
+    ) -> Result<()> {
+        self.conn().execute(
+            "INSERT INTO leave_transactions (employee_id, attendance_record_id, type, amount, \
+             date, year, remarks, created_by) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            params![employee_id, record_id, kind, amount, date, year, remarks, by],
+        )?;
+        Ok(())
+    }
+
+    fn opening_balance(&self, employee_id: i64) -> Result<Option<LeaveTransaction>> {
+        Ok(self
+            .select::<LeaveTransaction>(
+                "employee_id = ?1 AND type = 'OPENING_BALANCE'",
+                [employee_id],
+            )?
+            .into_iter()
+            .next())
+    }
+
+    /// Writes the policy's monthly accruals and yearly carry-forwards up to `date`, as the old
+    /// `ensurePolicyAccruals` did. Existing entries are kept; carry-forwards get delta rows.
+    fn ensure_policy_accruals(
+        &self,
+        employee: &Employee,
+        policy: &AgencyLeavePolicy,
+        date: Date,
+    ) -> Result<()> {
+        let target = cycle(date, policy)?;
+        let join = employee.date_of_joining;
+        if date < join {
+            return refused("Paid leave cannot be marked before the employee joining date");
+        }
+        let (join_month, join_year) = (join.0.month(), join.year());
+        let (start, end) = (policy.leave_year_start_month, policy.leave_year_end_month);
+        let first_cycle_year = if wraps(policy) {
+            if join_month >= start {
+                join_year
+            } else if join_month <= end {
+                join_year - 1
+            } else {
+                join_year
+            }
+        } else if join_month > end {
+            join_year + 1
+        } else {
+            join_year
+        };
+        if first_cycle_year > target.start_year {
+            return refused("Employee is not yet eligible for this agency leave year");
+        }
+        let opening = self.opening_balance(employee.id)?;
+        let cycle_end = |y: i32| {
+            let ey = if wraps(policy) { y + 1 } else { y };
+            month_end(ey, end)
+        };
+        for cycle_year in first_cycle_year..=target.start_year {
+            let cycle_start = month_start(cycle_year, start);
+            let cutoff = if cycle_year == target.start_year {
+                date
+            } else {
+                cycle_end(cycle_year)
+            };
+
+            if cycle_year > first_cycle_year && policy.carry_forward {
+                let prev = cycle_year - 1;
+                let (prev_start, prev_end) = (month_start(prev, start), cycle_end(prev));
+                let rows = self.ledger_rows(employee.id)?;
+                let prev_balance = round_days(
+                    rows.iter()
+                        .filter(|t| t.date >= prev_start && t.date <= prev_end)
+                        .map(|t| t.amount)
+                        .sum(),
+                );
+                let carry = if policy.max_carry_forward > 0.0 {
+                    prev_balance.min(policy.max_carry_forward)
+                } else {
+                    prev_balance
+                }
+                .max(0.0);
+                let existing = round_days(
+                    rows.iter()
+                        .filter(|t| t.kind == T::CarryForward && t.date == cycle_start)
+                        .map(|t| t.amount)
+                        .sum(),
+                );
+                let delta = round_days(carry - existing);
+                if delta != 0.0 {
+                    self.add_ledger(
+                        employee.id,
+                        None,
+                        T::CarryForward,
+                        delta,
+                        cycle_start,
+                        cycle_year,
+                        format!(
+                            "Agency policy #{} carry-forward reconciliation from {prev}",
+                            policy.id
+                        ),
+                        "system",
+                    )?;
+                }
+            }
+
+            let mut accrued: Vec<Date> = self
+                .select::<LeaveTransaction>(
+                    "employee_id = ?1 AND type = 'ACCRUAL'",
+                    [employee.id],
+                )?
+                .into_iter()
+                .map(|t| t.date)
+                .collect();
+            let (mut year, mut month) = (cycle_year, start);
+            while month_start(year, month) <= cutoff {
+                let on = month_start(year, month);
+                let after_opening = opening.as_ref().is_none_or(|o| on > o.date);
+                let joined = (year, month) >= (join_year, join_month);
+                if after_opening && joined && !accrued.contains(&on) {
+                    self.add_ledger(
+                        employee.id,
+                        None,
+                        T::Accrual,
+                        policy.leaves_per_month,
+                        on,
+                        year,
+                        format!(
+                            "Monthly accrual under agency policy #{} for {year}-{month:02}",
+                            policy.id
+                        ),
+                        "system",
+                    )?;
+                    accrued.push(on);
+                }
+                month += 1;
+                if month > 12 {
+                    (month, year) = (1, year + 1);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Brings `record`'s linked ledger entries in line with `status` (`None` when the record
+    /// is being deleted) and returns the record's loss of pay. Paid leave and HDPL deduct what
+    /// the balance up to their date covers; the uncovered part is loss of pay.
+    pub(crate) fn reconcile_paid_leave(
+        &self,
+        employee: &Employee,
+        record: &AttendanceRecord,
+        status: Option<AttendanceStatus>,
+        by: &str,
+    ) -> Result<f64> {
+        let linked = self.select::<LeaveTransaction>("attendance_record_id = ?1", [record.id])?;
+        let existing = round_days(linked.iter().map(|t| t.amount).sum());
+        let policy = self.active_policy(employee.agency_id)?;
+        let need = status.map_or(0.0, paid_leave_days);
+        let name = &employee.full_name;
+        let date = record.date;
+
+        let (desired, lop) = if need > 0.0 {
+            if let Some(o) = self.opening_balance(employee.id)?
+                && date <= o.date
+            {
+                return refused(format!(
+                    "Paid Leave on or before {} is already included in {name}'s imported balance",
+                    o.date
+                ));
+            }
+            // A manual deduction that day, or another record's that is not refunded (a deleted
+            // record's refunded entries stay in the ledger and must not block a new mark).
+            let same_day = self.select::<LeaveTransaction>(
+                "employee_id = ?1 AND date = ?2 AND type IN ('DEDUCTION', 'ADJUSTMENT') \
+                 AND (attendance_record_id IS NULL OR attendance_record_id != ?3)",
+                params![employee.id, date, record.id],
+            )?;
+            let manual = same_day
+                .iter()
+                .any(|t| t.attendance_record_id.is_none() && t.kind == T::Deduction);
+            let mut nets = std::collections::BTreeMap::<i64, f64>::new();
+            for t in &same_day {
+                if let Some(id) = t.attendance_record_id {
+                    *nets.entry(id).or_default() += t.amount;
+                }
+            }
+            let other_deduction = manual || nets.values().any(|&n| round_days(n) < 0.0);
+            if other_deduction {
+                return refused(format!(
+                    "Leave has already been deducted for {name} on {date}"
+                ));
+            }
+            let Some(policy) = &policy else {
+                return refused(format!("No active leave policy for {name}'s agency"));
+            };
+            self.ensure_policy_accruals(employee, policy, date)?;
+            let start = cycle(date, policy)?.start;
+            let balance = round_days(
+                self.ledger_rows(employee.id)?
+                    .iter()
+                    .filter(|t| t.date >= start && t.date <= date)
+                    .map(|t| t.amount)
+                    .sum(),
+            );
+            // What is left without this record's own entries.
+            let available = round_days(balance - existing).max(0.0);
+            let covered = available.min(need);
+            (-covered, round_days(need - covered))
+        } else {
+            (0.0, status.map_or(0.0, own_loss_of_pay))
+        };
+
+        let delta = round_days(desired - existing);
+        if delta == 0.0 {
+            return Ok(lop);
+        }
+        let refund = delta > 0.0;
+        let policy_id = policy
+            .as_ref()
+            .map_or_else(|| "unknown".to_owned(), |p| p.id.to_string());
+        self.add_ledger(
+            employee.id,
+            Some(record.id),
+            if refund { T::Adjustment } else { T::Deduction },
+            delta,
+            date,
+            date.year(),
+            if refund {
+                format!("Paid Leave correction/refund for attendance record {}", record.id)
+            } else {
+                format!(
+                    "Paid Leave deduction of {:.2} day(s) under agency policy #{policy_id} for attendance record {}",
+                    delta.abs(),
+                    record.id
+                )
+            },
+            by,
+        )?;
+        // As before: a change in the past brings accruals (and next year's carry) up to today.
+        let today = self.today();
+        if let Some(policy) = &policy
+            && date < today
+            && in_cycle_month(policy, today.0.month())
+        {
+            self.ensure_policy_accruals(employee, policy, today)?;
+        }
+        Ok(lop)
+    }
+
+    /// Re-reconciles `employee`'s paid leave and HDPL after `date`, oldest first, since a
+    /// change on `date` moves the balance they draw on. Updates their loss of pay.
+    pub(crate) fn reconcile_later(&self, employee: &Employee, date: Date, by: &str) -> Result<()> {
+        let mut later = self.select::<AttendanceRecord>(
+            "employee_id = ?1 AND date > ?2 AND status IN ('PAID_LEAVE', 'HALF_DAY_PL')",
+            params![employee.id, date],
+        )?;
+        later.sort_by_key(|r| r.date);
+        for r in later {
+            let lop = self.reconcile_paid_leave(employee, &r, Some(r.status), by)?;
+            if lop != r.loss_of_pay {
+                self.conn().execute(
+                    "UPDATE attendance_records SET loss_of_pay = ?1 WHERE id = ?2",
+                    params![lop, r.id],
+                )?;
+            }
+        }
+        Ok(())
+    }
+
+    /// `employee_id`'s paid-leave balance on `date`: the ledger from the start of that leave
+    /// year up to `date`. `None` when their agency has no active policy or `date` is outside
+    /// its leave year. Reads only: accruals not yet written by a mark don't count.
+    pub fn paid_leave_balance(&self, employee_id: i64, date: Date) -> Result<Option<f64>> {
+        let Some(e) = self.select::<Employee>("id = ?1", [employee_id])?.pop() else {
+            return refused("Employee not found");
+        };
+        let Some(policy) = self.active_policy(e.agency_id)? else {
+            return Ok(None);
+        };
+        let Ok(c) = cycle(date, &policy) else {
+            return Ok(None);
+        };
+        let sum: f64 = self.conn().query_row(
+            "SELECT coalesce(sum(amount), 0) FROM leave_transactions \
+             WHERE employee_id = ?1 AND date >= ?2 AND date <= ?3",
+            params![employee_id, c.start, date],
+            |r| r.get(0),
+        )?;
+        Ok(Some(round_days(sum)))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rounds_like_javascript() {
+        assert_eq!(round_days(0.125), 0.13);
+        assert_eq!(round_days(-0.125), -0.12);
+        assert_eq!(round_days(1.0 / 3.0), 0.33);
+    }
+
+    #[test]
+    fn month_ends() {
+        assert_eq!(month_end(2026, 2).to_string(), "2026-02-28");
+        assert_eq!(month_end(2024, 2).to_string(), "2024-02-29");
+        assert_eq!(month_end(2026, 12).to_string(), "2026-12-31");
+    }
+}
