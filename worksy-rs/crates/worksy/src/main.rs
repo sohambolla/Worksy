@@ -39,6 +39,7 @@ mod employees;
 mod flags;
 mod holidays;
 mod keymap;
+mod leave;
 mod ui;
 mod vulkan;
 mod widgets;
@@ -1896,6 +1897,133 @@ mod tests {
         assert!(
             per_key < std::time::Duration::from_millis(250),
             "{per_key:?} per key"
+        );
+    }
+
+    /// Signed in on a copy of the fixture, today pinned to 2026-12-02, on the 2026 leave.
+    fn leave_state(dir: &std::path::Path) -> State {
+        let mut s = agencies_state(dir);
+        s.db().set_today(Some("2026-12-02".parse().unwrap()));
+        s.leave.year = 2026;
+        s.go(Section::Leave);
+        s
+    }
+
+    fn balance_of(s: &State, id: i64) -> f64 {
+        s.leave
+            .list
+            .iter()
+            .find(|b| b.employee_id == id)
+            .unwrap()
+            .available
+    }
+
+    #[test]
+    fn leave_balances_snapshot() {
+        let tmp = tempfile::tempdir().unwrap();
+        let s = leave_state(tmp.path());
+        assert_eq!(s.leave.list.len(), 19);
+        assert_snapshot("leave", s);
+    }
+
+    #[test]
+    fn leave_ledger_and_form_snapshot() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut s = leave_state(tmp.path());
+        s.open_leave_form(24);
+        s.leave.date = TextEdit::new("2026-12-02");
+        assert!(!s.leave.rows.is_empty());
+        assert_snapshot("leave_ledger", s);
+    }
+
+    /// Search, open a ledger, credit by keyboard, move years, initialize, filter, close.
+    #[test]
+    fn leave_keys_search_ledger_credit_years() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut rt = runtime(leave_state(tmp.path()));
+        let before = read(&mut rt, |s| balance_of(s, 24));
+
+        // Under the full list, the ledger opens below the fold and scrolls into view.
+        press(&mut rt, "G");
+        press(&mut rt, "e");
+        rt.settle_all();
+        let (_, y) = rt.find("ledger-panel").expect("the ledger shows");
+        assert!(
+            (0.0..800.0).contains(&y),
+            "the ledger scrolls into view: {y}"
+        );
+        press(&mut rt, "Esc");
+        assert_eq!(read(&mut rt, |s| s.leave.ledger), None);
+
+        press(&mut rt, "/");
+        for c in "Employee 24".chars() {
+            press(&mut rt, &c.to_string());
+        }
+        press(&mut rt, "Esc");
+        assert_eq!(read(&mut rt, |s| s.leave.list.len()), 1, "/ searches");
+        press(&mut rt, "e");
+        assert_eq!(read(&mut rt, |s| s.leave.ledger), Some(24));
+
+        // n opens the form in insert mode on the amount.
+        press(&mut rt, "n");
+        press(&mut rt, "2");
+        rt.update(|s, _| {
+            assert_eq!(s.leave.form, Some(leave::Entry::Credit));
+            assert_eq!(s.leave.amount.text, "2");
+            s.leave.date = TextEdit::new("2026-12-01");
+        });
+        press(&mut rt, "Enter");
+        assert_eq!(
+            read(&mut rt, |s| s.form_error.clone()),
+            Some("Give a reason for the leave entry".into())
+        );
+        rt.update(|s, _| s.leave.reason = TextEdit::new("Worked a holiday"));
+        press(&mut rt, "Enter");
+        rt.update(|s, _| {
+            assert_eq!(s.form_error, None);
+            assert_eq!(s.leave.form, None, "saved");
+            assert_eq!(balance_of(s, 24), before + 2.0, "the balance follows");
+            let last = s
+                .leave
+                .rows
+                .iter()
+                .find(|t| t.date.to_string() == "2026-12-01");
+            assert!(
+                s.leave
+                    .rows
+                    .iter()
+                    .any(|t| t.remarks.as_deref() == Some("Worked a holiday")),
+                "{last:?}"
+            );
+            assert_eq!(
+                s.toast.as_ref().map(|t| t.text.clone()).as_deref(),
+                Some("Credit of 2 day(s) saved for Employee 24")
+            );
+        });
+
+        press(&mut rt, "Esc");
+        press(&mut rt, "L");
+        assert_eq!(read(&mut rt, |s| s.leave.year), 2027);
+        press(&mut rt, "H");
+        press(&mut rt, "H");
+        assert_eq!(read(&mut rt, |s| s.leave.year), 2025);
+        press(&mut rt, "t");
+        assert_eq!(read(&mut rt, |s| s.leave.year), worksy_core::today().year());
+        rt.update(|s, _| s.show_leave_year(2026));
+        press(&mut rt, "I");
+        assert_eq!(
+            read(&mut rt, |s| s.toast.as_ref().map(|t| t.text.clone())).as_deref(),
+            Some("0 monthly accrual(s) written for Employee 24")
+        );
+        press(&mut rt, "a");
+        assert!(read(&mut rt, |s| s.leave.picker));
+        press(&mut rt, "Esc");
+        assert!(!read(&mut rt, |s| s.leave.picker));
+        press(&mut rt, "Esc");
+        assert_eq!(
+            read(&mut rt, |s| s.leave.ledger),
+            None,
+            "Esc closes the ledger"
         );
     }
 }

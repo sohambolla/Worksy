@@ -81,6 +81,8 @@ pub enum Cmd {
     History,
     /// Quick-mark the selected row.
     Mark(AttendanceStatus),
+    /// Write the selected employee's missing monthly accruals.
+    Initialize,
     ZoomIn,
     ZoomOut,
     ZoomReset,
@@ -246,6 +248,27 @@ const HOLIDAYS: &[Binding] = &[
     bind(&["t"], "This year", Screen, ThisYear),
 ];
 
+const LEAVE: &[Binding] = &[
+    bind(
+        &["Enter"],
+        "Show the selected employee's ledger",
+        List,
+        Open,
+    ),
+    bind(&["e"], "Show the selected employee's ledger", List, Open),
+    bind(&["n"], "New credit, debit or adjustment", List, New),
+    bind(&["a"], "Filter by agency", Screen, AgencyFilter),
+    bind(&["H"], "Previous year", Screen, PrevYear),
+    bind(&["L"], "Next year", Screen, NextYear),
+    bind(&["t"], "This year", Screen, ThisYear),
+    bind(
+        &["I"],
+        "Initialize the selected employee's accruals",
+        Screen,
+        Initialize,
+    ),
+];
+
 const ATTENDANCE: &[Binding] = &[
     bind(&["H"], "Previous day", Screen, PrevDay),
     bind(&["L"], "Next day", Screen, NextDay),
@@ -318,6 +341,8 @@ fn screen_keys(s: &State) -> Vec<&'static [Binding]> {
         Route::Shell(Section::Calendar) => vec![SHELL, LIST, HOLIDAYS],
         Route::Shell(Section::Employees) => vec![SHELL, LIST, FILTER, EMPLOYEES],
         Route::Shell(Section::Flags) => vec![SHELL, MOVES, FLAGS],
+        // The ledger is an audit trail: no dd.
+        Route::Shell(Section::Leave) => vec![SHELL, MOVES, FILTER, LEAVE],
         // Every active employee is already a row, so no `n` (LIST[6]).
         Route::Shell(Section::Attendance) => {
             vec![SHELL, &LIST[..6], &LIST[7..], FILTER, ATTENDANCE]
@@ -343,7 +368,7 @@ pub fn active(s: &State) -> Vec<&'static Binding> {
         DIALOG.iter().chain(ZOOM).collect()
     } else if s.employees.import.is_some() {
         IMPORT.iter().chain(ZOOM).collect()
-    } else if s.employees.picker.is_some() || s.attendance.popup_open() {
+    } else if s.employees.picker.is_some() || s.attendance.popup_open() || s.leave.picker {
         PICKER.iter().chain(ZOOM).collect()
     } else {
         screen_bindings(s)
@@ -529,6 +554,7 @@ fn run(s: &mut State, cmd: Cmd, tx: &mut Tx) {
         (_, Some(Section::Employees)) => s.employee_key(cmd, tx),
         (_, Some(Section::Flags)) => s.flag_key(cmd, tx),
         (_, Some(Section::Attendance)) => s.attendance_key(cmd, tx),
+        (_, Some(Section::Leave)) => s.leave_key(cmd, tx),
         _ => {}
     }
 }
@@ -544,6 +570,7 @@ fn escape(s: &mut State) {
         Route::Shell(Section::Employees) => s.employee_escape(),
         Route::Shell(Section::Flags) => s.close_flag_review(),
         Route::Shell(Section::Attendance) => s.attendance_escape(),
+        Route::Shell(Section::Leave) => s.leave_escape(),
         _ => s.form_error = None,
     }
 }
@@ -623,7 +650,7 @@ pub(crate) mod tests {
     /// Every table a screen can put together.
     const TABLES: &[&[Binding]] = &[
         GLOBAL, ZOOM, SHELL, LIST, FILTER, GRID, DIALOG, OVERLAY, FIRST_RUN, IMPORTED, FORMS,
-        AGENCIES, EMPLOYEES, IMPORT, PICKER, HOLIDAYS, FLAGS, ATTENDANCE,
+        AGENCIES, EMPLOYEES, IMPORT, PICKER, HOLIDAYS, FLAGS, ATTENDANCE, LEAVE,
     ];
 
     /// No key (or sequence) in `set` is another's, or the start of another's.

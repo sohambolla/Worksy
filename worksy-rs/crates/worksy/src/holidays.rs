@@ -1,14 +1,12 @@
 //! The holiday screen: holidays by year; add, rename, move and remove.
 
 use rune::{Align, El, ScrollSpec, TextEdit, Tx, col, row};
-use rune_kit::{
-    Button, ButtonVariant, Cell, Checkbox, Field, Kit, SegmentedControl, TableState, TextInput,
-};
+use rune_kit::{Button, ButtonVariant, Cell, Checkbox, Field, Kit, TableState, TextInput};
 use worksy_core::models::{Date, Holiday, HolidayKind};
 
 use crate::keymap::{Cmd, Cursor};
 use crate::ui::{Action, State, error_line, heading, muted};
-use crate::widgets::{Confirm, DataTable, Toast, panel, row_button};
+use crate::widgets::{Confirm, DataTable, Toast, panel, row_button, year_bar};
 
 /// The holiday screen's state.
 #[derive(Default)]
@@ -143,22 +141,6 @@ impl State {
             Err(e) => self.toast = Some(Toast::error(e.to_string())),
         }
     }
-}
-
-/// The year switcher: last year, this one and next, as a segmented control.
-fn year_bar(s: &State, k: &Kit) -> El {
-    let year = s.holidays.year;
-    let labels = [year - 1, year, year + 1].map(|y| y.to_string());
-    SegmentedControl::new(&labels, Some(1))
-        .label("Year")
-        .fit()
-        .on_pick(move |s: &mut State, i: usize, _: &mut Tx| {
-            if i != 1 {
-                s.show_holidays(year + i as i32 - 1);
-            }
-        })
-        .build(k)
-        .key("year-bar")
 }
 
 fn form(s: &State, k: &Kit) -> El {
@@ -299,7 +281,7 @@ pub fn page(s: &State, k: &Kit) -> El {
             "holiday-panel",
             format!("Holidays {}", h.year),
             Some(h.list.len()),
-            vec![year_bar(s, k)],
+            vec![year_bar(k, "year-bar", h.year, State::show_holidays)],
             holiday_table(s, k),
         ));
     col()

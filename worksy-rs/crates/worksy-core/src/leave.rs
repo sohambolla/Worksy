@@ -143,7 +143,7 @@ impl Db {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn add_ledger(
+    pub(crate) fn add_ledger(
         &self,
         employee_id: i64,
         record_id: Option<i64>,
