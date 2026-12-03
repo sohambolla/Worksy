@@ -1,6 +1,6 @@
-//! Rows of the 9 baseline tables and of `holidays` (migration 2), typed so that reading a row
-//! and writing it back stores exactly what TypeORM stored (see `oracle/README.md`, TypeORM
-//! sqlite storage formats).
+//! Rows of the 9 baseline tables, `holidays` (migration 2) and `attendance_type` (migration 3),
+//! typed so that reading a row and writing it back stores exactly what TypeORM stored (see
+//! `oracle/README.md`, TypeORM sqlite storage formats).
 
 use chrono::{NaiveDate, NaiveDateTime};
 use rusqlite::types::{FromSql, FromSqlError, FromSqlResult, ToSql, ToSqlOutput, ValueRef};
@@ -105,7 +105,20 @@ text_enum!(AttendanceStatus {
     Absent = "ABSENT",
     HalfDay = "HALF_DAY",
     Holiday = "HOLIDAY",
+    WeeklyOff = "WEEKLY_OFF",
+    CompOff = "COMP_OFF",
 });
+text_enum!(
+    /// Where the day was worked (migration 3). The old desktop app had no type.
+    AttendanceType {
+        Office = "OFFICE",
+        WorkFromHome = "WORK_FROM_HOME",
+        ClientSite = "CLIENT_SITE",
+        FieldWork = "FIELD_WORK",
+        BusinessTravel = "BUSINESS_TRAVEL",
+        Other = "OTHER",
+    }
+);
 text_enum!(HistoryAction { Marked = "MARKED", Updated = "UPDATED", Deleted = "DELETED" });
 text_enum!(LeaveTransactionType {
     Accrual = "ACCRUAL",
@@ -216,6 +229,7 @@ table!(AttendanceRecord = "attendance_records" {
     remarks: Option<String>,
     created_at: DateTime,
     updated_at: DateTime,
+    attendance_type: Option<AttendanceType>,
 });
 
 table!(AttendanceHistory = "attendance_history" {

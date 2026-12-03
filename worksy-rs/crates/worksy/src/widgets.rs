@@ -1,14 +1,16 @@
-//! Shared components every screen uses: the theme, the toast, the confirm dialog, and the
-//! Panel and DataTable every list screen is built from.
+//! Shared components every screen uses: the theme, the toast, the confirm dialog, the date
+//! picker, and the Panel and DataTable every list screen is built from.
 
 use std::borrow::Cow;
 use std::rc::Rc;
 
+use chrono::{Datelike, NaiveDate};
 use rune::{Align, Color, El, Shadow, TextEdit, Tx, col, el, row, text};
 use rune_kit::{
-    Button, ButtonVariant, Cell, Dialog, FieldMetrics, Kit, Table, TableColumn, TableState,
-    TableStyle, TextInput, Toast as KitToast, ToastRegion,
+    Button, ButtonVariant, Cell, Dialog, FieldMetrics, Kit, Placement, Popover, Table, TableColumn,
+    TableState, TableStyle, TextInput, Toast as KitToast, ToastRegion,
 };
+use worksy_core::models::Date;
 
 use crate::ui::{Action, State};
 
@@ -422,3 +424,122 @@ pub fn row_button(k: &Kit, key: &str, label: &str, f: impl Fn(&mut State) + 'sta
         .build(k)
         .key(key)
 }
+
+/// The date picker's state: open or not, and the month it shows.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct DatePicker {
+    pub open: bool,
+    /// `(year, month)` on show.
+    pub month: (i32, u32),
+}
+
+/// A button showing `current` that opens a month calendar (Monday first). ‹ and › page the
+/// months; picking a day closes it and calls `pick`. `lens` finds its [`DatePicker`].
+pub fn date_picker(
+    k: &Kit,
+    layer: &mut Vec<El>,
+    key: &str,
+    current: Date,
+    picker: DatePicker,
+    lens: fn(&mut State) -> &mut DatePicker,
+    pick: fn(&mut State, Date),
+) -> El {
+    let trigger = Button::new(current.0.format("%a %-d %b %Y").to_string())
+        .on_press(move |s: &mut State| {
+            let p = lens(s);
+            p.open = !p.open;
+            p.month = (current.year(), current.0.month());
+        })
+        .build(k)
+        .key(format!("{key}-button"));
+    let mut popover = Popover::new(key)
+        .label("Pick a date")
+        .trigger(trigger)
+        .placement(Placement::BottomStart)
+        .open(picker.open)
+        .on_close(move |s: &mut State| lens(s).open = false);
+    if !picker.open {
+        return popover.build(k, layer);
+    }
+    let (year, month) = picker.month;
+    let page = move |by: i32| {
+        move |s: &mut State| {
+            let p = lens(s);
+            let m = p.month.0 * 12 + p.month.1 as i32 - 1 + by;
+            p.month = (m.div_euclid(12), m.rem_euclid(12) as u32 + 1);
+        }
+    };
+    popover = popover.child(
+        row()
+            .key("month-bar")
+            .w_full()
+            .items_center()
+            .child(
+                Button::new("‹")
+                    .variant(ButtonVariant::Ghost)
+                    .on_press(page(-1))
+                    .build(k)
+                    .key("prev-month"),
+            )
+            .child(
+                row().grow(1.0).justify_center().child(
+                    text(
+                        NaiveDate::from_ymd_opt(year, month, 1)
+                            .map_or_else(String::new, |d| d.format("%B %Y").to_string()),
+                    )
+                    .key("month")
+                    .font(k.ty.ui_medium)
+                    .color(k.c.text_base),
+                ),
+            )
+            .child(
+                Button::new("›")
+                    .variant(ButtonVariant::Ghost)
+                    .on_press(page(1))
+                    .build(k)
+                    .key("next-month"),
+            ),
+    );
+    let cell = |el: El| col().w(DAY_CELL).h(DAY_CELL).center().child(el);
+    let mut weeks = vec![
+        row().key("weekdays").children(
+            ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"]
+                .map(|d| cell(text(d).font(k.ty.body).color(k.c.text_muted))),
+        ),
+    ];
+    let first = NaiveDate::from_ymd_opt(year, month, 1).expect("a real month");
+    let mut week = vec![cell(el()); first.weekday().num_days_from_monday() as usize];
+    for day in 1..=worksy_core::days_in_month(year, month) {
+        let date = Date(first.with_day(day).expect("in the month"));
+        week.push(cell(
+            Button::new(day.to_string())
+                .variant(if date == current {
+                    ButtonVariant::Contrast
+                } else {
+                    ButtonVariant::Ghost
+                })
+                .on_press(move |s: &mut State| {
+                    lens(s).open = false;
+                    pick(s, date);
+                })
+                .build(k)
+                .key(format!("day-{day}")),
+        ));
+        if week.len() == 7 {
+            weeks.push(
+                row()
+                    .key(format!("week-{}", weeks.len()))
+                    .children(std::mem::take(&mut week)),
+            );
+        }
+    }
+    if !week.is_empty() {
+        weeks.push(row().key(format!("week-{}", weeks.len())).children(week));
+    }
+    popover
+        .child(col().key("days").children(weeks))
+        .build(k, layer)
+}
+
+/// A day's square in the date picker.
+const DAY_CELL: f32 = 36.0;
