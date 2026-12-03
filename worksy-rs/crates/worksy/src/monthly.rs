@@ -217,7 +217,8 @@ fn day_cell(s: &State, k: &Kit, i: usize, day: usize) -> Cell {
     let p = &s.monthly;
     let selected = p.cursor.row == i && p.cursor.col == day;
     let (code, color, fill) = match &p.rows[i].days[day] {
-        ReportDay::NotEmployed => ("", None, None),
+        // Not employed, or not happened yet: blank.
+        ReportDay::NotEmployed | ReportDay::Future => ("", None, None),
         ReportDay::Record(r) => (
             r.status.short_code(),
             status_color(k, r.status, r.loss_of_pay),

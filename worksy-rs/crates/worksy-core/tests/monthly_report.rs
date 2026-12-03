@@ -386,3 +386,37 @@ fn a_month_loads_fast() {
         assert!(took.as_millis() < 100, "{took:?}");
     }
 }
+
+/// With today pinned to Wednesday 18 November, the unmarked days after it count toward
+/// nothing (not Absent, not in Total), even weekly offs; a recorded future day, planned
+/// paid leave on the 25th, counts as usual. Today itself and the days before still count.
+#[test]
+fn unmarked_future_days_count_toward_nothing() {
+    let (_t, db, agency) = setup();
+    db.set_today(Some(d("2026-11-18")));
+    let e = employee(&db, agency, 1, "2026-11-01");
+    for day in 1..=18 {
+        let date = format!("2026-11-{day:02}");
+        if day != 17 && !is_weekly_off(d(&date)) {
+            mark(&db, e, &date, S::Present);
+        }
+    }
+    mark(&db, e, "2026-11-25", S::PaidLeave);
+    let r = november(&db, e);
+    // 1st–18th: Sundays 1, 8, 15 and the 2nd Saturday 14 off, the 17th unmarked; plus the
+    // 25th's paid leave.
+    assert_eq!(columns(&r), [19., 13., 0., 4., 1., 0., 0., 1., 18.]);
+    assert_eq!(r.unmarked(), 1);
+    assert_eq!(r.days[16], ReportDay::Unmarked, "the 17th is past");
+    assert!(matches!(r.days[17], ReportDay::Record(_)), "today counts");
+    assert_eq!(r.days[18], ReportDay::Future, "the 19th");
+    assert_eq!(
+        r.days[21],
+        ReportDay::Future,
+        "Sunday the 22nd: not Weekly Off yet"
+    );
+    assert!(matches!(r.days[24], ReportDay::Record(_)), "planned leave");
+    // Today unmarked is still a working day gone by.
+    db.set_today(Some(d("2026-11-17")));
+    assert_eq!(november(&db, e).days[16], ReportDay::Unmarked);
+}

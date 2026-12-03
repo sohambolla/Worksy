@@ -383,3 +383,11 @@ fn a_file_without_the_columns_or_not_xlsx_is_refused_whole() {
     );
     assert_eq!(counts(&db), before);
 }
+
+/// The template is the same bytes whenever it is written: no creation time to the second.
+#[test]
+fn template_bytes_do_not_depend_on_the_clock() {
+    let first = worksy_core::employee_import_template().unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    assert_eq!(worksy_core::employee_import_template().unwrap(), first);
+}

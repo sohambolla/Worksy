@@ -36,7 +36,7 @@ pub struct Export {
 /// What a day cell shows: its code and font colour (`None` is plain).
 fn day_cell(day: &ReportDay) -> (&'static str, Option<u32>) {
     match day {
-        ReportDay::NotEmployed => ("", None),
+        ReportDay::NotEmployed | ReportDay::Future => ("", None),
         ReportDay::Unmarked => ("A", Some(RED)),
         ReportDay::Calendar(DayKind::Holiday(_)) => (S::Holiday.short_code(), Some(0x0D9488)),
         ReportDay::Calendar(_) => (S::WeeklyOff.short_code(), Some(0x6B7280)),

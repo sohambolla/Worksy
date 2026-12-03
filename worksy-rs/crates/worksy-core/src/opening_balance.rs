@@ -11,7 +11,7 @@ use std::collections::{HashMap, HashSet};
 use std::io::Cursor;
 
 use calamine::{Data, Reader, Xlsx};
-use rust_xlsxwriter::{Color, Format, Workbook};
+use rust_xlsxwriter::{Color, Format};
 
 use crate::db::{Db, Error, Result};
 use crate::employee_import::{cell_text, header_key, xlsx_error};
@@ -169,7 +169,7 @@ impl Db {
     /// The opening-balance template: a Balances sheet listing every active employee by name,
     /// and the Instructions sheet.
     pub fn opening_balance_template(&self) -> Result<Vec<u8>> {
-        let mut wb = Workbook::new();
+        let mut wb = crate::employee_import::template_workbook();
         let header = Format::new()
             .set_bold()
             .set_font_color(Color::White)
