@@ -451,6 +451,20 @@ pub fn row_button(k: &Kit, key: &str, label: &str, f: impl Fn(&mut State) + 'sta
         .key(key)
 }
 
+/// A [`row_button`] whose action needs the `Tx`, to focus or scroll.
+pub fn row_button_tx(
+    k: &Kit,
+    key: &str,
+    label: &str,
+    f: impl Fn(&mut State, &mut Tx) + 'static,
+) -> El {
+    Button::new(label)
+        .variant(ButtonVariant::Ghost)
+        .on_press_tx(f)
+        .build(k)
+        .key(key)
+}
+
 /// The date picker's state: open or not, and the month it shows.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct DatePicker {
