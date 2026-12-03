@@ -38,6 +38,7 @@ assert the new behaviour instead). The tag is on the case, or on one step when o
 
 | Case | `superseded_by` | Why |
 |---|---|---|
+| `attendance/03` | #24 (US 102) | The 9 days over the yearly carry cap are written as a `LAPSE` entry dated the leave year's last day; balances are unchanged |
 | `attendance/08` | #12 (US 74) | Over-balance PL is saved: the balance it has is deducted and the uncovered part is loss of pay |
 | `attendance/09` | US 71 | PL is its own column, not counted in Present |
 | `seed/01`–`03` | US 7 | Seed is `admin/admin` + forced change when no admin exists; no production mode |

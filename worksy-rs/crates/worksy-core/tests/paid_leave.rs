@@ -34,6 +34,7 @@ fn setup(per_month: f64) -> (tempfile::TempDir, Db, i64) {
             leave_year_end_month: 12,
             carry_forward: false,
             max_carry_forward: 0.0,
+            ..PolicyInput::default()
         },
     )
     .unwrap();
@@ -100,7 +101,9 @@ fn paid_leave_past_the_balance_is_loss_of_pay_not_refused() {
         "no deduction"
     );
     assert_eq!(
-        db.paid_leave_balance(e, d("2026-01-31")).unwrap(),
+        db.paid_leave_balance(e, d("2026-01-31"))
+            .unwrap()
+            .map(|b| b.balance),
         Some(0.0)
     );
 }
@@ -300,7 +303,9 @@ fn migration_sets_loss_of_pay_for_old_absent_and_half_days() {
 fn balance_counts_accruals_due_without_writing_them() {
     let (_t, db, e) = setup(1.25);
     assert_eq!(
-        db.paid_leave_balance(e, d("2026-03-15")).unwrap(),
+        db.paid_leave_balance(e, d("2026-03-15"))
+            .unwrap()
+            .map(|b| b.balance),
         Some(3.75)
     );
     let n: i64 = db
@@ -310,7 +315,9 @@ fn balance_counts_accruals_due_without_writing_them() {
     assert_eq!(n, 0, "nothing written");
     mark(&db, e, "2026-03-15", S::HalfDayPl).unwrap();
     assert_eq!(
-        db.paid_leave_balance(e, d("2026-03-15")).unwrap(),
+        db.paid_leave_balance(e, d("2026-03-15"))
+            .unwrap()
+            .map(|b| b.balance),
         Some(3.25)
     );
 }

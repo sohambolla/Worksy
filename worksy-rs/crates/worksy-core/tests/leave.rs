@@ -28,6 +28,8 @@ fn setup() -> (tempfile::TempDir, Db, i64) {
             leave_year_end_month: 12,
             carry_forward: false,
             max_carry_forward: 0.0,
+            month_carry_forward: true,
+            max_month_carry_forward: 0.0,
         },
     )
     .unwrap();
@@ -90,7 +92,9 @@ fn a_debit_turns_later_paid_leave_into_loss_of_pay_and_a_credit_covers_it_again(
     mark_pl(&db, e, "2026-03-05");
     assert_eq!(lop(&db, e, "2026-03-05"), 0.0);
     assert_eq!(
-        db.paid_leave_balance(e, d("2026-03-05")).unwrap(),
+        db.paid_leave_balance(e, d("2026-03-05"))
+            .unwrap()
+            .map(|b| b.balance),
         Some(2.0)
     );
 
@@ -102,7 +106,9 @@ fn a_debit_turns_later_paid_leave_into_loss_of_pay_and_a_credit_covers_it_again(
     assert_eq!(t.created_by.as_deref(), Some("admin"));
     assert_eq!(lop(&db, e, "2026-03-05"), 1.0);
     assert_eq!(
-        db.paid_leave_balance(e, d("2026-03-05")).unwrap(),
+        db.paid_leave_balance(e, d("2026-03-05"))
+            .unwrap()
+            .map(|b| b.balance),
         Some(0.0)
     );
 

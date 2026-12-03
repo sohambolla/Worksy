@@ -5,9 +5,13 @@
 //! Paid leave (1 day) and HDPL (0.5) take what the balance covers. The rest of the day is loss
 //! of pay with no deduction, where the old app refused the mark.
 //!
+//! Carry-forward (#24): at each month end the policy's month rule, and at the leave year's end
+//! its year rule too, decide what carries on; the rest is written as a `LAPSE` entry dated
+//! that last day. A lapse counts from the day after it, so leave on the last day still has it.
+//!
 //! Comp off (1 day) and HDCO (0.5) do the same against the comp-off ledger (#14): the same
 //! table with `ledger_kind = 'COMP_OFF'`, credited and adjusted by hand, with no accrual,
-//! expiry or carry-forward.
+//! expiry or carry-forward. Every paid-leave query here filters on `ledger_kind = 'PL'`.
 
 use chrono::{Datelike, NaiveDate};
 use rusqlite::params;
@@ -97,6 +101,41 @@ impl DayCount {
         }
         c
     }
+}
+
+/// The period a carry-forward closes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Period {
+    Month,
+    /// The leave year's last month: the month rule, then the year rule.
+    Year,
+}
+
+/// What of `balance`, left at the end of `period`, carries on and what lapses:
+/// `(carried, lapsed)`. Nothing lapses from a zero or negative balance.
+pub fn carry_forward(p: &AgencyLeavePolicy, balance: f64, period: Period) -> (f64, f64) {
+    if balance <= 0.0 {
+        return (0.0, 0.0);
+    }
+    // A cap of 0 is no cap.
+    let keep = |on: bool, cap: f64, b: f64| match (on, cap > 0.0) {
+        (false, _) => 0.0,
+        (true, true) => b.min(cap),
+        (true, false) => b,
+    };
+    let mut carried = keep(p.month_carry_forward, p.max_month_carry_forward, balance);
+    if period == Period::Year {
+        carried = keep(p.carry_forward, p.max_carry_forward, carried);
+    }
+    (round_days(carried), round_days(balance - carried))
+}
+
+/// `employee_id`'s leave balance on `date`, and what lapsed in its leave year before it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct DayBalance {
+    pub balance: f64,
+    /// Days lapsed so far this leave year, as a positive number.
+    pub lapsed: f64,
 }
 
 fn month_start(year: i32, month: u32) -> Date {
@@ -189,18 +228,74 @@ impl Db {
         Ok(())
     }
 
+    /// The ledger from `start` up to `date`, without lapses dated `date` (they count from the
+    /// next day).
+    fn balance_on(&self, employee_id: i64, start: Date, date: Date) -> Result<f64> {
+        let sum: f64 = self.conn().query_row(
+            "SELECT coalesce(sum(amount), 0) FROM leave_transactions WHERE employee_id = ?1 \
+             AND ledger_kind = 'PL' AND date >= ?2 AND date <= ?3 \
+             AND NOT (type = 'LAPSE' AND date = ?3)",
+            params![employee_id, start, date],
+            |r| r.get(0),
+        )?;
+        Ok(round_days(sum))
+    }
+
+    /// Writes the lapse due at `end`, the last day of a month (or leave year, for
+    /// [`Period::Year`]) of the leave year from `start`, as a delta on what is there.
+    fn reconcile_lapse(
+        &self,
+        employee: &Employee,
+        policy: &AgencyLeavePolicy,
+        start: Date,
+        end: Date,
+        period: Period,
+    ) -> Result<()> {
+        let balance = self.balance_on(employee.id, start, end)?;
+        let (_, lapsed) = carry_forward(policy, balance, period);
+        let existing: f64 = self.conn().query_row(
+            "SELECT coalesce(sum(amount), 0) FROM leave_transactions \
+             WHERE employee_id = ?1 AND ledger_kind = 'PL' AND type = 'LAPSE' AND date = ?2",
+            params![employee.id, end],
+            |r| r.get(0),
+        )?;
+        let delta = round_days(-lapsed - existing);
+        if delta == 0.0 {
+            return Ok(());
+        }
+        let what = match period {
+            Period::Month => "month",
+            Period::Year => "leave year",
+        };
+        self.add_ledger(
+            LedgerKind::PaidLeave,
+            employee.id,
+            None,
+            T::Lapse,
+            delta,
+            end,
+            end.year(),
+            format!(
+                "Unused leave lapsed at {what} end under agency policy #{}",
+                policy.id
+            ),
+            "system",
+        )
+    }
+
     fn opening_balance(&self, employee_id: i64) -> Result<Option<LeaveTransaction>> {
         Ok(self
             .select::<LeaveTransaction>(
-                "employee_id = ?1 AND type = 'OPENING_BALANCE'",
+                "employee_id = ?1 AND type = 'OPENING_BALANCE' AND ledger_kind = 'PL'",
                 [employee_id],
             )?
             .into_iter()
             .next())
     }
 
-    /// Writes the policy's monthly accruals and yearly carry-forwards up to `date`, as the old
-    /// `ensurePolicyAccruals` did. Existing entries are kept; carry-forwards get delta rows.
+    /// Writes the policy's monthly accruals, lapses and yearly carry-forwards up to `date`, as
+    /// the old `ensurePolicyAccruals` did. Existing entries are kept; lapses and carry-forwards
+    /// get delta rows, except before the policy's `carry_rules_from`, which stay as they are.
     fn ensure_policy_accruals(
         &self,
         employee: &Employee,
@@ -235,6 +330,7 @@ impl Db {
             let ey = if wraps(policy) { y + 1 } else { y };
             month_end(ey, end)
         };
+        let frozen = |d: Date| policy.carry_rules_from.is_some_and(|from| d < from);
         for cycle_year in first_cycle_year..=target.start_year {
             let cycle_start = month_start(cycle_year, start);
             let cutoff = if cycle_year == target.start_year {
@@ -243,7 +339,7 @@ impl Db {
                 cycle_end(cycle_year)
             };
 
-            if cycle_year > first_cycle_year && policy.carry_forward {
+            if cycle_year > first_cycle_year && policy.carry_forward && !frozen(cycle_start) {
                 let prev = cycle_year - 1;
                 let (prev_start, prev_end) = (month_start(prev, start), cycle_end(prev));
                 let rows = self.ledger_rows(employee.id)?;
@@ -314,6 +410,16 @@ impl Db {
                     )?;
                     accrued.push(on);
                 }
+                // A closed month: its lapse is due.
+                let last = month_end(year, month);
+                if (cycle_year < target.start_year || last < date) && !frozen(last) {
+                    let period = if month == end {
+                        Period::Year
+                    } else {
+                        Period::Month
+                    };
+                    self.reconcile_lapse(employee, policy, cycle_start, last, period)?;
+                }
                 month += 1;
                 if month > 12 {
                     (month, year) = (1, year + 1);
@@ -379,13 +485,7 @@ impl Db {
             };
             self.ensure_policy_accruals(employee, policy, date)?;
             let start = cycle(date, policy)?.start;
-            let balance = round_days(
-                self.ledger_rows(employee.id)?
-                    .iter()
-                    .filter(|t| t.date >= start && t.date <= date)
-                    .map(|t| t.amount)
-                    .sum(),
-            );
+            let balance = self.balance_on(employee.id, start, date)?;
             // What is left without this record's own entries.
             let available = round_days(balance - existing).max(0.0);
             let covered = available.min(need);
@@ -523,11 +623,44 @@ impl Db {
         Ok(())
     }
 
+    /// Brings every active employee of `agency_id` up to the start of this month under
+    /// `policy`, so a change to its carry rules leaves closed months as they were.
+    pub(crate) fn close_periods(&self, agency_id: i64, policy: &AgencyLeavePolicy) -> Result<()> {
+        let today = self.today();
+        let from = month_start(today.year(), today.0.month());
+        for e in self.select::<Employee>("agency_id = ?1 AND active = 1", [agency_id])? {
+            match self.ensure_policy_accruals(&e, policy, from) {
+                // Not eligible yet, or outside the leave year: nothing is due.
+                Ok(()) | Err(Error::Refused(_)) => {}
+                Err(e) => return Err(e),
+            }
+        }
+        Ok(())
+    }
+
+    /// Writes what `policy` has due for `e` up to `date` (accruals, lapses, carry-forwards), for
+    /// a balance read. Nothing when `e` is not yet eligible or `date` is outside the leave year.
+    pub(crate) fn materialize_policy(
+        &self,
+        e: &Employee,
+        policy: &AgencyLeavePolicy,
+        date: Date,
+    ) -> Result<()> {
+        let tx = self.conn().unchecked_transaction()?;
+        match self.ensure_policy_accruals(e, policy, date) {
+            Ok(()) | Err(Error::Refused(_)) => {}
+            Err(e) => return Err(e),
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
     /// `employee_id`'s paid-leave balance on `date`: the ledger from the start of that leave
-    /// year up to `date`. `None` when their agency has no active policy or `date` is outside
-    /// its leave year. Accruals and carry-forwards due by `date` count even before a mark
-    /// writes them: they are written in a transaction that is rolled back.
-    pub fn paid_leave_balance(&self, employee_id: i64, date: Date) -> Result<Option<f64>> {
+    /// year up to `date`, and what lapsed before it. `None` when their agency has no active
+    /// policy or `date` is outside its leave year. Accruals, lapses and carry-forwards due by
+    /// `date` count even before a mark writes them: they are written in a transaction that is
+    /// rolled back.
+    pub fn paid_leave_balance(&self, employee_id: i64, date: Date) -> Result<Option<DayBalance>> {
         let Some(e) = self.select::<Employee>("id = ?1", [employee_id])?.pop() else {
             return refused("Employee not found");
         };
@@ -540,13 +673,17 @@ impl Db {
         let _rollback = self.conn().unchecked_transaction()?;
         // Before joining or eligibility there is nothing to accrue: the ledger as it is.
         let _ = self.ensure_policy_accruals(&e, &policy, date);
-        let sum: f64 = self.conn().query_row(
+        let lapsed: f64 = self.conn().query_row(
             "SELECT coalesce(sum(amount), 0) FROM leave_transactions \
-             WHERE employee_id = ?1 AND ledger_kind = 'PL' AND date >= ?2 AND date <= ?3",
+             WHERE employee_id = ?1 AND ledger_kind = 'PL' AND type = 'LAPSE' \
+             AND date >= ?2 AND date < ?3",
             params![employee_id, c.start, date],
             |r| r.get(0),
         )?;
-        Ok(Some(round_days(sum)))
+        Ok(Some(DayBalance {
+            balance: self.balance_on(employee_id, c.start, date)?,
+            lapsed: round_days(-lapsed),
+        }))
     }
 }
 

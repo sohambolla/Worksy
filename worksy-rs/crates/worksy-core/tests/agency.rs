@@ -136,6 +136,7 @@ fn new_policy_replaces_the_active_one_and_keeps_history() {
         leave_year_end_month: 3,
         carry_forward: false,
         max_carry_forward: 5.0,
+        ..PolicyInput::default()
     };
     let p = db.create_leave_policy(3, &input).unwrap();
     assert_eq!(PolicyInput::from(&p), input);

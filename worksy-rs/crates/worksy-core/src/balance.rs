@@ -30,6 +30,8 @@ pub struct LeaveBalance {
     /// Adjustments (refunds and manual ones) and the opening balance.
     pub adjustments: f64,
     pub carry_forward: f64,
+    /// Unused leave that lapsed (#24), as a positive number.
+    pub lapsed: f64,
     pub available: f64,
     /// 0 without an active policy.
     pub leaves_per_month: f64,
@@ -52,8 +54,12 @@ impl Db {
             )
             .unwrap_or_default();
         let policy = self.active_policy(e.agency_id)?;
-        if policy.is_some() && year == self.today().year() {
-            self.initialize_leaves(employee_id, year, "system")?;
+        if let Some(p) = &policy {
+            if year == self.today().year() {
+                self.initialize_leaves(employee_id, year, "system")?;
+            }
+            // Lapses and carry-forwards due by today, written lazily like accruals (#24).
+            self.materialize_policy(&e, p, self.today())?;
         }
         let rows = self.select::<LeaveTransaction>(
             "employee_id = ?1 AND year = ?2 AND ledger_kind = 'PL'",
@@ -71,7 +77,8 @@ impl Db {
         let deducted = -total(&[T::Deduction]) + 0.0;
         let adjustments = total(&[T::Adjustment, T::OpeningBalance]);
         let carry_forward = total(&[T::CarryForward]);
-        let available = round_days(carry_forward + accrued - deducted + adjustments);
+        let lapsed = -total(&[T::Lapse]) + 0.0;
+        let available = round_days(carry_forward + accrued - deducted + adjustments - lapsed);
         let (leaves_per_month, eligible_months, projected_year_end) = match &policy {
             None => (0.0, None, available),
             Some(p) => {
@@ -82,8 +89,10 @@ impl Db {
                     std::cmp::Ordering::Greater => 13,
                 };
                 let months = (p.leave_year_end_month + 1).saturating_sub(start);
+                // Lapses so far; later ones depend on leave not yet taken.
                 let projected = round_days(
-                    carry_forward + f64::from(months) * p.leaves_per_month - deducted + adjustments,
+                    carry_forward + f64::from(months) * p.leaves_per_month - deducted + adjustments
+                        - lapsed,
                 );
                 (p.leaves_per_month, Some(months), projected)
             }
@@ -98,6 +107,7 @@ impl Db {
             deducted,
             adjustments,
             carry_forward,
+            lapsed,
             available,
             leaves_per_month,
             eligible_months,

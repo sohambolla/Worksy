@@ -82,6 +82,7 @@ fn kind_label(t: &LeaveTransaction) -> &'static str {
         T::CarryForward => "Carry forward",
         T::OpeningBalance => "Opening balance",
         T::Credit => "Credit",
+        T::Lapse => "Lapsed",
     }
 }
 
@@ -460,6 +461,7 @@ fn balance_table(s: &State, k: &Kit) -> El {
     .column("accrued", "Accrued", 70.0, Align::End)
     .column("taken", "Taken", 60.0, Align::End)
     .column("adjusted", "Adjusted", 76.0, Align::End)
+    .column("lapsed", "Lapsed", 66.0, Align::End)
     .column("balance", "Balance", 70.0, Align::End)
     .column("projected", "Year end", 76.0, Align::End)
     .cells(|s, i, col| {
@@ -473,6 +475,7 @@ fn balance_table(s: &State, k: &Kit) -> El {
             "accrued" => n(b.accrued),
             "taken" => n(b.deducted),
             "adjusted" => n(b.adjustments),
+            "lapsed" => n(b.lapsed),
             "balance" => n(b.available),
             _ => n(b.projected_year_end).muted(),
         }

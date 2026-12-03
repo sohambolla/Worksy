@@ -110,7 +110,7 @@ pub struct Page {
     pub remarks: TextEdit,
     pub picker: Option<Picker>,
     /// The form employee's paid-leave balance on `date`; `None` without an active policy.
-    pub balance: Option<f64>,
+    pub balance: Option<worksy_core::DayBalance>,
     /// The form employee's comp-off balance on `date`.
     pub comp_off: f64,
     /// The employee whose change history shows, and their changes on `date`.
@@ -478,8 +478,14 @@ fn form_panel(s: &State, k: &Kit, employee_id: i64, layer: &mut Vec<El>) -> El {
             p.balance.map_or(
                 "No paid leave: the agency has no leave policy for this day".into(),
                 |b| {
+                    let lapsed = if b.lapsed > 0.0 {
+                        format!(" {} day(s) lapsed earlier this leave year.", b.lapsed)
+                    } else {
+                        String::new()
+                    };
                     format!(
-                        "Paid-leave balance on this day: {b} day(s). Leave past it is loss of pay."
+                        "Paid-leave balance on this day: {} day(s). Leave past it is loss of pay.{lapsed}",
+                        b.balance
                     )
                 },
             ),

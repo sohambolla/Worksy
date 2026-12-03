@@ -14,7 +14,7 @@ mod leave;
 pub mod models;
 mod settings;
 
-pub use agency::{AgencyInput, ListedPolicy, PolicyInput};
+pub use agency::{AgencyInput, ListedPolicy, PolicyInput, carry_summary};
 pub use attendance::{Day, DayRow, Mark};
 pub use auth::{MIN_PASSWORD_LEN, Profile, Session};
 pub use balance::LeaveBalance;
@@ -31,7 +31,7 @@ pub use employee::{
 };
 pub use employee_import::{ImportReport, ImportRow, employee_import_template};
 pub use flag::{FlagCounts, ListedFlag};
-pub use leave::{DayCount, comp_off_days, paid_leave_days};
+pub use leave::{DayBalance, DayCount, Period, carry_forward, comp_off_days, paid_leave_days};
 pub use settings::{Settings, ZOOM_MAX, ZOOM_MIN, ZOOM_STEP, settings_file};
 
 /// The app version, shared by every Worksy crate.

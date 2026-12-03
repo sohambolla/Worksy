@@ -199,7 +199,11 @@ fn deleting_or_changing_a_comp_off_day_refunds_it_to_later_days() {
 fn switching_between_paid_leave_and_comp_off_moves_ledgers() {
     let (_t, db) = fixture();
     credit(&db, "2026-11-29", 1.0);
-    let pl_before = db.paid_leave_balance(E, d("2026-12-07")).unwrap().unwrap();
+    let pl_before = db
+        .paid_leave_balance(E, d("2026-12-07"))
+        .unwrap()
+        .unwrap()
+        .balance;
     assert!(pl_before >= 1.0, "employee 3 has paid leave: {pl_before}");
     mark(&db, "2026-12-07", S::PaidLeave).unwrap();
     let r = record(&db, "2026-12-07");
@@ -207,7 +211,9 @@ fn switching_between_paid_leave_and_comp_off_moves_ledgers() {
     mark(&db, "2026-12-07", S::CompOff).unwrap();
     assert_eq!((net(&db, &r, "PL"), net(&db, &r, "COMP_OFF")), (0.0, -1.0));
     assert_eq!(
-        db.paid_leave_balance(E, d("2026-12-07")).unwrap(),
+        db.paid_leave_balance(E, d("2026-12-07"))
+            .unwrap()
+            .map(|b| b.balance),
         Some(pl_before)
     );
     mark(&db, "2026-12-07", S::HalfDayPl).unwrap();
