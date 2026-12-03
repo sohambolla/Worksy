@@ -8,6 +8,8 @@
 //! Carry-forward (#24): at each month end the policy's month rule, and at the leave year's end
 //! its year rule too, decide what carries on; the rest is written as a `LAPSE` entry dated
 //! that last day. A lapse counts from the day after it, so leave on the last day still has it.
+//! An opening balance (#19) holds every lapse and carry-forward before its date, so they start
+//! after it.
 //!
 //! Comp off (1 day) and HDCO (0.5) do the same against the comp-off ledger (#14): the same
 //! table with `ledger_kind = 'COMP_OFF'`, credited and adjusted by hand, with no accrual,
@@ -331,6 +333,9 @@ impl Db {
             month_end(ey, end)
         };
         let frozen = |d: Date| policy.carry_rules_from.is_some_and(|from| d < from);
+        // An opening balance already holds what lapsed or carried up to its date (#19): a
+        // lapse counts from the day after its date, a carry-forward from its own.
+        let opened = |d: Date| opening.as_ref().is_some_and(|o| d < o.date);
         for cycle_year in first_cycle_year..=target.start_year {
             let cycle_start = month_start(cycle_year, start);
             let cutoff = if cycle_year == target.start_year {
@@ -339,7 +344,11 @@ impl Db {
                 cycle_end(cycle_year)
             };
 
-            if cycle_year > first_cycle_year && policy.carry_forward && !frozen(cycle_start) {
+            if cycle_year > first_cycle_year
+                && policy.carry_forward
+                && !frozen(cycle_start)
+                && opening.as_ref().is_none_or(|o| cycle_start > o.date)
+            {
                 let prev = cycle_year - 1;
                 let (prev_start, prev_end) = (month_start(prev, start), cycle_end(prev));
                 let rows = self.ledger_rows(employee.id)?;
@@ -412,7 +421,8 @@ impl Db {
                 }
                 // A closed month: its lapse is due.
                 let last = month_end(year, month);
-                if (cycle_year < target.start_year || last < date) && !frozen(last) {
+                if (cycle_year < target.start_year || last < date) && !frozen(last) && !opened(last)
+                {
                     let period = if month == end {
                         Period::Year
                     } else {

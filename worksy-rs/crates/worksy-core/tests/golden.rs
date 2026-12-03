@@ -411,7 +411,7 @@ fn state_rows(db: &worksy_core::Db, table: &str, want: &[Row]) -> Vec<Row> {
         .collect()
 }
 
-/// The golden `workbook` (sheets of text rows, plus images anchored by their top-left cell)
+/// The golden `workbook` (sheets of text or number rows, plus images anchored by their top-left cell)
 /// as an .xlsx file.
 fn golden_xlsx(v: &Value) -> Vec<u8> {
     use base64::Engine;
@@ -421,9 +421,16 @@ fn golden_xlsx(v: &Value) -> Vec<u8> {
         let ws = wb.add_worksheet().set_name(name).unwrap();
         for (r, row) in (0u32..).zip(sheet["rows"].as_array().unwrap()) {
             for (c, cell) in (0u16..).zip(row.as_array().unwrap()) {
-                let text = cell.as_str().unwrap();
-                if !text.is_empty() {
-                    ws.write_string(r, c, text).unwrap();
+                match cell {
+                    Value::Number(n) => {
+                        ws.write_number(r, c, n.as_f64().unwrap()).unwrap();
+                    }
+                    _ => {
+                        let text = cell.as_str().unwrap();
+                        if !text.is_empty() {
+                            ws.write_string(r, c, text).unwrap();
+                        }
+                    }
                 }
             }
         }
@@ -879,8 +886,76 @@ fn leave_step(db: &worksy_core::Db, step: &Step) -> Result<Value, String> {
                 })
                 .map_err(|e| e.to_string())
         }
+        "opening_balance_preview" => db
+            .preview_opening_balances(
+                &golden_xlsx(arg("workbook")),
+                arg("as_of_date").as_str().unwrap(),
+            )
+            .map(|p| opening_preview_json(&p))
+            .map_err(|e| e.to_string()),
+        "opening_balance_import" => {
+            let inputs: Vec<(i64, f64)> = arg("rows")
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|r| {
+                    (
+                        r["employee_id"].as_i64().unwrap(),
+                        r["balance"].as_f64().unwrap(),
+                    )
+                })
+                .collect();
+            let as_of = arg("as_of_date").as_str().unwrap();
+            let by = arg("created_by").as_str().unwrap();
+            db.import_opening_balances(as_of, &inputs, by)
+                .map(|rows| {
+                    let rows: Vec<Value> = rows
+                        .iter()
+                        .map(|r| {
+                            serde_json::json!({
+                                "employee_id": r.employee_id, "employee_name": r.employee_name,
+                                "opening_balance": r.opening_balance, "adjustment": r.adjustment,
+                            })
+                        })
+                        .collect();
+                    serde_json::json!({ "imported": rows.len(), "as_of_date": as_of, "rows": rows })
+                })
+                .map_err(|e| e.to_string())
+        }
         other => panic!("unexpected call {other}"),
     }
+}
+
+/// A preview as the old `previewOpeningBalanceImport` returned it: unset fields left out.
+fn opening_preview_json(p: &worksy_core::OpeningPreview) -> Value {
+    let rows: Vec<Value> = p
+        .rows
+        .iter()
+        .map(|r| {
+            let mut o = serde_json::Map::new();
+            o.insert("row".into(), r.row.into());
+            let mut put = |k: &str, v: Option<Value>| {
+                if let Some(v) = v {
+                    o.insert(k.into(), v);
+                }
+            };
+            put("employee_name", r.employee_name.clone().map(Into::into));
+            put("employee_id", r.employee_id.map(Into::into));
+            put("agency_name", r.agency_name.clone().map(Into::into));
+            put("opening_balance", r.opening_balance.map(Into::into));
+            put(
+                "current_ledger_balance",
+                r.current_ledger_balance.map(Into::into),
+            );
+            put("adjustment", r.adjustment.map(Into::into));
+            put("error", r.error.clone().map(Into::into));
+            Value::Object(o)
+        })
+        .collect();
+    serde_json::json!({
+        "as_of_date": p.as_of.to_string(), "total_rows": p.rows.len(),
+        "valid_rows": p.valid_rows(), "error_count": p.error_count(), "rows": rows,
+    })
 }
 
 fn without_created_by(mut v: Value) -> Value {
@@ -890,9 +965,8 @@ fn without_created_by(mut v: Value) -> Value {
     v
 }
 
-/// `leave/*` through the facade, with today pinned to `as_of`. In `02` the opening-balance
-/// preview and import belong to #19: its import step is stood in for by writing the row the
-/// import makes (from `expect_state`), and the balance after it replays here.
+/// `leave/*` through the facade, with today pinned to `as_of`, the opening-balance preview
+/// and import (`02`) included.
 #[test]
 fn leave_cases() {
     let tmp = tempfile::tempdir().unwrap();
@@ -909,31 +983,6 @@ fn leave_cases() {
         );
         db.set_today(Some(case.as_of.parse().unwrap()));
         for step in &case.steps {
-            match step.call.as_str() {
-                "opening_balance_preview" => continue,
-                "opening_balance_import" => {
-                    let row = &case.expect_state.as_ref().unwrap()["leave_transactions"][0];
-                    assert_eq!(row["type"], "OPENING_BALANCE");
-                    db.conn()
-                        .execute(
-                            "INSERT INTO leave_transactions \
-                             (employee_id, type, amount, date, year, remarks, created_by) \
-                             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-                            rusqlite::params![
-                                row["employee_id"].as_i64(),
-                                row["type"].as_str(),
-                                row["amount"].as_f64(),
-                                row["date"].as_str(),
-                                row["year"].as_i64(),
-                                row["remarks"].as_str(),
-                                row["created_by"].as_str(),
-                            ],
-                        )
-                        .unwrap();
-                    continue;
-                }
-                _ => {}
-            }
             let got = leave_step(&db, step);
             match &step.expect {
                 Expect::Result(want) => {

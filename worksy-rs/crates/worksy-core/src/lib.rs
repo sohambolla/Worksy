@@ -12,6 +12,7 @@ mod employee_import;
 mod flag;
 mod leave;
 pub mod models;
+mod opening_balance;
 mod settings;
 
 pub use agency::{AgencyInput, ListedPolicy, PolicyInput, carry_summary};
@@ -32,6 +33,7 @@ pub use employee::{
 pub use employee_import::{ImportReport, ImportRow, employee_import_template};
 pub use flag::{FlagCounts, ListedFlag};
 pub use leave::{DayBalance, DayCount, Period, carry_forward, comp_off_days, paid_leave_days};
+pub use opening_balance::{OPENING_MAX_ROWS, OpeningImported, OpeningPreview, OpeningRow};
 pub use settings::{Settings, ZOOM_MAX, ZOOM_MIN, ZOOM_STEP, settings_file};
 
 /// The app version, shared by every Worksy crate.

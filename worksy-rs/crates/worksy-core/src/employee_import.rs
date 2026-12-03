@@ -116,7 +116,7 @@ fn refused<T>(msg: impl Into<String>) -> Result<T> {
     Err(Error::Refused(msg.into()))
 }
 
-fn xlsx_error(e: XlsxError) -> Error {
+pub(crate) fn xlsx_error(e: XlsxError) -> Error {
     Error::Refused(format!("Could not write the workbook: {e}"))
 }
 
@@ -158,7 +158,7 @@ pub fn employee_import_template() -> Result<Vec<u8>> {
 }
 
 /// A header cell as the old import compared it: lower case, letters and digits only.
-fn header_key(text: &str) -> String {
+pub(crate) fn header_key(text: &str) -> String {
     text.trim()
         .to_lowercase()
         .chars()
@@ -167,7 +167,7 @@ fn header_key(text: &str) -> String {
 }
 
 /// A cell as text, as exceljs' cell values came out of the old `cellText`.
-fn cell_text(d: &Data) -> String {
+pub(crate) fn cell_text(d: &Data) -> String {
     match d {
         Data::Empty => String::new(),
         Data::String(s) | Data::DateTimeIso(s) | Data::DurationIso(s) => s.trim().to_owned(),

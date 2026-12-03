@@ -1,0 +1,428 @@
+//! The opening-balance template, preview and import (#19) through the core facade: on a
+//! temporary copy of `oracle/fixture.sqlite`, and on fresh databases for how the paid-leave
+//! reconciliation and the carry-forward rules start from the imported balance.
+
+use calamine::{Data, Reader, Xlsx};
+use worksy_core::models::{AttendanceRecord, AttendanceStatus as S, Date, LeaveTransaction};
+use worksy_core::{AgencyInput, Db, EmployeeInput, Error, Mark, PolicyInput};
+
+const FIXTURE: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../../oracle/fixture.sqlite"
+);
+
+fn d(s: &str) -> Date {
+    s.parse().unwrap()
+}
+
+fn refusal<T: std::fmt::Debug>(r: worksy_core::Result<T>) -> String {
+    match r {
+        Err(Error::Refused(m)) => m,
+        other => panic!("expected a refusal, got {other:?}"),
+    }
+}
+
+/// The fixture, migrated into a temp dir, today 2026-12-02.
+fn fixture() -> (tempfile::TempDir, Db) {
+    let tmp = tempfile::tempdir().unwrap();
+    let report = worksy_core::migrate(FIXTURE.as_ref(), tmp.path(), false).unwrap();
+    let db = Db::open(&report.target).unwrap();
+    db.set_today(Some(d("2026-12-02")));
+    (tmp, db)
+}
+
+/// A workbook with one sheet of rows; a cell that parses as a number is written as one.
+fn workbook(sheet: &str, rows: &[&[&str]]) -> Vec<u8> {
+    let mut wb = rust_xlsxwriter::Workbook::new();
+    let ws = wb.add_worksheet().set_name(sheet).unwrap();
+    for (r, row) in (0u32..).zip(rows) {
+        for (c, cell) in (0u16..).zip(row.iter()) {
+            match cell.parse::<f64>() {
+                Ok(n) => ws.write_number(r, c, n).map(|_| ()),
+                Err(_) if cell.is_empty() => Ok(()),
+                Err(_) => ws.write_string(r, c, *cell).map(|_| ()),
+            }
+            .unwrap();
+        }
+    }
+    wb.save_to_buffer().unwrap()
+}
+
+fn ledger(db: &Db) -> Vec<LeaveTransaction> {
+    db.all::<LeaveTransaction>().unwrap()
+}
+
+#[test]
+fn template_lists_active_employees_and_reads_back_as_rows_to_fill() {
+    let (_t, db) = fixture();
+    let xlsx = db.opening_balance_template().unwrap();
+    let mut wb: Xlsx<_> = Xlsx::new(std::io::Cursor::new(&xlsx)).unwrap();
+    assert_eq!(wb.sheet_names(), ["Balances", "Instructions"]);
+    let rows: Vec<Vec<String>> = wb
+        .worksheet_range("Balances")
+        .unwrap()
+        .rows()
+        .map(|r| r.iter().map(Data::to_string).collect())
+        .collect();
+    assert_eq!(rows[0], ["Full Name", "Leave Balance (Days)"]);
+    let names: Vec<&str> = rows[1..].iter().map(|r| r[0].as_str()).collect();
+    let active = db.employees("", None).unwrap();
+    assert_eq!(names.len(), 19);
+    assert_eq!(
+        names,
+        active
+            .iter()
+            .map(|e| e.employee.full_name.as_str())
+            .collect::<Vec<_>>()
+    );
+    let help = wb.worksheet_range("Instructions").unwrap();
+    assert_eq!(
+        help.get_value((0, 0)).unwrap().to_string(),
+        "Existing leave balance import"
+    );
+
+    // Untouched, every row still needs its balance.
+    let p = db.preview_opening_balances(&xlsx, "2026-12-02").unwrap();
+    assert_eq!((p.rows.len(), p.valid_rows(), p.error_count()), (19, 0, 19));
+    assert!(p.rows.iter().all(|r| r.error.as_deref()
+        == Some("Leave Balance must be from 0 to 10,000 days with up to two decimal places.")));
+}
+
+#[test]
+fn preview_checks_every_row_in_the_old_order_and_writes_nothing() {
+    let (_t, db) = fixture();
+    let before = ledger(&db);
+    let xlsx = workbook(
+        "Balances",
+        &[
+            &["Employee Name", "Opening Balance"],
+            &["  employee   3 ", "4.25"],
+            &["Employee 4", "1,234.5"],
+            &["", "2"],
+            &["", ""],
+            &["Nobody", "2"],
+            &["Employee 3", "1"],
+            &["Employee 5", "-1"],
+            &["Employee 6", "1.005"],
+            &["Employee 7", "lots"],
+            &["Employee 8", "3"],
+            &["Employee 4", "x"],
+        ],
+    );
+    let p = db.preview_opening_balances(&xlsx, "2026-11-30").unwrap();
+    assert_eq!(ledger(&db), before, "a preview writes nothing");
+    let got: Vec<(u32, Option<&str>)> =
+        p.rows.iter().map(|r| (r.row, r.error.as_deref())).collect();
+    let bad = "Leave Balance must be from 0 to 10,000 days with up to two decimal places.";
+    assert_eq!(
+        got,
+        [
+            (2, None),
+            (3, None),
+            (4, Some("Full Name is required.")),
+            (
+                6,
+                Some(
+                    "No active employee matches this full name. Check the spelling against the Worksy employee record."
+                )
+            ),
+            (
+                7,
+                Some("This employee appears more than once in the workbook.")
+            ),
+            (8, Some(bad)),
+            (9, Some(bad)),
+            (10, Some(bad)),
+            (
+                11,
+                Some("A balance migration has already been applied to this employee.")
+            ),
+            // A second listing with a bad balance reports the balance.
+            (12, Some(bad)),
+        ]
+    );
+    let first = &p.rows[0];
+    assert_eq!(first.employee_id, Some(3));
+    assert_eq!(first.employee_name.as_deref(), Some("Employee 3"));
+    assert_eq!(first.opening_balance, Some(4.25));
+    let ledger_3: f64 = before
+        .iter()
+        .filter(|t| t.employee_id == 3 && t.year == 2026 && t.date <= d("2026-11-30"))
+        .map(|t| t.amount)
+        .sum();
+    assert!((first.current_ledger_balance.unwrap() - ledger_3).abs() < 0.005);
+    assert!((first.adjustment.unwrap() - (4.25 - ledger_3)).abs() < 0.005);
+    assert_eq!(p.rows[1].opening_balance, Some(1234.5));
+    assert_eq!(p.inputs(), [(3, 4.25), (4, 1234.5)]);
+}
+
+#[test]
+fn preview_refuses_unreadable_or_incomplete_workbooks_whole() {
+    let (_t, db) = fixture();
+    let ok = workbook(
+        "Balances",
+        &[&["Full Name", "Balance"], &["Employee 3", "1"]],
+    );
+    let cases = [
+        (
+            b"not a workbook".to_vec(),
+            "2026-12-02",
+            "Could not read this Excel file. Please upload a valid .xlsx workbook.",
+        ),
+        (
+            workbook("Balances", &[&["Full Name"], &["Employee 3"]]),
+            "2026-12-02",
+            "Missing the Leave Balance (Days) column. Download the Worksy balance template for the expected format.",
+        ),
+        (
+            workbook("Balances", &[&["Who", "Balance"], &["Employee 3", "1"]]),
+            "2026-12-02",
+            "Missing the Full Name column. Worksy matches each balance to an employee by full name.",
+        ),
+        (
+            workbook("Balances", &[&["Full Name", "Balance"]]),
+            "2026-12-02",
+            "The workbook does not contain any employee balance rows.",
+        ),
+        (
+            workbook("Balances", &[]),
+            "2026-12-02",
+            "The workbook needs a Balances sheet with a header row.",
+        ),
+        (
+            ok.clone(),
+            "02/12/2026",
+            "Choose a valid balance date in YYYY-MM-DD format.",
+        ),
+        (ok.clone(), "2026-02-30", "Choose a valid balance date."),
+        (
+            ok,
+            "2026-12-03",
+            "The balance as-of date cannot be in the future.",
+        ),
+    ];
+    for (xlsx, as_of, want) in cases {
+        assert_eq!(refusal(db.preview_opening_balances(&xlsx, as_of)), want);
+    }
+    // Over 5,000 rows.
+    let mut rows: Vec<&[&str]> = vec![&["Full Name", "Balance"]];
+    rows.extend(std::iter::repeat_n(&["Employee 3", "1"][..], 5001));
+    assert_eq!(
+        refusal(db.preview_opening_balances(&workbook("Balances", &rows), "2026-12-02")),
+        "The balance workbook can contain at most 5,000 employee rows."
+    );
+    // Not called Balances: the first sheet is read.
+    let other = workbook(
+        "Sheet1",
+        &[&["Name", "Leaves Balance"], &["Employee 3", "2"]],
+    );
+    assert_eq!(
+        db.preview_opening_balances(&other, "2026-12-02")
+            .unwrap()
+            .valid_rows(),
+        1
+    );
+}
+
+#[test]
+fn import_is_all_or_nothing() {
+    let (_t, db) = fixture();
+    let before = ledger(&db);
+    let cases: [(&[(i64, f64)], &str); 6] = [
+        (
+            &[(3, 5.0), (8, 2.0)],
+            "A balance migration has already been applied to Employee 8.",
+        ),
+        (&[(3, 5.0), (1, 2.0)], "Employee #1 is no longer active."),
+        (
+            &[(3, 5.0), (3, 2.0)],
+            "Each employee must have a unique, valid Employee ID. Preview the workbook again before importing.",
+        ),
+        (
+            &[(3, 5.0), (4, 0.125)],
+            "Employee #4 has an invalid balance. Use 0 to 10,000 days with up to two decimal places.",
+        ),
+        (
+            &[(3, 5.0), (4, f64::NAN)],
+            "Employee #4 has an invalid balance. Use 0 to 10,000 days with up to two decimal places.",
+        ),
+        (
+            &[],
+            "Provide between 1 and 5,000 employee balances to import.",
+        ),
+    ];
+    for (inputs, want) in cases {
+        assert_eq!(
+            refusal(db.import_opening_balances("2026-11-30", inputs, "admin")),
+            want
+        );
+        assert_eq!(ledger(&db), before, "{want}: nothing written");
+    }
+
+    let done = db
+        .import_opening_balances("2026-11-30", &[(3, 5.0), (4, 0.0)], "admin")
+        .unwrap();
+    assert_eq!(done.len(), 2);
+    let added: Vec<_> = ledger(&db)
+        .into_iter()
+        .filter(|t| !before.contains(t))
+        .collect();
+    let openings: Vec<_> = added
+        .iter()
+        .filter(|t| t.kind.as_str() == "OPENING_BALANCE")
+        .collect();
+    assert_eq!(openings.len(), 2);
+    for (o, imported) in openings.iter().zip(&done) {
+        assert_eq!(
+            (o.employee_id, o.amount, o.date),
+            (imported.employee_id, imported.adjustment, d("2026-11-30"))
+        );
+        assert_eq!(o.created_by.as_deref(), Some("admin"));
+    }
+    // The balance on the day is the imported one.
+    let on = |id| {
+        db.paid_leave_balance(id, d("2026-11-30"))
+            .unwrap()
+            .unwrap()
+            .balance
+    };
+    assert_eq!((on(3), on(4)), (5.0, 0.0));
+    assert_eq!(
+        refusal(db.import_opening_balances("2026-11-30", &[(3, 5.0)], "admin")),
+        "A balance migration has already been applied to Employee 3."
+    );
+}
+
+/// A fresh database, today 2026-03-10, one agency on `policy`, one employee who joined
+/// `joined`.
+fn fresh(policy: PolicyInput, joined: &str) -> (tempfile::TempDir, Db, i64) {
+    let tmp = tempfile::tempdir().unwrap();
+    let db = Db::create(&tmp.path().join("worksy.sqlite")).unwrap();
+    db.set_today(Some(d("2026-03-10")));
+    let agency = db
+        .create_agency(&AgencyInput {
+            name: "Agency".into(),
+            agency_number: String::new(),
+        })
+        .unwrap();
+    db.create_leave_policy(agency.id, &policy).unwrap();
+    let e = db
+        .create_employee(&EmployeeInput {
+            full_name: "Asha Rao".into(),
+            email: "asha@example.com".into(),
+            phone: "9876543210".into(),
+            agency_id: Some(agency.id),
+            date_of_joining: joined.into(),
+            ..EmployeeInput::default()
+        })
+        .unwrap()
+        .employee
+        .id;
+    (tmp, db, e)
+}
+
+fn rules(month_carry: bool, year_carry: bool) -> PolicyInput {
+    PolicyInput {
+        leaves_per_month: 1.0,
+        leave_year_start_month: 1,
+        leave_year_end_month: 12,
+        carry_forward: year_carry,
+        max_carry_forward: 0.0,
+        month_carry_forward: month_carry,
+        max_month_carry_forward: 0.0,
+    }
+}
+
+#[test]
+fn paid_leave_after_the_opening_date_is_reconciled_against_it() {
+    let (_t, db, e) = fresh(rules(true, false), "2026-01-01");
+    let mark = |date: &str| {
+        let m = Mark {
+            employee_id: e,
+            status: S::PaidLeave,
+            attendance_type: None,
+            remarks: None,
+        };
+        db.mark_attendance(d(date), &[m], "admin").unwrap();
+    };
+    mark("2026-03-05");
+    let lop = || {
+        db.select::<AttendanceRecord>("employee_id = ?1 AND date = '2026-03-05'", [e])
+            .unwrap()[0]
+            .loss_of_pay
+    };
+    assert_eq!(lop(), 0.0, "three accruals cover it");
+    // The old system says nothing was left on 1 March.
+    db.import_opening_balances("2026-03-01", &[(e, 0.0)], "admin")
+        .unwrap();
+    assert_eq!(lop(), 1.0, "now loss of pay");
+    assert_eq!(
+        db.paid_leave_balance(e, d("2026-03-10"))
+            .unwrap()
+            .unwrap()
+            .balance,
+        0.0
+    );
+    // Paid leave on or before the opening date is part of the imported balance.
+    let m = Mark {
+        employee_id: e,
+        status: S::PaidLeave,
+        attendance_type: None,
+        remarks: None,
+    };
+    assert_eq!(
+        refusal(db.mark_attendance(d("2026-02-20"), &[m], "admin")),
+        "Paid Leave on or before 2026-03-01 is already included in Asha Rao's imported balance"
+    );
+}
+
+#[test]
+fn lapses_start_after_the_opening_balance() {
+    // Unused leave lapses each month.
+    let (_t, db, e) = fresh(rules(false, false), "2026-01-01");
+    db.add_adjustment(e, 2.0, d("2026-01-10"), "Old credit", "admin")
+        .unwrap();
+    db.import_opening_balances("2026-02-15", &[(e, 2.5)], "admin")
+        .unwrap();
+    let on = |date: &str| db.paid_leave_balance(e, d(date)).unwrap().unwrap();
+    // January's lapse is inside the snapshot; February's is from it.
+    assert_eq!(on("2026-02-15").balance, 2.5);
+    assert_eq!(
+        on("2026-02-28").balance,
+        2.5,
+        "a lapse counts from the next day"
+    );
+    assert_eq!(
+        (on("2026-03-10").balance, on("2026-03-10").lapsed),
+        (1.0, 2.5)
+    );
+    // A balance read writes what is due.
+    assert_eq!(db.leave_balance(e, 2026).unwrap().lapsed, 2.5);
+    let lapses: Vec<(String, f64)> = db
+        .select::<LeaveTransaction>("employee_id = ?1 AND type = 'LAPSE'", [e])
+        .unwrap()
+        .iter()
+        .map(|t| (t.date.to_string(), t.amount))
+        .collect();
+    assert_eq!(lapses, [("2026-02-28".to_owned(), -2.5)]);
+}
+
+#[test]
+fn year_carry_starts_after_the_opening_balance() {
+    let (_t, db, e) = fresh(rules(true, true), "2025-01-01");
+    db.add_adjustment(e, 3.0, d("2025-06-01"), "Old credit", "admin")
+        .unwrap();
+    // A snapshot on New Year's Day already holds what carried from 2025.
+    db.import_opening_balances("2026-01-01", &[(e, 5.0)], "admin")
+        .unwrap();
+    let on = |date: &str| db.paid_leave_balance(e, d(date)).unwrap().unwrap().balance;
+    assert_eq!(on("2026-01-01"), 5.0);
+    assert_eq!(on("2026-03-10"), 7.0, "plus February and March");
+    assert!(
+        db.select::<LeaveTransaction>("employee_id = ?1 AND type = 'CARRY_FORWARD'", [e])
+            .unwrap()
+            .is_empty()
+    );
+    let b = db.leave_balance(e, 2026).unwrap();
+    assert_eq!((b.carry_forward, b.available), (0.0, 7.0));
+}
