@@ -205,7 +205,7 @@ fn base_username(full_name: &str) -> String {
 }
 
 impl Db {
-    fn employee(&self, id: i64) -> Result<Employee> {
+    pub(crate) fn employee(&self, id: i64) -> Result<Employee> {
         match self.select::<Employee>("id = ?1", [id])?.pop() {
             Some(e) => Ok(e),
             None => refused("Employee not found"),

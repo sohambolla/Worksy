@@ -3,6 +3,7 @@
 mod agency;
 mod attendance;
 mod auth;
+mod balance;
 mod calendar;
 mod db;
 mod employee;
@@ -15,6 +16,7 @@ mod settings;
 pub use agency::{AgencyInput, ListedPolicy, PolicyInput};
 pub use attendance::{Day, DayRow, Mark};
 pub use auth::{MIN_PASSWORD_LEN, Profile, Session};
+pub use balance::LeaveBalance;
 pub use calendar::{DayKind, days_in_month, is_weekly_off, next_month, nth_in_month, today};
 pub use db::{
     DB_FILE, Db, DoctorReport, Error, LATEST_VERSION, MigrateReport, Result, TABLES, backup,

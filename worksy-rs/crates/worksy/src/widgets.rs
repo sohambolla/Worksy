@@ -7,8 +7,8 @@ use std::rc::Rc;
 use chrono::{Datelike, NaiveDate};
 use rune::{Align, Color, El, Shadow, TextEdit, Tx, col, el, row, text};
 use rune_kit::{
-    Button, ButtonVariant, Cell, Dialog, FieldMetrics, Kit, Placement, Popover, Table, TableColumn,
-    TableState, TableStyle, TextInput, Toast as KitToast, ToastRegion,
+    Button, ButtonVariant, Cell, Dialog, FieldMetrics, Kit, Placement, Popover, SegmentedControl,
+    Table, TableColumn, TableState, TableStyle, TextInput, Toast as KitToast, ToastRegion,
 };
 use worksy_core::models::Date;
 
@@ -176,6 +176,22 @@ pub fn search(
         .width(Some(300.0))
         .on_edit(lens)
         .on_change(move |s: &mut State, _: &mut Tx| on_change(s))
+        .build(k)
+        .key(key)
+}
+
+/// The year switcher: last year, `year` and next, as a segmented control. Picking one calls
+/// `show` with it.
+pub fn year_bar(k: &Kit, key: &str, year: i32, show: fn(&mut State, i32)) -> El {
+    let labels = [year - 1, year, year + 1].map(|y| y.to_string());
+    SegmentedControl::new(&labels, Some(1))
+        .label("Year")
+        .fit()
+        .on_pick(move |s: &mut State, i: usize, _: &mut Tx| {
+            if i != 1 {
+                show(s, year + i as i32 - 1);
+            }
+        })
         .build(k)
         .key(key)
 }
