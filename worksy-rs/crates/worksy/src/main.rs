@@ -36,13 +36,16 @@ enum Command {
 mod agencies;
 mod attendance;
 mod comp_offs;
+mod dashboard;
 mod employees;
+mod export;
 mod flags;
 mod holidays;
 mod keymap;
 mod leave;
 mod monthly;
 mod opening;
+mod search;
 mod ui;
 mod vulkan;
 mod widgets;
@@ -195,6 +198,8 @@ mod tests {
     fn fresh_state(dir: &std::path::Path) -> State {
         let db = Db::create(&dir.join("worksy.sqlite")).unwrap();
         db.seed_admin().unwrap();
+        // The dashboard shows today; pin it so snapshots don't change daily.
+        db.set_today(Some("2026-12-03".parse().unwrap()));
         State::new(dir.to_path_buf(), Some(db))
     }
 
@@ -1377,6 +1382,11 @@ mod tests {
         });
         // Ctrl chords still work.
         press(&mut rt, "Ctrl+K");
+        assert_eq!(read(&mut rt, |s| s.overlay), Some(keymap::Overlay::Search));
+        // The search field types; Esc leaves it, Esc again closes the search.
+        press(&mut rt, "j");
+        assert_eq!(read(&mut rt, |s| s.search.query.text.clone()), "j");
+        press(&mut rt, "Esc");
         assert_eq!(read(&mut rt, |s| s.overlay), Some(keymap::Overlay::Search));
         press(&mut rt, "Esc");
         assert_eq!(read(&mut rt, |s| s.overlay), None);
@@ -2635,6 +2645,282 @@ mod tests {
             worksy_core::ReportDay::Record(rec) if rec.status == AttendanceStatus::Absent
         ));
         assert_eq!(after.payable_days(), after.total_days - after.count.absent);
+    }
+
+    #[test]
+    fn export_dialog_snapshot() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut s = monthly_state(tmp.path());
+        s.open_attendance_export();
+        assert!(s.export.unmarked > 0, "November has unmarked days");
+        assert_snapshot("export_all", s);
+    }
+
+    #[test]
+    fn export_employees_scope_snapshot() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut s = monthly_state(tmp.path());
+        s.open_attendance_export();
+        s.export.picker.set_kind(export::Kind::Employees);
+        let id = s.export.picker.employees[1].id;
+        s.export.picker.toggle(id);
+        assert_snapshot("export_employees", s);
+    }
+
+    /// x opens the export, s changes the scope, j/x pick rows, y saves through the save
+    /// dialog with the month and scope in the file name.
+    #[test]
+    fn export_by_keyboard() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut rt = runtime(monthly_state(&tmp.path().join("data")));
+        press(&mut rt, "x");
+        assert_eq!(read(&mut rt, |s| s.export.month), Some((2026, 11)));
+        rt.update(|s, _| keymap::tests::assert_no_clash("export", &keymap::active(s)));
+
+        // All employees warns about the unmarked days before anything is saved.
+        assert!(rt.find("export-unmarked").is_some());
+
+        // s twice: Employees. y with nothing picked asks for a pick.
+        press(&mut rt, "s");
+        press(&mut rt, "s");
+        assert_eq!(
+            read(&mut rt, |s| s.export.picker.kind),
+            export::Kind::Employees
+        );
+        press(&mut rt, "y");
+        assert!(rt.file_dialog().is_none());
+        assert!(rt.find("export-error").is_some());
+
+        // j x picks the 2nd employee; j x the 3rd; x again unpicks it.
+        press(&mut rt, "j");
+        press(&mut rt, "x");
+        press(&mut rt, "j");
+        press(&mut rt, "x");
+        press(&mut rt, "x");
+        let (one, name) = read(&mut rt, |s| {
+            let c = &s.export.picker.employees[1];
+            (c.id, c.name.clone())
+        });
+        assert_eq!(
+            read(&mut rt, |s| s.export.picker.scope()),
+            Some(worksy_core::Scope::Employees(vec![one]))
+        );
+
+        // y builds it and opens the save dialog with the suggested name.
+        press(&mut rt, "y");
+        let file_name = format!(
+            "attendance_2026-11_{}.xlsx",
+            name.to_lowercase().replace(' ', "-")
+        );
+        assert_eq!(
+            rt.file_dialog()
+                .map(|(kind, o)| (kind, o.file_name.clone())),
+            Some((FileDialogKind::Save, Some(file_name)))
+        );
+        let out = tmp.path().join("out.xlsx");
+        rt.resolve_file_dialog(Some(out.clone())).unwrap();
+        rt.frame(0.1);
+        let want = read(&mut rt, |s| {
+            s.db()
+                .attendance_export(2026, 11, &worksy_core::Scope::Employees(vec![one]))
+                .unwrap()
+                .xlsx
+        });
+        // The workbook's timestamp differs; its cells don't.
+        let cells = |xlsx: Vec<u8>| {
+            use calamine::Reader;
+            let mut wb = calamine::Xlsx::new(std::io::Cursor::new(xlsx)).unwrap();
+            let name = wb.sheet_names()[0].clone();
+            wb.worksheet_range(&name).unwrap()
+        };
+        let got = cells(std::fs::read(&out).unwrap());
+        assert_eq!(got.height(), 2, "the header and the one employee");
+        assert_eq!(got, cells(want));
+        assert_eq!(read(&mut rt, |s| s.export.month), None, "saving closes it");
+        assert!(toast_text(&mut rt).unwrap().starts_with("Exported to"));
+
+        // Esc cancels.
+        press(&mut rt, "x");
+        press(&mut rt, "Esc");
+        assert_eq!(read(&mut rt, |s| s.export.month), None);
+    }
+
+    /// Signed in on the fixture's dashboard for 2026-12-02, with two records deleted, an open
+    /// flag and half a comp-off day left for employee 3.
+    fn dashboard_state(dir: &std::path::Path) -> State {
+        let mut s = agencies_state(dir);
+        let db = s.db();
+        db.set_today(Some("2026-12-02".parse().unwrap()));
+        let day = db
+            .attendance_by_date("2026-12-02".parse().unwrap())
+            .unwrap();
+        for r in day.rows.iter().filter_map(|r| r.record.as_ref()).take(2) {
+            db.delete_attendance(r.id, "admin").unwrap();
+        }
+        db.conn()
+            .execute(
+                "INSERT INTO attendance_flags (employee_id, date, reason, created_at, updated_at) \
+                 VALUES (5, '2026-12-01', 'Left early', '2026-12-01 18:00:00', '2026-12-01 18:00:00')",
+                [],
+            )
+            .unwrap();
+        db.credit_comp_off(3, "2026-11-20".parse().unwrap(), 0.5, "Overtime", "admin")
+            .unwrap();
+        s.go(Section::Dashboard);
+        s
+    }
+
+    #[test]
+    fn dashboard_snapshot() {
+        let tmp = tempfile::tempdir().unwrap();
+        let s = dashboard_state(tmp.path());
+        let d = s.dashboard.data.as_ref().unwrap();
+        assert_eq!(d.unmarked.len(), 2);
+        assert_eq!(d.open_flags.len(), 1);
+        assert!(d.low.iter().any(|l| l.employee_id == 3 && l.low_comp_off()));
+        assert_snapshot("dashboard", s);
+    }
+
+    #[test]
+    fn search_overlay_snapshot() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut s = dashboard_state(tmp.path());
+        s.search.query = TextEdit::new("le");
+        s.update_search();
+        s.overlay = Some(keymap::Overlay::Search);
+        assert!(s.search.found.len() > 2);
+        assert_snapshot("search", s);
+    }
+
+    /// The dashboard's counts are the day view's and the flag page's; its keys and Ctrl+K jump
+    /// to the screen that deals with a row.
+    #[test]
+    fn dashboard_and_search_by_keyboard() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut rt = runtime(dashboard_state(tmp.path()));
+        let (unmarked, by_status, flags) = read(&mut rt, |s| {
+            let d = s.dashboard.data.clone().unwrap();
+            (d.unmarked, d.by_status, d.flags)
+        });
+
+        // j then Enter: today's attendance form for the second unmarked employee.
+        press(&mut rt, "j");
+        press(&mut rt, "Enter");
+        rt.update(|s, _| {
+            assert_eq!(s.route, Route::Shell(Section::Attendance));
+            assert_eq!(s.attendance.date, "2026-12-02".parse().unwrap());
+            assert_eq!(s.attendance.form, Some(unmarked[1].employee_id));
+            // The same counts as the day view.
+            let l = &s.attendance.list;
+            assert_eq!(
+                l.iter().filter(|r| r.record.is_none()).count(),
+                unmarked.len()
+            );
+            for (status, n) in &by_status {
+                let got = l
+                    .iter()
+                    .filter(|r| r.record.as_ref().is_some_and(|r| r.status == *status))
+                    .count();
+                assert_eq!(got, *n, "{status:?}");
+            }
+        });
+
+        // f to the flag panel, Enter reviews the flag.
+        press(&mut rt, "Esc");
+        press(&mut rt, "Esc");
+        rt.update(|s, _| s.go(Section::Dashboard));
+        rt.frame(0.1);
+        press(&mut rt, "f");
+        assert_eq!(
+            read(&mut rt, |s| s.dashboard.focus),
+            dashboard::Focus::Flags
+        );
+        press(&mut rt, "Enter");
+        rt.update(|s, _| {
+            assert_eq!(s.route, Route::Shell(Section::Flags));
+            assert_eq!(s.flags.counts, flags);
+            let id = s.flags.cursor.pick(&s.flags.list).unwrap().flag.id;
+            assert_eq!(s.flags.review, Some(id));
+        });
+
+        // f again to the low balances: employee 3's comp-off history.
+        press(&mut rt, "Esc");
+        press(&mut rt, "Esc");
+        rt.update(|s, _| s.go(Section::Dashboard));
+        rt.frame(0.2);
+        let row = read(&mut rt, |s| {
+            let d = s.dashboard.data.as_ref().unwrap();
+            d.low.iter().position(|l| l.employee_id == 3).unwrap()
+        });
+        press(&mut rt, "f");
+        press(&mut rt, "f");
+        for _ in 0..row {
+            press(&mut rt, "j");
+        }
+        press(&mut rt, "Enter");
+        rt.update(|s, _| {
+            let low_pl = s.route == Route::Shell(Section::Leave);
+            if low_pl {
+                assert_eq!(s.leave.ledger, Some(3));
+            } else {
+                assert_eq!(s.route, Route::Shell(Section::CompOffs));
+                assert_eq!(s.comp_offs.employee, Some(3));
+            }
+        });
+
+        // Ctrl+K: type an employee's name, Enter selects them on the employee page.
+        let (id, name) = read(&mut rt, |s| {
+            let e = s.db().employees("", None).unwrap().pop().unwrap().employee;
+            (e.id, e.full_name)
+        });
+        press(&mut rt, "Ctrl+K");
+        for c in name.chars().filter(|c| !c.is_whitespace()) {
+            press(&mut rt, &c.to_string());
+        }
+        press(&mut rt, "Enter");
+        rt.update(|s, _| {
+            assert_eq!(s.overlay, None);
+            assert_eq!(s.route, Route::Shell(Section::Employees));
+            let e = s.employees.cursor.pick(&s.employees.list).unwrap();
+            assert_eq!(e.employee.id, id);
+        });
+
+        // An agency, picked with Ctrl+N past the screens that also match.
+        let agency = read(&mut rt, |s| s.db().agencies("").unwrap().remove(0));
+        press(&mut rt, "Ctrl+K");
+        for c in agency.name.chars().filter(|c| !c.is_whitespace()) {
+            press(&mut rt, &c.to_string());
+        }
+        let at = read(&mut rt, |s| {
+            s.search
+                .found
+                .iter()
+                .position(|f| f.jump == search::Jump::Agency(agency.id))
+                .unwrap()
+        });
+        for _ in 0..at {
+            press(&mut rt, "Ctrl+N");
+        }
+        press(&mut rt, "Enter");
+        rt.update(|s, _| {
+            assert_eq!(s.route, Route::Shell(Section::Agencies));
+            assert_eq!(
+                s.agencies.cursor.pick(&s.agencies.agencies).unwrap().id,
+                agency.id
+            );
+        });
+
+        // A screen, by a few of its letters; Esc, then j/k and Enter work too.
+        press(&mut rt, "Ctrl+K");
+        for c in ["f", "l", "g"] {
+            press(&mut rt, c);
+        }
+        press(&mut rt, "Esc");
+        press(&mut rt, "G");
+        press(&mut rt, "g");
+        press(&mut rt, "g");
+        press(&mut rt, "Enter");
+        assert_eq!(read(&mut rt, |s| s.route), Route::Shell(Section::Flags));
     }
 
     /// Unmarked days after today are blank in the grid, not highlighted as unmarked.

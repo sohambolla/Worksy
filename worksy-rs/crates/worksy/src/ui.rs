@@ -15,12 +15,14 @@ use worksy_core::{DB_FILE, Db, MigrateReport, Profile, Session, Settings};
 use crate::agencies;
 use crate::attendance;
 use crate::comp_offs;
+use crate::dashboard;
 use crate::employees;
 use crate::flags;
 use crate::holidays::{self, Holidays};
 use crate::keymap::{self, Overlay, Pending};
 use crate::leave;
 use crate::monthly;
+use crate::search::Search;
 use crate::widgets::{self, Confirm, DataTable, Toast};
 
 /// Shell sections, one per feature area of spec #1, in sidebar order.
@@ -136,6 +138,11 @@ pub struct State {
     pub leave: leave::Page,
     pub comp_offs: comp_offs::Page,
     pub monthly: monthly::Page,
+    /// The open export dialog (#20).
+    pub export: crate::export::Page,
+    pub dashboard: dashboard::Page,
+    /// The Ctrl+K search.
+    pub search: Search,
     /// Decodes photo previews. Made in `AppSpec::setup`, so `None` until the window runs.
     pub images: Option<rune::ImageCache>,
     /// The first-run import, once started.
@@ -188,6 +195,9 @@ impl State {
             },
             comp_offs: comp_offs::Page::default(),
             monthly: monthly::Page::default(),
+            export: Default::default(),
+            dashboard: dashboard::Page::default(),
+            search: Search::default(),
             images: None,
             import: None,
             counts: TableState::default(),
@@ -319,7 +329,11 @@ impl State {
                 if !session.must_change_password {
                     self.password.clear();
                 }
+                let forced = session.must_change_password;
                 self.session = Some(session);
+                if !forced {
+                    self.go(Section::Dashboard);
+                }
             }
             Err(e) => self.form_error = Some(e.to_string()),
         }
@@ -365,6 +379,11 @@ impl State {
     pub fn go(&mut self, section: Section) {
         self.form_error = None;
         self.route = Route::Shell(section);
+        if section == Section::Dashboard {
+            self.dashboard.focus = dashboard::Focus::default();
+            self.dashboard.cursor = keymap::Cursor::default();
+            self.load_dashboard();
+        }
         if section == Section::Calendar {
             self.clear_holiday_form();
             self.show_holidays(self.holidays.year);
@@ -833,6 +852,7 @@ fn shell(s: &State, k: &Kit, current: Section, layer: &mut Vec<El>) -> El {
         Section::Leave => leave::page(s, k, layer),
         Section::CompOffs => comp_offs::page(s, k),
         Section::Monthly => monthly::page(s, k, layer),
+        Section::Dashboard => dashboard::page(s, k),
         other => col()
             .key("placeholder")
             .gap(8.0)

@@ -6,9 +6,11 @@ mod auth;
 mod balance;
 mod calendar;
 mod comp_off;
+mod dashboard;
 mod db;
 mod employee;
 mod employee_import;
+mod export;
 mod flag;
 mod leave;
 pub mod models;
@@ -22,6 +24,7 @@ pub use auth::{MIN_PASSWORD_LEN, Profile, Session};
 pub use balance::LeaveBalance;
 pub use calendar::{DayKind, days_in_month, is_weekly_off, next_month, nth_in_month, today};
 pub use comp_off::CompOffBalance;
+pub use dashboard::{Dashboard, Hit, HitKind, LOW_BALANCE, LowBalance, fuzzy_score};
 pub use db::{
     DB_FILE, Db, DoctorReport, Error, LATEST_VERSION, MigrateReport, Result, TABLES, backup,
     connect, data_dir, doctor, fingerprint, known_fingerprint, migrate, row_counts, schema_version,
@@ -32,6 +35,7 @@ pub use employee::{
     photo_bytes, photo_from_file,
 };
 pub use employee_import::{ImportReport, ImportRow, employee_import_template};
+pub use export::{Export, PAY_COLUMNS};
 pub use flag::{FlagCounts, ListedFlag};
 pub use leave::{DayBalance, DayCount, Period, carry_forward, comp_off_days, paid_leave_days};
 pub use opening_balance::{OPENING_MAX_ROWS, OpeningImported, OpeningPreview, OpeningRow};

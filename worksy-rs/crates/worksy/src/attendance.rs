@@ -52,22 +52,6 @@ pub fn status_label(s: AttendanceStatus) -> &'static str {
     }
 }
 
-/// A status's short code, as the monthly grid shows it.
-pub fn short_code(s: AttendanceStatus) -> &'static str {
-    match s {
-        AttendanceStatus::Present => "P",
-        AttendanceStatus::OnSite => "OS",
-        AttendanceStatus::HalfDay => "H",
-        AttendanceStatus::HalfDayPl => "HDPL",
-        AttendanceStatus::HalfDayCo => "HDCO",
-        AttendanceStatus::WeeklyOff => "WO",
-        AttendanceStatus::PaidLeave => "PL",
-        AttendanceStatus::CompOff => "CO",
-        AttendanceStatus::Holiday => "HO",
-        AttendanceStatus::Absent => "A",
-    }
-}
-
 /// A status's colour in the day view and the monthly grid; `None` is the plain text colour
 /// (worked days). Paid leave or comp off with loss of pay takes the loss-of-pay colour.
 pub fn status_color(k: &Kit, status: AttendanceStatus, loss_of_pay: f64) -> Option<Color> {

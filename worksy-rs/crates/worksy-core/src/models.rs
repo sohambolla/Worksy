@@ -114,6 +114,23 @@ text_enum!(AttendanceStatus {
     // Half day worked + half day comp off (#14).
     HalfDayCo = "HALF_DAY_CO",
 });
+impl AttendanceStatus {
+    /// The status's short code in the monthly grid and the attendance export.
+    pub fn short_code(self) -> &'static str {
+        match self {
+            AttendanceStatus::Present => "P",
+            AttendanceStatus::OnSite => "OS",
+            AttendanceStatus::HalfDay => "H",
+            AttendanceStatus::HalfDayPl => "HDPL",
+            AttendanceStatus::HalfDayCo => "HDCO",
+            AttendanceStatus::WeeklyOff => "WO",
+            AttendanceStatus::PaidLeave => "PL",
+            AttendanceStatus::CompOff => "CO",
+            AttendanceStatus::Holiday => "HO",
+            AttendanceStatus::Absent => "A",
+        }
+    }
+}
 text_enum!(
     /// Where the day was worked (migration 3). The old desktop app had no type.
     AttendanceType {

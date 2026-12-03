@@ -9,7 +9,7 @@ use rune_kit::{Button, ButtonVariant, Cell, Kit, Select, TableState};
 use worksy_core::models::{Agency, Date};
 use worksy_core::{DayKind, ReportDay, ReportRow, Scope};
 
-use crate::attendance::{short_code, status_color};
+use crate::attendance::status_color;
 use crate::keymap::{Cmd, Cursor};
 use crate::leave::days;
 use crate::ui::{Section, State, heading, muted};
@@ -191,6 +191,7 @@ impl State {
             }
             Cmd::Filter => tx.focus("monthly-search", true),
             Cmd::AgencyFilter => p.picker = true,
+            Cmd::Export => self.open_attendance_export(),
             Cmd::Open => {
                 let (row, col) = (
                     p.cursor.row.min(p.rows.len().saturating_sub(1)),
@@ -219,7 +220,7 @@ fn day_cell(s: &State, k: &Kit, i: usize, day: usize) -> Cell {
         // Not employed, or not happened yet: blank.
         ReportDay::NotEmployed | ReportDay::Future => ("", None, None),
         ReportDay::Record(r) => (
-            short_code(r.status),
+            r.status.short_code(),
             status_color(k, r.status, r.loss_of_pay),
             None,
         ),
@@ -344,6 +345,7 @@ fn month_bar(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
 }
 
 pub fn page(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
+    crate::export::dialog(s, k, layer);
     let p = &s.monthly;
     let mut filters = vec![ALL];
     filters.extend(p.agencies.iter().map(|a| a.name.as_str()));
@@ -368,6 +370,10 @@ pub fn page(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
             s.filter_month(id);
         })
         .build(k, layer);
+    let export = Button::new("Export…")
+        .on_press(|s: &mut State| s.open_attendance_export())
+        .build(k)
+        .key("monthly-export");
     let tools = vec![
         search(
             k,
@@ -378,6 +384,7 @@ pub fn page(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
             State::load_month,
         ),
         filter,
+        export,
     ];
     let unmarked: usize = p.rows.iter().map(ReportRow::unmarked).sum();
     let month = p.first().0.format("%B %Y");
