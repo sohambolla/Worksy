@@ -225,12 +225,39 @@ const FIRST_RUN: &[Binding] = &[
 ];
 const IMPORTED: &[Binding] = &[bind(&["c"], "Continue to sign in", Screen, Continue)];
 const FORMS: &[Binding] = &[bind(&["i"], "Go to the first field", Screen, Insert)];
-const AGENCIES: &[Binding] = &[bind(
-    &["p"],
-    "Edit the selected agency's leave policy",
-    Screen,
-    Policy,
-)];
+const AGENCIES: &[Binding] = &[
+    bind(
+        &["p"],
+        "Edit the selected agency's leave policy",
+        Screen,
+        Policy,
+    ),
+    bind(
+        &["v"],
+        "Show the selected agency's policy history",
+        Screen,
+        History,
+    ),
+];
+/// An open create or edit form ([`crate::widgets::FormModal`]). Enter in a one-line field
+/// saves too, through the field itself.
+const FORM: &[Binding] = &[
+    bind(&["Ctrl+Enter"], "Save the form", Dialog, Confirm),
+    bind(
+        &["Esc"],
+        "Leave the field, then cancel the form",
+        Dialog,
+        Escape,
+    ),
+];
+/// An open detail table over the list: a ledger or a history.
+const DETAIL: &[Binding] = &[
+    bind(&["j"], "Next entry", Dialog, Down),
+    bind(&["k"], "Previous entry", Dialog, Up),
+    bind(&["g", "g"], "First entry", Dialog, First),
+    bind(&["G"], "Last entry", Dialog, Last),
+    bind(&["Esc"], "Close, back to the row", Dialog, Escape),
+];
 /// j/k/gg/G without the edit, new and delete keys: for lists of records that can't be made.
 const MOVES: &[Binding] = LIST.split_at(4).0;
 const FLAGS: &[Binding] = &[
@@ -538,6 +565,10 @@ pub fn active(s: &State) -> Vec<&'static Binding> {
         || s.monthly.popup_open()
     {
         PICKER.iter().chain(ZOOM).collect()
+    } else if s.form_open() {
+        FORM.iter().chain(ZOOM).collect()
+    } else if s.detail_open() {
+        DETAIL.iter().chain(ZOOM).collect()
     } else {
         screen_bindings(s)
     }
@@ -584,6 +615,11 @@ impl Cursor {
         true
     }
 
+    /// Selects the first item `is` matches. False when none does.
+    pub fn select<T>(&mut self, items: &[T], is: impl Fn(&T) -> bool) -> bool {
+        items.iter().position(is).map(|i| self.row = i).is_some()
+    }
+
     /// The selected item, kept in range when the list shrank.
     pub fn pick<'a, T>(&self, items: &'a [T]) -> Option<&'a T> {
         items.get(self.row.min(items.len().saturating_sub(1)))
@@ -602,6 +638,7 @@ fn key_name(ev: &KeyEvent) -> Option<String> {
         Key::Left if m == Default::default() => Some("←".into()),
         Key::Right if m == Default::default() => Some("→".into()),
         Key::Enter if m == Default::default() => Some("Enter".into()),
+        Key::Enter if m.ctrl && !m.alt && !m.logo => Some("Ctrl+Enter".into()),
         _ => None,
     }
 }
@@ -615,16 +652,23 @@ pub fn on_key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
     if tx.text_focused() {
         if name == "Esc" {
             s.pending = None;
-            tx.blur();
+            // A modal's focus trap takes a blurred focus straight back to its field, so a
+            // form's field hands it to Save instead: the next Esc cancels, Enter saves.
+            if s.form_open() {
+                tx.focus("form-save", false);
+            } else {
+                tx.blur();
+            }
             return true;
         }
         if !name.starts_with("Ctrl+") {
             return false;
         }
     }
-    // A focused button takes its own Enter. Not in the search, where leaving the field
-    // focuses the dialog's close button: there Enter opens the selected result.
-    if name == "Enter" && tx.focused().is_some() && s.overlay != Some(Overlay::Search) {
+    // A focused button takes its own Enter, unless the keys in play bind Enter: a row's
+    // button left focused by a click must not steal the list's Enter (#61), and in the search
+    // Enter opens the selected result.
+    if name == "Enter" && tx.focused().is_some() && !active(s).iter().any(|b| b.keys == ["Enter"]) {
         return false;
     }
     let now = tx.clock();
@@ -721,6 +765,8 @@ fn run(s: &mut State, cmd: Cmd, tx: &mut Tx) {
                 s.start_export(tx);
             } else if s.exports.ask.is_some() {
                 s.continue_export();
+            } else if s.form_open() {
+                s.save_form(tx);
             }
         }
         (ImportFolder, _) => crate::ui::pick_import(tx, true),
@@ -798,8 +844,8 @@ fn escape(s: &mut State) {
         return;
     }
     match s.route {
-        Route::Shell(Section::Agencies) => s.close_agency_form(),
-        Route::Shell(Section::Calendar) => s.clear_holiday_form(),
+        Route::Shell(Section::Agencies) => s.agency_escape(),
+        Route::Shell(Section::Calendar) => s.close_holiday_form(),
         Route::Shell(Section::Employees) => s.employee_escape(),
         Route::Shell(Section::Flags) => s.close_flag_review(),
         Route::Shell(Section::Attendance) => s.attendance_escape(),
@@ -843,6 +889,10 @@ pub fn overlay(s: &State, k: &Kit, layer: &mut Vec<El>) {
                 Route::Shell(_) => SEARCH,
                 _ => &[],
             };
+            let (forms, details) = match s.route {
+                Route::Shell(_) => (FORM, DETAIL),
+                _ => (&[][..], &[][..]),
+            };
             let all = screen_bindings(s)
                 .into_iter()
                 .chain(DIALOG)
@@ -850,6 +900,8 @@ pub fn overlay(s: &State, k: &Kit, layer: &mut Vec<El>) {
                 .chain(period)
                 .chain(export)
                 .chain(search)
+                .chain(forms)
+                .chain(details)
                 .chain(OVERLAY);
             for (i, b) in all.enumerate() {
                 if scope != Some(b.scope) {
@@ -922,6 +974,8 @@ pub(crate) mod tests {
         GRID,
         DIALOG,
         OVERLAY,
+        FORM,
+        DETAIL,
         FIRST_RUN,
         IMPORTED,
         FORMS,

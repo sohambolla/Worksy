@@ -439,9 +439,10 @@ mod tests {
         let mut s = holiday_state(tmp.path());
         let date = |t: &str| t.parse().unwrap();
 
+        s.new_holiday();
         s.holidays.date = TextEdit::new("2026-13-01");
         s.holidays.name = TextEdit::new("Bad");
-        s.save_holiday();
+        s.save_holiday(&mut rune::Tx::default());
         assert_eq!(
             s.form_error.as_deref(),
             Some("Date must be a real date written YYYY-MM-DD")
@@ -450,7 +451,7 @@ mod tests {
         // Adding a 2027 holiday shows 2027.
         s.holidays.date = TextEdit::new("2027-01-26");
         s.holidays.name = TextEdit::new("Republic Day");
-        s.save_holiday();
+        s.save_holiday(&mut rune::Tx::default());
         assert_eq!(s.form_error, None);
         assert_eq!(s.holidays.year, 2027);
         assert_eq!(s.holidays.list.len(), 1);
@@ -461,8 +462,8 @@ mod tests {
         assert_eq!(s.holidays.date.text, "2027-01-26");
         s.holidays.date = TextEdit::new("2027-01-25");
         s.holidays.name = TextEdit::new("Republic Day (observed)");
-        s.save_holiday();
-        assert_eq!(s.holidays.editing, None);
+        s.save_holiday(&mut rune::Tx::default());
+        assert_eq!(s.holidays.form, None);
         assert_eq!(s.holidays.list[0].name, "Republic Day (observed)");
         assert_eq!(
             s.db().day_kind(date("2027-01-25")).unwrap(),
@@ -476,12 +477,12 @@ mod tests {
         // Moving onto a taken date shows core's refusal.
         s.edit_holiday(id);
         s.holidays.date = TextEdit::new("2026-01-01");
-        s.save_holiday();
+        s.save_holiday(&mut rune::Tx::default());
         assert_eq!(
             s.form_error.as_deref(),
             Some("2026-01-01 is already a holiday: New Year's Day")
         );
-        s.clear_holiday_form();
+        s.close_holiday_form();
 
         // Remove asks first.
         s.ask_remove_holiday(id);
@@ -559,7 +560,7 @@ mod tests {
         s.open_agency_form(Some(&a));
         assert_eq!(s.agencies.name.text, "Agency 3");
         s.agencies.name = TextEdit::new("Agency 4");
-        s.save_agency_form();
+        s.save_agency_form(&mut rune::Tx::default());
         assert_eq!(
             s.form_error.as_deref(),
             Some("Agency \"Agency 4\" already exists")
@@ -576,13 +577,13 @@ mod tests {
         assert_eq!(s.agencies.leaves_per_month.text, "1.25");
         assert!(s.agencies.carry_forward);
         s.agencies.end_month = TextEdit::new("13");
-        s.save_agency_form();
+        s.save_agency_form(&mut rune::Tx::default());
         assert_eq!(
             s.form_error.as_deref(),
             Some("Leave year months must be from 1 to 12")
         );
         s.agencies.end_month = TextEdit::new("abc");
-        s.save_agency_form();
+        s.save_agency_form(&mut rune::Tx::default());
         assert_eq!(
             s.form_error.as_deref(),
             Some("Leave year end month must be a number")
@@ -653,7 +654,7 @@ mod tests {
         let mut s = agencies_state(tmp.path());
         s.open_agency_form(None);
         s.agencies.name = TextEdit::new(" Acme ");
-        s.save_agency_form();
+        s.save_agency_form(&mut rune::Tx::default());
         assert_eq!(s.form_error, None);
         let acme = agency(&s, "Acme");
         assert!(
@@ -661,7 +662,7 @@ mod tests {
             "a new agency goes on to its policy"
         );
         s.agencies.leaves_per_month = TextEdit::new("1.5");
-        s.save_agency_form();
+        s.save_agency_form(&mut rune::Tx::default());
         assert_eq!(s.agencies.form, None);
         let p = s.db().active_policy(acme.id).unwrap().unwrap();
         assert_eq!(p.leaves_per_month, 1.5);
@@ -669,7 +670,7 @@ mod tests {
         // Editing the policy changes it in place.
         s.open_policy_form(&acme);
         s.agencies.carry_forward = false;
-        s.save_agency_form();
+        s.save_agency_form(&mut rune::Tx::default());
         let edited = s.db().active_policy(acme.id).unwrap().unwrap();
         assert_eq!((edited.id, edited.carry_forward), (p.id, false));
 
@@ -742,7 +743,7 @@ mod tests {
         assert_eq!(s.employees.name.text, "Employee 10");
         assert_eq!(s.employees.form_agency, Some(6));
         s.employees.phone = TextEdit::new("12345");
-        s.save_employee_form();
+        s.save_employee_form(&mut rune::Tx::default());
         assert_eq!(
             s.form_error.as_deref(),
             Some("phone must contain exactly 10 digits (numbers only)")
@@ -784,13 +785,15 @@ mod tests {
         let e = s.employees.list[0].clone();
         s.open_employee_form(Some(&e));
         let mut rt = runtime(s);
-        click(&mut rt, "choose-photo", 0.1);
+        // Let the modal's entrance finish before clicking in it.
+        rt.frame(1.0);
+        click(&mut rt, "choose-photo", 1.1);
         assert_eq!(
             rt.file_dialog().map(|(kind, _)| kind),
             Some(FileDialogKind::Open)
         );
         rt.resolve_file_dialog(Some(big)).unwrap();
-        rt.frame(0.2);
+        rt.frame(1.2);
         rt.update(|s, _| {
             assert_eq!(
                 s.form_error.as_deref(),
@@ -799,14 +802,14 @@ mod tests {
             assert!(s.employees.photo.is_empty());
         });
 
-        click(&mut rt, "choose-photo", 0.3);
+        click(&mut rt, "choose-photo", 1.3);
         rt.resolve_file_dialog(Some(small)).unwrap();
-        rt.frame(0.4);
+        rt.frame(1.4);
         rt.update(|s, _| {
             assert_eq!(s.form_error, None);
             assert!(s.employees.photo.starts_with("data:image/png;base64,"));
             assert!(s.employees.preview.is_some(), "the preview loads");
-            s.save_employee_form();
+            s.save_employee_form(&mut rune::Tx::default());
             assert_eq!(s.form_error, None);
             let saved = &s.employees.list[0].employee;
             assert_eq!(saved.id, e.employee.id);
@@ -967,14 +970,13 @@ mod tests {
         assert_eq!(status(&mut rt, 0), UnderReview);
         assert_eq!(read(&mut rt, |s| s.flags.counts.under_review), 1);
 
-        // e opens the review in insert mode; the note goes with the status.
+        // e opens the review in insert mode; Enter in the note resolves with it.
         press(&mut rt, "j");
         press(&mut rt, "e");
         for c in "ok".chars() {
             press(&mut rt, &c.to_string());
         }
-        press(&mut rt, "Esc");
-        press(&mut rt, "r");
+        press(&mut rt, "Enter");
         rt.update(|s, _| {
             let f = &s.flags.list[1].flag;
             assert_eq!(f.status, Resolved);
@@ -1150,10 +1152,7 @@ mod tests {
                 Some("Imported 2 employee(s); 2 row(s) skipped")
             );
         });
-        assert!(
-            rt.find("import-confirm").is_none(),
-            "nothing left to import"
-        );
+        assert!(rt.find("form-save").is_none(), "nothing left to import");
         press(&mut rt, "y");
         assert!(
             read(&mut rt, |s| s.employees.import.is_none()),
@@ -1170,6 +1169,14 @@ mod tests {
             "Enter" => KeyEvent::from(Key::Enter),
             "←" => KeyEvent::from(Key::Left),
             "→" => KeyEvent::from(Key::Right),
+            "Ctrl+Enter" => KeyEvent {
+                key: Key::Enter,
+                mods: Mods {
+                    cmd: true,
+                    ctrl: true,
+                    ..Mods::default()
+                },
+            },
             chord if chord.starts_with("Ctrl+") => KeyEvent {
                 key: Key::Command(chord[5..].to_ascii_lowercase().chars().next().unwrap()),
                 mods: Mods {
@@ -1279,6 +1286,401 @@ mod tests {
                 None,
                 "{what}: Esc closes help"
             );
+        }
+    }
+
+    /// One list screen's edit flow (#61): how its form opens, its first field, and its rows.
+    struct Flow {
+        what: &'static str,
+        state: fn(&std::path::Path) -> State,
+        table: &'static str,
+        dialog: &'static str,
+        /// The row's button that opens the same form, when it has one.
+        button: Option<&'static str>,
+        /// Typed into the first field, then read back.
+        typed: &'static str,
+        field: fn(&State) -> String,
+        /// Makes the form valid again after the typing.
+        fix: fn(&mut State),
+        /// The selected row and its record's id.
+        selected: fn(&State) -> (usize, i64),
+        /// The row's key in the table.
+        row_key: fn(&State, usize) -> String,
+        query: fn(&State) -> String,
+    }
+
+    fn flows() -> Vec<Flow> {
+        fn attendance(d: &std::path::Path) -> State {
+            attendance_state(d, "2026-11-11")
+        }
+        fn comp_offs(d: &std::path::Path) -> State {
+            let mut s = agencies_state(d);
+            s.go(Section::CompOffs);
+            s
+        }
+        vec![
+            Flow {
+                what: "agencies",
+                state: agencies_state,
+                table: "agency-table",
+                dialog: "agency-form-dialog",
+                button: Some("edit"),
+                typed: "X",
+                field: |s| s.agencies.name.text.clone(),
+                fix: |_| {},
+                selected: |s| {
+                    (
+                        s.agencies.cursor.row,
+                        s.agencies.agencies[s.agencies.cursor.row].id,
+                    )
+                },
+                row_key: |s, i| format!("agency-{}", s.agencies.agencies[i].id),
+                query: |s| s.agencies.query.text.clone(),
+            },
+            Flow {
+                what: "employees",
+                state: employees_state,
+                table: "employee-table",
+                dialog: "employee-form-dialog",
+                button: Some("edit"),
+                typed: "X",
+                field: |s| s.employees.name.text.clone(),
+                fix: |_| {},
+                selected: |s| {
+                    let p = &s.employees;
+                    (p.cursor.row, p.list[p.cursor.row].employee.id)
+                },
+                row_key: |s, i| format!("employee-{}", s.employees.list[i].employee.id),
+                query: |s| s.employees.query.text.clone(),
+            },
+            Flow {
+                what: "holidays",
+                state: holiday_state,
+                table: "holiday-table",
+                dialog: "holiday-form-dialog",
+                button: Some("edit"),
+                typed: "9",
+                field: |s| s.holidays.date.text.clone(),
+                fix: |s| {
+                    let t = s.holidays.date.text.clone();
+                    s.holidays.date = TextEdit::new(&t[..t.len() - 1]);
+                },
+                selected: |s| {
+                    (
+                        s.holidays.cursor.row,
+                        s.holidays.list[s.holidays.cursor.row].id,
+                    )
+                },
+                row_key: |s, i| format!("holiday-{}", s.holidays.list[i].id),
+                query: |_| String::new(),
+            },
+            Flow {
+                what: "attendance",
+                state: attendance,
+                table: "attendance-table",
+                dialog: "attendance-form-dialog",
+                button: Some("edit"),
+                typed: "X",
+                field: |s| s.attendance.remarks.text.clone(),
+                fix: |_| {},
+                selected: |s| {
+                    let p = &s.attendance;
+                    (p.cursor.row, p.list[p.cursor.row].employee_id)
+                },
+                row_key: |s, i| format!("att-{}", s.attendance.list[i].employee_id),
+                query: |s| s.attendance.query.text.clone(),
+            },
+            Flow {
+                what: "flags",
+                state: flags_state,
+                table: "flag-table",
+                dialog: "flag-form-dialog",
+                button: Some("review"),
+                typed: "X",
+                field: |s| s.flags.note.text.clone(),
+                fix: |_| {},
+                selected: |s| (s.flags.cursor.row, s.flags.list[s.flags.cursor.row].flag.id),
+                row_key: |s, i| format!("flag-{}", s.flags.list[i].flag.id),
+                query: |_| String::new(),
+            },
+            // Enter opens the ledger and the history here; `n` opens the entry form.
+            Flow {
+                what: "leave",
+                state: leave_state,
+                table: "leave-table",
+                dialog: "leave-form-dialog",
+                button: None,
+                typed: "1",
+                field: |s| s.leave.amount.text.clone(),
+                fix: |s| s.leave.reason = TextEdit::new("Test"),
+                selected: |s| {
+                    (
+                        s.leave.cursor.row,
+                        s.leave.list[s.leave.cursor.row].employee_id,
+                    )
+                },
+                row_key: |s, i| format!("leave-{}", s.leave.list[i].employee_id),
+                query: |s| s.leave.query.text.clone(),
+            },
+            Flow {
+                what: "comp offs",
+                state: comp_offs,
+                table: "comp-off-table",
+                dialog: "comp-off-form-dialog",
+                button: None,
+                typed: "1",
+                field: |s| s.comp_offs.days.text.clone(),
+                fix: |s| s.comp_offs.note = TextEdit::new("Test"),
+                selected: |s| {
+                    let p = &s.comp_offs;
+                    (p.cursor.row, p.list[p.cursor.row].employee_id)
+                },
+                row_key: |s, i| format!("co-{}", s.comp_offs.list[i].employee_id),
+                query: |s| s.comp_offs.query.text.clone(),
+            },
+        ]
+    }
+
+    /// On every list screen (#61): j selects a row, Enter (or `e`, or `n` where Enter opens a
+    /// ledger) opens the form in a modal without moving the table, focus is in the first
+    /// field, Enter there saves, and the same row stays selected with the list keys working.
+    #[test]
+    fn keyboard_edit_flow_on_every_list_screen() {
+        let tmp = tempfile::tempdir().unwrap();
+        for f in flows() {
+            let keys: &[&str] = if f.button.is_some() {
+                &["Enter", "e"]
+            } else {
+                &["n"]
+            };
+            for &key in keys {
+                let what = format!("{} {key}", f.what);
+                let dir = tmp.path().join(what.replace(' ', "-"));
+                std::fs::create_dir(&dir).unwrap();
+                let mut rt = runtime((f.state)(&dir));
+                press(&mut rt, "j");
+                rt.settle_all();
+                let (row, id) = read(&mut rt, f.selected);
+                assert_eq!(row, 1, "{what}: j selects");
+                let query = read(&mut rt, f.query);
+                let table = rt.presented(f.table).unwrap().0;
+
+                press(&mut rt, key);
+                rt.settle_all();
+                assert!(read(&mut rt, |s| s.form_open()), "{what}: the form opens");
+                assert!(rt.presented(f.dialog).is_some(), "{what}: in its modal");
+                assert!(
+                    rt.elements().iter().any(|e| e.backdrop_blur > 0.0),
+                    "{what}: the page behind blurs"
+                );
+                assert_eq!(
+                    rt.presented(f.table).unwrap().0,
+                    table,
+                    "{what}: table moved"
+                );
+                let before = read(&mut rt, f.field);
+                press(&mut rt, f.typed);
+                assert_eq!(
+                    read(&mut rt, f.field),
+                    format!("{before}{}", f.typed),
+                    "{what}: the first field has the focus"
+                );
+                rt.update(|s, _| (f.fix)(s));
+                press(&mut rt, "Enter");
+                rt.settle_all();
+                rt.update(|s, _| {
+                    assert_eq!(s.form_error, None, "{what}");
+                    assert!(!s.form_open(), "{what}: Enter saves");
+                });
+                assert!(rt.find(f.dialog).is_none(), "{what}: the modal closes");
+                assert_eq!(read(&mut rt, f.selected), (1, id), "{what}: same row");
+
+                press(&mut rt, "k");
+                assert_eq!(read(&mut rt, f.selected).0, 0, "{what}: k moves");
+                press(&mut rt, "j");
+                assert_eq!(read(&mut rt, f.selected).0, 1, "{what}: j moves");
+                assert_eq!(read(&mut rt, f.query), query, "{what}: nothing typed");
+            }
+        }
+    }
+
+    /// Ctrl+Enter saves from inside a field; Esc leaves the field for Save, so Enter saves too.
+    #[test]
+    fn form_saves_with_ctrl_enter_and_after_esc() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut rt = runtime(agencies_state(tmp.path()));
+        let name = |rt: &mut Runtime<State>| {
+            read(rt, |s| {
+                let p = &s.agencies;
+                p.cursor.pick(&p.agencies).unwrap().name.clone()
+            })
+        };
+        let before = name(&mut rt);
+        press(&mut rt, "Enter");
+        press(&mut rt, "X");
+        press(&mut rt, "Ctrl+Enter");
+        assert!(!read(&mut rt, |s| s.form_open()), "Ctrl+Enter saves");
+        assert_eq!(name(&mut rt), format!("{before}X"));
+
+        press(&mut rt, "Enter");
+        press(&mut rt, "Y");
+        press(&mut rt, "Esc");
+        assert!(
+            read(&mut rt, |s| s.form_open()),
+            "Esc only leaves the field"
+        );
+        press(&mut rt, "Enter");
+        assert!(!read(&mut rt, |s| s.form_open()), "Enter on Save saves");
+        assert_eq!(name(&mut rt), format!("{before}XY"));
+    }
+
+    /// A click on a row's Edit selects the row and opens its form; once closed with Esc
+    /// (leave the field, then close), the clicked button keeps no hold on Enter: Enter opens
+    /// the selected row's form again (#61).
+    #[test]
+    fn row_edit_button_then_esc_then_enter() {
+        let tmp = tempfile::tempdir().unwrap();
+        for f in flows() {
+            let Some(button) = f.button else { continue };
+            let dir = tmp.path().join(f.what);
+            std::fs::create_dir(&dir).unwrap();
+            let mut rt = runtime((f.state)(&dir));
+            rt.settle_all();
+            let row = read(&mut rt, |s| (f.row_key)(s, 1));
+            click(&mut rt, &format!("{row}/actions/buttons/{button}"), 1.0);
+            rt.settle_all();
+            assert!(read(&mut rt, |s| s.form_open()), "{}: click opens", f.what);
+            let (i, id) = read(&mut rt, f.selected);
+            assert_eq!(i, 1, "{}: the clicked row is selected", f.what);
+            press(&mut rt, "Esc");
+            press(&mut rt, "Esc");
+            rt.settle_all();
+            assert!(
+                !read(&mut rt, |s| s.form_open()),
+                "{}: Esc Esc closes",
+                f.what
+            );
+            press(&mut rt, "Enter");
+            rt.settle_all();
+            assert!(
+                read(&mut rt, |s| s.form_open()),
+                "{}: Enter edits again",
+                f.what
+            );
+            assert_eq!(read(&mut rt, f.selected), (1, id), "{}", f.what);
+        }
+    }
+
+    /// The ledger and the histories open over the list (#61): the list keeps its place and
+    /// height, j/k move in the detail table, and Esc goes back to the same row.
+    #[test]
+    fn detail_tables_open_over_the_list() {
+        let tmp = tempfile::tempdir().unwrap();
+        type Detail = (
+            &'static str,
+            fn(&std::path::Path) -> State,
+            &'static str,
+            &'static str,
+            &'static str,
+            fn(&State) -> (bool, usize, usize),
+        );
+        fn attendance(d: &std::path::Path) -> State {
+            attendance_state(d, "2026-11-11")
+        }
+        fn comp_offs(d: &std::path::Path) -> State {
+            let mut s = comp_off_state(d);
+            s.go(Section::CompOffs);
+            s
+        }
+        // (screen, state, key, list table, modal, (open, rows, detail cursor))
+        let details: [Detail; 4] = [
+            (
+                "leave",
+                leave_state,
+                "Enter",
+                "leave-table",
+                "ledger-panel-dialog",
+                |s| {
+                    let p = &s.leave;
+                    (p.ledger.is_some(), p.rows.len(), p.ledger_cursor.row)
+                },
+            ),
+            (
+                "comp offs",
+                comp_offs,
+                "Enter",
+                "comp-off-table",
+                "comp-off-history-panel-dialog",
+                |s| {
+                    let p = &s.comp_offs;
+                    (p.employee.is_some(), p.history.len(), p.history_cursor.row)
+                },
+            ),
+            (
+                "attendance",
+                attendance,
+                "v",
+                "attendance-table",
+                "history-panel-dialog",
+                |s| {
+                    let p = &s.attendance;
+                    (p.history.is_some(), p.changes.len(), p.history_cursor.row)
+                },
+            ),
+            (
+                "agencies",
+                agencies_state,
+                "v",
+                "agency-table",
+                "policy-history-dialog",
+                |s| {
+                    let p = &s.agencies;
+                    (
+                        p.history_of.is_some(),
+                        p.history_rows.len(),
+                        p.history_cursor.row,
+                    )
+                },
+            ),
+        ];
+        for (what, state, key, table, modal, detail) in details {
+            let dir = tmp.path().join(what.replace(' ', "-"));
+            std::fs::create_dir(&dir).unwrap();
+            let mut rt = runtime(state(&dir));
+            rt.settle_all();
+            let main_row = |rt: &mut Runtime<State>| {
+                read(rt, |s| match s.route {
+                    Route::Shell(Section::Leave) => s.leave.cursor.row,
+                    Route::Shell(Section::CompOffs) => s.comp_offs.cursor.row,
+                    Route::Shell(Section::Attendance) => s.attendance.cursor.row,
+                    _ => s.agencies.cursor.row,
+                })
+            };
+            let before = rt.presented(table).unwrap().0;
+            press(&mut rt, key);
+            rt.settle_all();
+            assert!(read(&mut rt, detail).0, "{what}: opens");
+            assert!(rt.presented(modal).is_some(), "{what}: over the list");
+            assert_eq!(
+                rt.presented(table).unwrap().0,
+                before,
+                "{what}: list unmoved"
+            );
+            let (_, rows, _) = read(&mut rt, detail);
+            press(&mut rt, "j");
+            assert_eq!(
+                read(&mut rt, detail).2,
+                1.min(rows.saturating_sub(1)),
+                "{what}: j"
+            );
+            assert_eq!(main_row(&mut rt), 0, "{what}: the list stays put");
+            press(&mut rt, "k");
+            assert_eq!(read(&mut rt, detail).2, 0, "{what}: k");
+            press(&mut rt, "Esc");
+            assert!(!read(&mut rt, detail).0, "{what}: Esc closes");
+            assert_eq!(main_row(&mut rt), 0, "{what}: back on the row");
+            press(&mut rt, "j");
+            assert_eq!(main_row(&mut rt), 1, "{what}: list keys again");
         }
     }
 
@@ -1496,11 +1898,11 @@ mod tests {
         press(&mut rt, "e");
         rt.update(|s, _| {
             assert_eq!(s.holidays.year, 2026);
-            assert_eq!(s.holidays.editing, Some(s.holidays.list[1].id));
+            assert_eq!(s.holidays.form, Some(Some(s.holidays.list[1].id)));
         });
         press(&mut rt, "Esc");
         press(&mut rt, "Esc");
-        assert_eq!(read(&mut rt, |s| s.holidays.editing), None);
+        assert_eq!(read(&mut rt, |s| s.holidays.form), None);
         press(&mut rt, "d");
         press(&mut rt, "d");
         let asked = read(&mut rt, |s| {
@@ -1870,9 +2272,14 @@ mod tests {
                 [Marked, Updated, Updated, Updated, Updated, Updated]
             );
         });
-        assert!(rt.find("history-panel").is_some());
+        assert!(rt.find("history-panel-dialog").is_some());
+        // j moves in the history, Esc goes back to the row.
+        press(&mut rt, "j");
+        assert_eq!(read(&mut rt, |s| s.attendance.history_cursor.row), 1);
+        press(&mut rt, "Esc");
+        assert_eq!(read(&mut rt, |s| s.attendance.history), None);
 
-        // dd asks first; y deletes; the history panel follows.
+        // dd asks first; y deletes; the history keeps the deletion.
         press(&mut rt, "d");
         press(&mut rt, "d");
         let asked = read(&mut rt, |s| s.confirm.as_ref().map(|c| c.action.clone()));
@@ -1881,10 +2288,9 @@ mod tests {
             "{asked:?}"
         );
         press(&mut rt, "y");
-        rt.update(|s, _| {
-            assert_eq!(status_of(s, id), None);
-            assert_eq!(s.attendance.changes.len(), 7);
-        });
+        assert_eq!(read(&mut rt, |s| status_of(s, id)), None);
+        press(&mut rt, "v");
+        assert_eq!(read(&mut rt, |s| s.attendance.changes.len()), 7);
         press(&mut rt, "Esc");
         assert_eq!(read(&mut rt, |s| s.attendance.history), None);
 
@@ -2193,10 +2599,7 @@ mod tests {
             };
             assert_eq!((on(3), on(4)), (4.25, 0.0));
         });
-        assert!(
-            rt.find("opening-confirm").is_none(),
-            "nothing left to import"
-        );
+        assert!(rt.find("form-save").is_none(), "nothing left to import");
         press(&mut rt, "y");
         assert_eq!(opening(&mut rt), None, "y closes it");
     }
@@ -2222,6 +2625,7 @@ mod tests {
     fn leave_ledger_and_form_snapshot() {
         let tmp = tempfile::tempdir().unwrap();
         let mut s = leave_state(tmp.path());
+        s.open_ledger(24);
         s.open_leave_form(24);
         s.leave.date = TextEdit::new("2026-12-02");
         assert!(!s.leave.rows.is_empty());
@@ -2273,17 +2677,28 @@ mod tests {
         let mut rt = runtime(leave_state(tmp.path()));
         let before = read(&mut rt, |s| balance_of(s, 24));
 
-        // Under the full list, the ledger opens below the fold and scrolls into view.
+        // The ledger opens over the list, which keeps its place and its full height.
         press(&mut rt, "G");
+        rt.settle_all();
+        let table = rt.presented("leave-table").unwrap().0;
         press(&mut rt, "e");
         rt.settle_all();
-        let (_, y) = rt.find("ledger-panel").expect("the ledger shows");
+        let ledger = rt
+            .presented("ledger-panel-dialog")
+            .expect("the ledger shows")
+            .0;
         assert!(
-            (0.0..800.0).contains(&y),
-            "the ledger scrolls into view: {y}"
+            ledger[1] >= 0.0 && ledger[1] + ledger[3] <= 800.5,
+            "{ledger:?}"
         );
+        assert_eq!(rt.presented("leave-table").unwrap().0, table);
+        // j moves in the ledger, not the list; Esc goes back to the row.
+        let row = read(&mut rt, |s| s.leave.cursor.row);
+        press(&mut rt, "j");
+        assert_eq!(read(&mut rt, |s| s.leave.cursor.row), row);
         press(&mut rt, "Esc");
         assert_eq!(read(&mut rt, |s| s.leave.ledger), None);
+        assert_eq!(read(&mut rt, |s| s.leave.cursor.row), row);
 
         press(&mut rt, "/");
         for c in "Employee 24".chars() {
@@ -2293,12 +2708,13 @@ mod tests {
         assert_eq!(read(&mut rt, |s| s.leave.list.len()), 1, "/ searches");
         press(&mut rt, "e");
         assert_eq!(read(&mut rt, |s| s.leave.ledger), Some(24));
+        press(&mut rt, "Esc");
 
         // n opens the form in insert mode on the amount.
         press(&mut rt, "n");
         press(&mut rt, "2");
         rt.update(|s, _| {
-            assert_eq!(s.leave.form, Some(leave::Entry::Credit));
+            assert_eq!(s.leave.form, Some((24, leave::Entry::Credit)));
             assert_eq!(s.leave.amount.text, "2");
             s.leave.date = TextEdit::new("2026-12-01");
         });
@@ -2313,17 +2729,11 @@ mod tests {
             assert_eq!(s.form_error, None);
             assert_eq!(s.leave.form, None, "saved");
             assert_eq!(balance_of(s, 24), before + 2.0, "the balance follows");
-            let last = s
-                .leave
-                .rows
-                .iter()
-                .find(|t| t.date.to_string() == "2026-12-01");
+            let rows = s.db().leave_ledger(24, 2026).unwrap();
             assert!(
-                s.leave
-                    .rows
-                    .iter()
+                rows.iter()
                     .any(|t| t.remarks.as_deref() == Some("Worked a holiday")),
-                "{last:?}"
+                "{rows:?}"
             );
             assert_eq!(
                 s.toast.as_ref().map(|t| t.text.clone()).as_deref(),
@@ -2331,7 +2741,6 @@ mod tests {
             );
         });
 
-        press(&mut rt, "Esc");
         press(&mut rt, "L");
         assert_eq!(read(&mut rt, |s| s.leave.year), 2027);
         press(&mut rt, "H");
@@ -2345,10 +2754,22 @@ mod tests {
             read(&mut rt, |s| s.toast.as_ref().map(|t| t.text.clone())).as_deref(),
             Some("0 monthly accrual(s) written for Employee 24")
         );
+        assert_eq!(
+            read(&mut rt, |s| s.leave.ledger),
+            Some(24),
+            "I shows the ledger"
+        );
+        press(&mut rt, "Esc");
         press(&mut rt, "a");
         assert!(read(&mut rt, |s| s.leave.picker));
         press(&mut rt, "Esc");
         assert!(!read(&mut rt, |s| s.leave.picker));
+        press(&mut rt, "Enter");
+        assert_eq!(
+            read(&mut rt, |s| s.leave.ledger),
+            Some(24),
+            "Enter opens it"
+        );
         press(&mut rt, "Esc");
         assert_eq!(
             read(&mut rt, |s| s.leave.ledger),
@@ -2448,9 +2869,10 @@ mod tests {
             press(&mut rt, "j");
         }
         press(&mut rt, "n");
-        assert!(read(&mut rt, |s| s.comp_offs.form
-            == Some(comp_offs::Entry::Credit)));
-        assert_eq!(read(&mut rt, |s| s.comp_offs.employee), Some(3));
+        assert_eq!(
+            read(&mut rt, |s| s.comp_offs.form),
+            Some((3, comp_offs::Entry::Credit))
+        );
         // n opens in insert mode: keys type into the days field.
         press(&mut rt, "5");
         rt.update(|s, _| {
@@ -2458,15 +2880,15 @@ mod tests {
             s.comp_offs.days = TextEdit::new("1");
             s.comp_offs.note = TextEdit::new("Worked Sunday");
         });
-        // Let the form panel's slide-in finish: mid-way the list's toolbar covers Save.
+        // Let the modal's entrance finish before clicking Save.
         rt.frame(1.0);
-        click(&mut rt, "comp-off-save", 1.1);
+        click(&mut rt, "form-save", 1.1);
         let today = worksy_core::today();
         rt.update(|s, _| {
             assert_eq!(s.form_error, None);
             assert_eq!(s.comp_offs.form, None, "saved");
             assert_eq!(s.comp_offs.list[comp_off_row(s, 3)].balance, 1.0);
-            assert_eq!(s.comp_offs.history.len(), 1);
+            assert_eq!(s.db().comp_off_history(3).unwrap().len(), 1);
         });
         for _ in 0..5 {
             press(&mut rt, "K");
@@ -2503,16 +2925,18 @@ mod tests {
         press(&mut rt, "Enter");
         // The credit, HDCO's half day, then the other half when it became comp off.
         assert_eq!(read(&mut rt, |s| s.comp_offs.history.len()), 3);
+        press(&mut rt, "Esc");
+        assert_eq!(read(&mut rt, |s| s.comp_offs.employee), None);
         let adjust = |rt: &mut Runtime<State>, days: &str, t: f64| {
             press(rt, "a");
             rt.update(|s, _| {
-                assert_eq!(s.comp_offs.form, Some(comp_offs::Entry::Adjust));
+                assert_eq!(s.comp_offs.form, Some((3, comp_offs::Entry::Adjust)));
                 s.comp_offs.days = TextEdit::new(days);
                 s.comp_offs.note = TextEdit::new("Credited by mistake");
             });
             // Lay the form out before clicking its button.
             rt.frame(t);
-            click(rt, "comp-off-save", t + 0.05);
+            click(rt, "form-save", t + 0.05);
         };
         adjust(&mut rt, "-2", 0.2);
         rt.update(|s, _| {
@@ -2522,7 +2946,7 @@ mod tests {
             );
         });
         assert_eq!(
-            read(&mut rt, |s| s.comp_offs.history.len()),
+            read(&mut rt, |s| s.db().comp_off_history(3).unwrap().len()),
             3,
             "nothing written"
         );
@@ -2540,7 +2964,9 @@ mod tests {
             let r = day.rows.iter().find(|r| r.employee_id == 3).unwrap();
             assert_eq!(r.record.as_ref().unwrap().loss_of_pay, 1.0);
         });
-        // Esc closes the history.
+        // Enter opens the history again; Esc closes it.
+        press(&mut rt, "Enter");
+        assert_eq!(read(&mut rt, |s| s.comp_offs.employee), Some(3));
         press(&mut rt, "Esc");
         assert_eq!(read(&mut rt, |s| s.comp_offs.employee), None);
     }
@@ -2799,7 +3225,7 @@ mod tests {
         let day = unmarked.unwrap_or(1);
         s.open_grid_day(row, day);
         s.attendance.status = AttendanceStatus::Absent;
-        s.save_attendance_form();
+        s.save_attendance_form(&mut rune::Tx::default());
         s.go(Section::Monthly);
         let after = &s.monthly.rows[row];
         assert!(matches!(
@@ -3142,6 +3568,8 @@ mod tests {
                 assert_eq!(s.comp_offs.employee, Some(3));
             }
         });
+        // The ledger or history is a modal: Esc before the search.
+        press(&mut rt, "Esc");
 
         // Ctrl+K: type an employee's name, Enter selects them on the employee page.
         let (id, name) = read(&mut rt, |s| {

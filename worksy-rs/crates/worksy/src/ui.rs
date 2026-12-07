@@ -388,11 +388,12 @@ impl State {
             self.load_dashboard();
         }
         if section == Section::Calendar {
-            self.clear_holiday_form();
+            self.close_holiday_form();
             self.show_holidays(self.holidays.year);
         }
         if section == Section::Agencies {
             self.agencies.form = None;
+            self.agencies.history_of = None;
             self.load_agencies();
         }
         if section == Section::Attendance {
@@ -439,6 +440,45 @@ impl State {
             verb: "Log out".into(),
             action: Action::Logout,
         });
+    }
+
+    /// A create or edit form ([`widgets::FormModal`]) is open on the current screen.
+    pub fn form_open(&self) -> bool {
+        match self.route {
+            Route::Shell(Section::Agencies) => self.agencies.form.is_some(),
+            Route::Shell(Section::Employees) => self.employees.form.is_some(),
+            Route::Shell(Section::Calendar) => self.holidays.form.is_some(),
+            Route::Shell(Section::Flags) => self.flags.review.is_some(),
+            Route::Shell(Section::Attendance) => self.attendance.form.is_some(),
+            Route::Shell(Section::Leave) => self.leave.form.is_some(),
+            Route::Shell(Section::CompOffs) => self.comp_offs.form.is_some(),
+            _ => false,
+        }
+    }
+
+    /// A detail table (a ledger or a history) is open over the current screen's list.
+    pub fn detail_open(&self) -> bool {
+        match self.route {
+            Route::Shell(Section::Agencies) => self.agencies.history_of.is_some(),
+            Route::Shell(Section::Attendance) => self.attendance.history.is_some(),
+            Route::Shell(Section::Leave) => self.leave.ledger.is_some(),
+            Route::Shell(Section::CompOffs) => self.comp_offs.employee.is_some(),
+            _ => false,
+        }
+    }
+
+    /// Ctrl+Enter: saves the open form.
+    pub fn save_form(&mut self, tx: &mut Tx) {
+        match self.route {
+            Route::Shell(Section::Agencies) => self.save_agency_form(tx),
+            Route::Shell(Section::Employees) => self.save_employee_form(tx),
+            Route::Shell(Section::Calendar) => self.save_holiday(tx),
+            Route::Shell(Section::Flags) => self.resolve_reviewed_flag(tx),
+            Route::Shell(Section::Attendance) => self.save_attendance_form(tx),
+            Route::Shell(Section::Leave) => self.save_leave_entry(tx),
+            Route::Shell(Section::CompOffs) => self.save_comp_off(tx),
+            _ => {}
+        }
     }
 
     pub fn run(&mut self, action: Action) {
@@ -849,13 +889,13 @@ fn shell(s: &State, k: &Kit, current: Section, layer: &mut Vec<El>) -> El {
             .min_h(0.0)
             .scroll(ScrollSpec::default())
             .child(profile(s, k)),
-        Section::Calendar => holidays::page(s, k),
-        Section::Agencies => agencies::page(s, k),
+        Section::Calendar => holidays::page(s, k, layer),
+        Section::Agencies => agencies::page(s, k, layer),
         Section::Employees => employees::page(s, k, layer),
-        Section::Flags => flags::page(s, k),
+        Section::Flags => flags::page(s, k, layer),
         Section::Attendance => attendance::page(s, k, layer),
         Section::Leave => leave::page(s, k, layer),
-        Section::CompOffs => comp_offs::page(s, k),
+        Section::CompOffs => comp_offs::page(s, k, layer),
         Section::Monthly => monthly::page(s, k, layer),
         Section::Dashboard => dashboard::page(s, k),
         Section::Exports => crate::export::page(s, k),

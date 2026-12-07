@@ -4,12 +4,12 @@
 use std::path::PathBuf;
 
 use rune::{Align, El, FileDialogOptions, FileDialogResult, TextEdit, Tx, col, row};
-use rune_kit::{Button, ButtonVariant, Cell, Dialog, Field, Kit, TextInput};
+use rune_kit::{Button, ButtonVariant, Cell, Field, Kit, TextInput};
 use worksy_core::{OpeningPreview, OpeningRow};
 
 use crate::keymap::{Cmd, Cursor};
 use crate::ui::State;
-use crate::widgets::{DataTable, Toast};
+use crate::widgets::{DataTable, FormModal, Toast};
 
 /// A picked balance workbook in its dialog.
 pub struct Importing {
@@ -315,38 +315,22 @@ pub fn dialog(s: &State, k: &Kit, layer: &mut Vec<El>) {
                 .key("opening-preview"),
         );
     }
-    let mut buttons = row()
-        .key("opening-actions")
-        .w_full()
-        .gap(8.0)
-        .justify_end()
-        .child(
-            Button::new(if imp.done { "Close" } else { "Cancel" })
-                .variant(ButtonVariant::Ghost)
-                .on_press(|s: &mut State| s.close_opening_import())
-                .build(k)
-                .key("opening-cancel")
-                // Opens in normal mode: j/k/y work at once, and Enter can't import.
-                .autofocus(),
-        );
-    if !imp.done && valid > 0 {
-        buttons = buttons.child(
-            Button::new(format!("Import {valid} balance(s)"))
-                .variant(ButtonVariant::Contrast)
-                .on_press(|s: &mut State| s.finish_opening_import())
-                .build(k)
-                .key("opening-confirm"),
-        );
-    }
-    let mut body = col()
-        .key("opening-body")
-        .w_full()
-        .px(16.0)
-        .pb(16.0)
-        .gap(12.0)
-        .child(top);
+    let mut modal = FormModal::new(
+        "opening-import",
+        if imp.done {
+            "Opening balances imported"
+        } else {
+            "Import opening balances"
+        },
+        State::close_opening_import,
+    )
+    .description(description)
+    .width(TABLE_W + 32.0)
+    // Opens in normal mode: j/k/y work at once, and Enter can't import.
+    .focus_cancel()
+    .child(top);
     if let Some(e) = &imp.error {
-        body = body.child(
+        modal = modal.child(
             rune::text(e.clone())
                 .key("opening-error")
                 .role("alert")
@@ -356,23 +340,11 @@ pub fn dialog(s: &State, k: &Kit, layer: &mut Vec<El>) {
                 .w_full(),
         );
     }
-    body = body
-        .child(col().key("opening-table-box").w(TABLE_W).child(table))
-        .child(buttons);
-    Dialog::new(
-        "opening-import",
-        if imp.done {
-            "Opening balances imported"
-        } else {
-            "Import opening balances"
-        },
-    )
-    .description(description)
-    .width(TABLE_W + 32.0)
-    .fit()
-    .open(true)
-    .close_button(false)
-    .on_close(|s: &mut State| s.close_opening_import())
-    .child(body)
-    .build(k, layer);
+    modal = modal.child(col().key("opening-table-box").w(TABLE_W).child(table));
+    if !imp.done && valid > 0 {
+        modal = modal.save(format!("Import {valid} balance(s)"), |s, _| {
+            s.finish_opening_import()
+        });
+    }
+    modal.build(s, k, layer);
 }

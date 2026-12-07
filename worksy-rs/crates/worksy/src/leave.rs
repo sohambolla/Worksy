@@ -9,8 +9,10 @@ use worksy_core::LeaveBalance;
 use worksy_core::models::{Agency, Date, LeaveTransaction, LeaveTransactionType as T};
 
 use crate::keymap::{Cmd, Cursor};
-use crate::ui::{State, error_line, heading, muted};
-use crate::widgets::{DataTable, Toast, panel, row_button, search, year_bar};
+use crate::ui::{State, heading, muted};
+use crate::widgets::{
+    DataTable, FormModal, Toast, panel, row_button, row_button_tx, search, year_bar,
+};
 
 /// The filter option for every agency.
 const ALL: &str = "All agencies";
@@ -48,12 +50,13 @@ pub struct Page {
     pub list: Vec<LeaveBalance>,
     pub cursor: Cursor,
     pub table: TableState,
-    /// The employee whose ledger is shown.
+    /// The employee whose ledger shows over the list.
     pub ledger: Option<i64>,
     pub rows: Vec<LeaveTransaction>,
+    pub ledger_cursor: Cursor,
     pub ledger_table: TableState,
-    /// The open manual-entry form, for the ledger's employee.
-    pub form: Option<Entry>,
+    /// The open manual-entry form: whose balance it changes, and how.
+    pub form: Option<(i64, Entry)>,
     pub amount: TextEdit,
     pub date: TextEdit,
     pub reason: TextEdit,
@@ -121,25 +124,23 @@ impl State {
         self.load_leave();
     }
 
-    /// Shows `id`'s ledger and selects their row.
+    /// Shows `id`'s ledger over the list and selects their row.
     pub fn open_ledger(&mut self, id: i64) {
         let p = &mut self.leave;
-        if let Some(i) = p.list.iter().position(|b| b.employee_id == id) {
-            p.cursor.row = i;
-        }
+        p.cursor.select(&p.list, |b| b.employee_id == id);
         if p.ledger != Some(id) {
-            p.form = None;
+            p.ledger_cursor = Cursor::default();
         }
         p.ledger = Some(id);
         self.load_leave();
     }
 
-    /// Opens the manual-entry form for `id`, with their ledger.
+    /// Opens the manual-entry form for `id` and selects their row.
     pub fn open_leave_form(&mut self, id: i64) {
-        self.open_ledger(id);
         let today = worksy_core::today();
         let p = &mut self.leave;
-        p.form = Some(Entry::Credit);
+        p.cursor.select(&p.list, |b| b.employee_id == id);
+        p.form = Some((id, Entry::Credit));
         p.amount.clear();
         p.reason.clear();
         p.date = TextEdit::new(if p.year == today.year() {
@@ -155,10 +156,11 @@ impl State {
         self.form_error = None;
     }
 
-    /// Saves the form's entry for the ledger's employee.
-    pub fn save_leave_entry(&mut self) {
+    /// Saves the form's entry. The employee's row is selected and in view after, and nothing
+    /// keeps the focus.
+    pub fn save_leave_entry(&mut self, tx: &mut Tx) {
         let p = &self.leave;
-        let (Some(id), Some(kind)) = (p.ledger, p.form) else {
+        let Some((id, kind)) = p.form else {
             return;
         };
         let Ok(amount) = p.amount.text.trim().parse::<f64>() else {
@@ -190,6 +192,11 @@ impl State {
                 self.close_leave_form();
                 self.toast = Some(Toast::info(msg));
                 self.show_leave_year(date.year());
+                tx.blur();
+                let p = &mut self.leave;
+                if p.cursor.select(&p.list, |b| b.employee_id == id) {
+                    tx.scroll_into_view_in("leave-table", format!("leave-{id}"));
+                }
             }
             Err(e) => self.form_error = Some(e.to_string()),
         }
@@ -219,6 +226,14 @@ impl State {
             return self.opening_key(cmd, tx);
         }
         let p = &mut self.leave;
+        if p.ledger.is_some() {
+            if p.ledger_cursor.step(cmd, p.rows.len(), 1)
+                && let Some(t) = p.ledger_cursor.pick(&p.rows)
+            {
+                tx.scroll_into_view_in("ledger-table", format!("ledger-{}", t.id));
+            }
+            return;
+        }
         if p.cursor.step(cmd, p.list.len(), 1) {
             if let Some(b) = p.cursor.pick(&p.list) {
                 tx.scroll_into_view_in("leave-table", format!("leave-{}", b.employee_id));
@@ -243,14 +258,10 @@ impl State {
             return;
         };
         match cmd {
-            Cmd::Open => {
-                self.open_ledger(id);
-                tx.scroll_into_view_in("leave-scroll", "ledger-panel");
-            }
+            Cmd::Open => self.open_ledger(id),
             Cmd::New => {
                 self.open_leave_form(id);
                 tx.focus("leave-amount", true);
-                tx.scroll_into_view_in("leave-scroll", "leave-form-panel");
             }
             Cmd::Initialize => self.initialize_leave(id),
             _ => {}
@@ -310,8 +321,14 @@ pub fn page(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
             crate::export::What::Leave(s.leave.year)
         }),
     ];
+    if let Some(id) = p.ledger {
+        ledger_modal(s, k, id, layer);
+    }
+    if let Some((id, kind)) = p.form {
+        form_modal(s, k, id, kind, layer);
+    }
     crate::opening::dialog(s, k, layer);
-    let mut page = col()
+    let page = col()
         .key("leave")
         .w_full()
         .gap(16.0)
@@ -321,47 +338,15 @@ pub fn page(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
             "leave-rule",
             "Balances count the year's ledger. Credits, debits and adjustments need a reason, and re-check paid leave taken after them.",
         ))
-        .child(crate::opening::buttons(k));
-    if let (Some(id), Some(kind)) = (p.ledger, p.form) {
-        page = page.child(panel(
+        .child(crate::opening::buttons(k))
+        .child(panel(
             k,
-            "leave-form-panel",
-            format!("New leave entry for {}", p.name(id)),
-            None,
-            Vec::new(),
-            form(s, k, kind),
-        ));
-    }
-    page = page.child(panel(
-        k,
-        "leave-panel",
-        format!("Balances {}", p.year),
-        Some(p.list.len()),
-        tools,
-        balance_table(s, k),
-    ));
-    if let Some(id) = p.ledger {
-        let tools = vec![
-            Button::new("Initialize accruals")
-                .variant(ButtonVariant::Ghost)
-                .on_press(move |s: &mut State| s.initialize_leave(id))
-                .build(k)
-                .key("leave-initialize"),
-            Button::new("Add entry")
-                .variant(ButtonVariant::Contrast)
-                .on_press(move |s: &mut State| s.open_leave_form(id))
-                .build(k)
-                .key("leave-add-entry"),
-        ];
-        page = page.child(panel(
-            k,
-            "ledger-panel",
-            format!("Ledger {} · {}", p.year, p.name(id)),
-            Some(p.rows.len()),
+            "leave-panel",
+            format!("Balances {}", p.year),
+            Some(p.list.len()),
             tools,
-            ledger_table(s, k),
+            balance_table(s, k),
         ));
-    }
     col()
         .key("leave-scroll")
         .w_full()
@@ -371,7 +356,7 @@ pub fn page(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         .child(page)
 }
 
-fn form(s: &State, k: &Kit, kind: Entry) -> El {
+fn form_modal(s: &State, k: &Kit, id: i64, kind: Entry, layer: &mut Vec<El>) {
     let p = &s.leave;
     let input = |key: &str,
                  label: &str,
@@ -388,7 +373,7 @@ fn form(s: &State, k: &Kit, kind: Entry) -> El {
                         .placeholder(placeholder)
                         .width(None)
                         .on_edit(lens)
-                        .on_submit(|s: &mut State, _: &mut Tx| s.save_leave_entry())
+                        .on_submit(|s: &mut State, tx: &mut Tx| s.save_leave_entry(tx))
                         .build(k)
                         .key(key),
                 )
@@ -400,7 +385,11 @@ fn form(s: &State, k: &Kit, kind: Entry) -> El {
     let kinds = SegmentedControl::new(&labels, at)
         .label("Entry")
         .fit()
-        .on_pick(|s: &mut State, i: usize, _: &mut Tx| s.leave.form = Some(Entry::ALL[i]))
+        .on_pick(|s: &mut State, i: usize, _: &mut Tx| {
+            if let Some((_, kind)) = &mut s.leave.form {
+                *kind = Entry::ALL[i];
+            }
+        })
         .build(k)
         .key("leave-kind");
     let amount_label = if kind == Entry::Adjustment {
@@ -408,54 +397,77 @@ fn form(s: &State, k: &Kit, kind: Entry) -> El {
     } else {
         "Days"
     };
-    let fields = row()
-        .key("leave-fields")
-        .gap(12.0)
-        .items_end()
-        .child(input(
-            "leave-amount",
-            amount_label,
-            "1",
-            &p.amount,
-            150.0,
-            |s| &mut s.leave.amount,
-        ))
-        .child(input(
-            "leave-date",
-            "Date",
-            "2026-01-31",
-            &p.date,
-            140.0,
-            |s| &mut s.leave.date,
-        ))
-        .child(input(
-            "leave-reason",
-            "Reason",
-            "Why the balance changes",
-            &p.reason,
-            320.0,
-            |s| &mut s.leave.reason,
-        ))
-        .child(
-            Button::new("Save")
-                .variant(ButtonVariant::Contrast)
-                .on_press(|s: &mut State| s.save_leave_entry())
-                .build(k)
-                .key("leave-save"),
-        )
-        .child(
-            Button::new("Cancel")
-                .variant(ButtonVariant::Ghost)
-                .on_press(|s: &mut State| s.close_leave_form())
-                .build(k)
-                .key("leave-cancel"),
-        );
-    col()
-        .key("leave-form")
-        .gap(8.0)
-        .child(row().key("leave-kind-row").child(kinds))
-        .child(fields)
-        .children(error_line(s, k))
+    FormModal::new(
+        "leave-form",
+        format!("New leave entry for {}", p.name(id)),
+        State::close_leave_form,
+    )
+    .child(
+        row()
+            .key("leave-fields")
+            .w_full()
+            .gap(12.0)
+            .child(input(
+                "leave-amount",
+                amount_label,
+                "1",
+                &p.amount,
+                160.0,
+                |s| &mut s.leave.amount,
+            ))
+            .child(input(
+                "leave-date",
+                "Date",
+                "2026-01-31",
+                &p.date,
+                160.0,
+                |s| &mut s.leave.date,
+            )),
+    )
+    .child(input(
+        "leave-reason",
+        "Reason",
+        "Why the balance changes",
+        &p.reason,
+        448.0,
+        |s| &mut s.leave.reason,
+    ))
+    .child(row().key("leave-kind-row").child(kinds))
+    .save("Save", State::save_leave_entry)
+    .build(s, k, layer);
+}
+
+/// `id`'s ledger for the shown year, over the list.
+fn ledger_modal(s: &State, k: &Kit, id: i64, layer: &mut Vec<El>) {
+    let p = &s.leave;
+    FormModal::new(
+        "ledger-panel",
+        format!("Ledger {} · {} ({})", p.year, p.name(id), p.rows.len()),
+        |s| {
+            s.leave.ledger = None;
+            s.leave.rows.clear();
+        },
+    )
+    .width(820.0)
+    .child(ledger_table(s, k))
+    .action(
+        Button::new("Initialize accruals")
+            .variant(ButtonVariant::Ghost)
+            .on_press(move |s: &mut State| s.initialize_leave(id))
+            .build(k)
+            .key("leave-initialize"),
+    )
+    .action(
+        Button::new("Add entry")
+            .variant(ButtonVariant::Contrast)
+            .on_press_tx(move |s: &mut State, tx: &mut Tx| {
+                s.open_leave_form(id);
+                tx.focus("leave-amount", true);
+            })
+            .build(k)
+            .key("leave-add-entry"),
+    )
+    .build(s, k, layer);
 }
 
 fn balance_table(s: &State, k: &Kit) -> El {
@@ -501,7 +513,10 @@ fn balance_table(s: &State, k: &Kit) -> El {
         let id = s.leave.list[i].employee_id;
         vec![
             row_button(k, "ledger", "Ledger", move |s| s.open_ledger(id)),
-            row_button(k, "add-entry", "Add entry", move |s| s.open_leave_form(id)),
+            row_button_tx(k, "add-entry", "Add entry", move |s, tx| {
+                s.open_leave_form(id);
+                tx.focus("leave-amount", true);
+            }),
         ]
     })
     .selection(p.cursor.row, |s, i| s.leave.cursor.row = i)
@@ -530,6 +545,9 @@ fn ledger_table(s: &State, k: &Kit) -> El {
             "remarks" => Cell::text(t.remarks.clone().unwrap_or_default()),
             _ => Cell::text(t.created_by.clone().unwrap_or_default()).muted(),
         }
+    })
+    .selection(s.leave.ledger_cursor.row, |s, i| {
+        s.leave.ledger_cursor.row = i
     })
     .empty(format!("No ledger entries in {}.", s.leave.year))
     .build(s, k)

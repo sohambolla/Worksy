@@ -1,14 +1,14 @@
 //! The flag review page: status filter chips with counts, the flag list and the review form.
 //! Flags came from the mobile app, so none are created here. The rules live in core.
 
-use rune::{Align, El, ScrollSpec, TextEdit, Tx, col, row, text};
+use rune::{Align, El, ScrollSpec, TextEdit, Tx, col, text};
 use rune_kit::{Button, ButtonVariant, Cell, Field, Kit, TableState, TextInput};
 use worksy_core::models::FlagStatus;
 use worksy_core::{FlagCounts, ListedFlag};
 
 use crate::keymap::{Cmd, Cursor};
-use crate::ui::{Action, State, error_line, heading};
-use crate::widgets::{Confirm, DataTable, Toast, panel, row_button};
+use crate::ui::{Action, State, heading};
+use crate::widgets::{Confirm, DataTable, FormModal, Toast, panel, row_button, row_button_tx};
 
 /// The filter chips, in order; `None` is all flags.
 pub const FILTERS: [Option<FlagStatus>; 4] = [
@@ -58,6 +58,8 @@ impl State {
     }
 
     pub fn open_flag_review(&mut self, f: &ListedFlag) {
+        let p = &mut self.flags;
+        p.cursor.select(&p.list, |x| x.flag.id == f.flag.id);
         self.flags.review = Some(f.flag.id);
         self.flags.note = TextEdit::new(f.flag.resolution_note.as_deref().unwrap_or(""));
         self.form_error = None;
@@ -86,6 +88,26 @@ impl State {
             return;
         }
         self.apply_flag_status(f.flag.id, status);
+    }
+
+    /// Resolves the flag under review with its note, keeping its row selected while the filter
+    /// still lists it.
+    pub fn resolve_reviewed_flag(&mut self, tx: &mut Tx) {
+        let p = &self.flags;
+        let Some(f) = p
+            .review
+            .and_then(|id| p.list.iter().find(|f| f.flag.id == id))
+            .cloned()
+        else {
+            return;
+        };
+        self.set_flag_status(&f, FlagStatus::Resolved);
+        tx.blur();
+        let p = &mut self.flags;
+        let id = f.flag.id;
+        if p.cursor.select(&p.list, |x| x.flag.id == id) {
+            tx.scroll_into_view_in("flag-table", format!("flag-{id}"));
+        }
     }
 
     pub fn apply_flag_status(&mut self, id: i64, status: FlagStatus) {
@@ -137,19 +159,19 @@ impl State {
     }
 }
 
-pub fn page(s: &State, k: &Kit) -> El {
+pub fn page(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
     let p = &s.flags;
+    if let Some(f) = p
+        .review
+        .and_then(|id| p.list.iter().find(|f| f.flag.id == id))
+    {
+        review_modal(s, k, f, layer);
+    }
     let mut page = col()
         .key("flags")
         .w_full()
         .gap(16.0)
         .child(heading(k, "page-title", "Flags"));
-    if let Some(f) = p
-        .review
-        .and_then(|id| p.list.iter().find(|f| f.flag.id == id))
-    {
-        page = page.child(review_panel(s, k, f));
-    }
     let chips = FILTERS
         .iter()
         .map(|&status| {
@@ -187,22 +209,33 @@ pub fn page(s: &State, k: &Kit) -> El {
         .child(page)
 }
 
-fn review_panel(s: &State, k: &Kit, f: &ListedFlag) -> El {
-    let status_button = |label: &str, key: &str, status: FlagStatus, variant| {
+fn review_modal(s: &State, k: &Kit, f: &ListedFlag, layer: &mut Vec<El>) {
+    let status_button = |label: &str, key: &str, status: FlagStatus| {
         let f = f.clone();
         Button::new(label)
-            .variant(variant)
-            .on_press(move |s: &mut State| s.set_flag_status(&f, status))
+            .variant(ButtonVariant::Ghost)
+            .on_press_tx(move |s: &mut State, tx: &mut Tx| {
+                s.set_flag_status(&f, status);
+                tx.blur();
+            })
             .build(k)
             .key(key)
     };
-    let mut fields = vec![
+    FormModal::new(
+        "flag-form",
+        format!("Review {}'s flag for {}", f.employee_name, f.flag.date),
+        State::close_flag_review,
+    )
+    .width(520.0)
+    .child(
         text(format!("Reason: \u{201c}{}\u{201d}", f.flag.reason))
             .key("flag-reason")
             .font(k.ty.body)
             .color(k.c.text_base)
             .wrap()
             .w_full(),
+    )
+    .child(
         Field::new()
             .label("Resolution note")
             .control(
@@ -210,60 +243,20 @@ fn review_panel(s: &State, k: &Kit, f: &ListedFlag) -> El {
                     .label("Resolution note")
                     .width(None)
                     .on_edit(|s: &mut State| &mut s.flags.note)
+                    .on_submit(|s: &mut State, tx: &mut Tx| s.resolve_reviewed_flag(tx))
                     .build(k)
                     .key("flag-note"),
             )
             .build(k),
-    ];
-    fields.extend(error_line(s, k));
-    col()
-        .key("flag-form")
-        .w(520.0)
-        .gap(12.0)
-        .padding(16.0)
-        .fill(k.c.layer_01)
-        .child(
-            text(format!(
-                "Review {}'s flag for {}",
-                f.employee_name, f.flag.date
-            ))
-            .key("form-title")
-            .font(k.ty.ui_medium)
-            .color(k.c.text_base),
-        )
-        .children(fields)
-        .child(
-            row()
-                .key("form-actions")
-                .gap(8.0)
-                .justify_end()
-                .w_full()
-                .child(
-                    Button::new("Cancel")
-                        .variant(ButtonVariant::Ghost)
-                        .on_press(|s: &mut State| s.close_flag_review())
-                        .build(k)
-                        .key("form-cancel"),
-                )
-                .child(status_button(
-                    "Open",
-                    "form-open",
-                    FlagStatus::Open,
-                    ButtonVariant::Ghost,
-                ))
-                .child(status_button(
-                    "Under review",
-                    "form-review",
-                    FlagStatus::UnderReview,
-                    ButtonVariant::Ghost,
-                ))
-                .child(status_button(
-                    "Resolve",
-                    "form-resolve",
-                    FlagStatus::Resolved,
-                    ButtonVariant::Contrast,
-                )),
-        )
+    )
+    .action(status_button("Open", "form-open", FlagStatus::Open))
+    .action(status_button(
+        "Under review",
+        "form-review",
+        FlagStatus::UnderReview,
+    ))
+    .save("Resolve", State::resolve_reviewed_flag)
+    .build(s, k, layer);
 }
 
 fn flag_table(s: &State, k: &Kit) -> El {
@@ -313,7 +306,10 @@ fn flag_table(s: &State, k: &Kit) -> El {
             ("Resolve", FlagStatus::Resolved)
         };
         vec![
-            row_button(k, "review", "Review", move |s| s.open_flag_review(&review)),
+            row_button_tx(k, "review", "Review", move |s, tx| {
+                s.open_flag_review(&review);
+                tx.focus("flag-note", true);
+            }),
             row_button(k, "quick", label, move |s| {
                 s.set_flag_status(&quick, status)
             }),

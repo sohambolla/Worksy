@@ -1,16 +1,18 @@
 //! The agencies and leave policies page: search, the agency list, the agency and policy
-//! forms, and every policy. The rules live in core.
+//! forms, and one agency's policy history. The rules live in core.
 
-use rune::{Align, El, ScrollSpec, TextEdit, Tx, col, row, text};
+use rune::{Align, El, ScrollSpec, TextEdit, Tx, col, row};
 use rune_kit::{Button, ButtonVariant, Cell, Field, Kit, Switch, TableState, TextInput};
 use worksy_core::models::{Agency, AgencyLeavePolicy};
 use worksy_core::{AgencyInput, ListedPolicy, PolicyInput, carry_summary};
 
 use crate::keymap::{Cmd, Cursor};
-use crate::ui::{Action, State, error_line, heading, muted};
-use crate::widgets::{Confirm, DataTable, Toast, panel, row_button, search};
+use crate::ui::{Action, State, heading, muted};
+use crate::widgets::{
+    Confirm, DataTable, FormModal, Toast, panel, row_button, row_button_tx, search,
+};
 
-/// The open form, shown above the list.
+/// The open form, in a [`FormModal`] over the list.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Form {
     /// New agency (`None`) or editing one.
@@ -41,6 +43,10 @@ pub struct Page {
     /// The selected agency, for the list keys.
     pub cursor: Cursor,
     pub table: TableState,
+    /// The agency whose policy history shows over the list, and its policies.
+    pub history_of: Option<i64>,
+    pub history_rows: Vec<ListedPolicy>,
+    pub history_cursor: Cursor,
     pub history: TableState,
 }
 
@@ -85,6 +91,34 @@ impl State {
             Ok((a, p)) => (self.agencies.agencies, self.agencies.policies) = (a, p),
             Err(e) => self.toast = Some(Toast::error(e.to_string())),
         }
+        if let Some(id) = self.agencies.history_of {
+            self.show_policy_history(id);
+        }
+    }
+
+    /// Opens `agency_id`'s policy history over the list and selects its row.
+    pub fn show_policy_history(&mut self, agency_id: i64) {
+        let p = &mut self.agencies;
+        p.cursor.select(&p.agencies, |a| a.id == agency_id);
+        if p.history_of != Some(agency_id) {
+            p.history_cursor = Cursor::default();
+        }
+        p.history_of = Some(agency_id);
+        p.history_rows = p
+            .policies
+            .iter()
+            .filter(|l| l.policy.agency_id == agency_id)
+            .cloned()
+            .collect();
+    }
+
+    /// Esc: the form, then the policy history.
+    pub fn agency_escape(&mut self) {
+        if self.agencies.form.is_some() {
+            self.close_agency_form();
+        } else {
+            self.agencies.history_of = None;
+        }
     }
 
     pub fn open_agency_form(&mut self, agency: Option<&Agency>) {
@@ -96,11 +130,15 @@ impl State {
                 .unwrap_or(""),
         );
         p.form = Some(Form::Agency(agency.map(|a| a.id)));
+        if let Some(a) = agency {
+            p.cursor.select(&p.agencies, |x| x.id == a.id);
+        }
         self.form_error = None;
     }
 
     pub fn open_policy_form(&mut self, agency: &Agency) {
         let p = &mut self.agencies;
+        p.cursor.select(&p.agencies, |x| x.id == agency.id);
         let existing = p.active_policy(agency.id);
         let input = existing.map_or_else(PolicyInput::default, PolicyInput::from);
         p.form = Some(Form::Policy {
@@ -123,11 +161,17 @@ impl State {
         self.form_error = None;
     }
 
-    pub fn save_agency_form(&mut self) {
+    /// Saves the form. The saved agency's row is selected and in view, and nothing keeps the
+    /// focus, so the list keys work again.
+    pub fn save_agency_form(&mut self, tx: &mut Tx) {
         let Some(form) = self.agencies.form.clone() else {
             return;
         };
         let page = &self.agencies;
+        let saved_id = match &form {
+            Form::Agency(id) => *id,
+            Form::Policy { agency_id, .. } => Some(*agency_id),
+        };
         // The message, and the agency just created.
         let saved: Result<(String, Option<Agency>), String> = match form {
             Form::Agency(id) => {
@@ -164,9 +208,18 @@ impl State {
             Ok((msg, created)) => {
                 self.close_agency_form();
                 self.load_agencies();
+                tx.blur();
+                let id = created.as_ref().map(|a| a.id).or(saved_id);
+                let p = &mut self.agencies;
+                if let Some(id) = id
+                    && p.cursor.select(&p.agencies, |a| a.id == id)
+                {
+                    tx.scroll_into_view_in("agency-table", format!("agency-{id}"));
+                }
                 // As in the old app, a new agency goes straight on to its policy.
                 if let Some(a) = created {
                     self.open_policy_form(&a);
+                    tx.focus("leaves-per-month", true);
                 }
                 self.toast = Some(Toast::info(msg));
             }
@@ -190,6 +243,14 @@ impl State {
     /// The agency list's keys.
     pub fn agency_key(&mut self, cmd: Cmd, tx: &mut Tx) {
         let p = &mut self.agencies;
+        if p.history_of.is_some() {
+            if p.history_cursor.step(cmd, p.history_rows.len(), 1)
+                && let Some(l) = p.history_cursor.pick(&p.history_rows)
+            {
+                tx.scroll_into_view_in("policy-table", format!("policy-{}", l.policy.id));
+            }
+            return;
+        }
         if p.cursor.step(cmd, p.agencies.len(), 1) {
             if let Some(a) = p.cursor.pick(&p.agencies) {
                 tx.scroll_into_view_in("agency-table", format!("agency-{}", a.id));
@@ -216,6 +277,7 @@ impl State {
                 tx.focus("leaves-per-month", true);
             }
             Cmd::Delete => self.ask_delete_agency(&a),
+            Cmd::History => self.show_policy_history(a.id),
             _ => {}
         }
     }
@@ -248,7 +310,7 @@ fn input(
                 .label(label)
                 .width(None)
                 .on_edit(lens)
-                .on_submit(|s: &mut State, _: &mut Tx| s.save_agency_form())
+                .on_submit(|s: &mut State, tx: &mut Tx| s.save_agency_form(tx))
                 .build(k)
                 .key(key),
         )
@@ -292,16 +354,19 @@ fn policy_columns(t: DataTable) -> DataTable {
         .column("carry", "Carry forward", 0.0, Align::Start)
 }
 
-pub fn page(s: &State, k: &Kit) -> El {
+pub fn page(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
     let p = &s.agencies;
-    let mut page = col().key("agencies").w_full().gap(16.0).child(heading(
+    if let Some(id) = p.history_of {
+        history_modal(s, k, id, layer);
+    }
+    if let Some(form) = &p.form {
+        form_modal(s, k, form, layer);
+    }
+    let page = col().key("agencies").w_full().gap(16.0).child(heading(
         k,
         "page-title",
         "Agencies & leave policies",
     ));
-    if let Some(form) = &p.form {
-        page = page.child(form_panel(s, k, form));
-    }
     let tools = vec![
         search(
             k,
@@ -313,27 +378,21 @@ pub fn page(s: &State, k: &Kit) -> El {
         ),
         Button::new("Add agency")
             .variant(ButtonVariant::Contrast)
-            .on_press(|s: &mut State| s.open_agency_form(None))
+            .on_press_tx(|s: &mut State, tx: &mut Tx| {
+                s.open_agency_form(None);
+                tx.focus("agency-name", true);
+            })
             .build(k)
             .key("add-agency"),
     ];
-    page = page
-        .child(panel(
-            k,
-            "agency-panel",
-            "Agencies",
-            Some(p.agencies.len()),
-            tools,
-            agency_table(s, k),
-        ))
-        .child(panel(
-            k,
-            "policy-panel",
-            "Policy history",
-            Some(p.policies.len()),
-            Vec::new(),
-            policy_table(s, k),
-        ));
+    let page = page.child(panel(
+        k,
+        "agency-panel",
+        "Agencies",
+        Some(p.agencies.len()),
+        tools,
+        agency_table(s, k),
+    ));
     col()
         .key("agencies-scroll")
         .w_full()
@@ -342,7 +401,8 @@ pub fn page(s: &State, k: &Kit) -> El {
         .scroll(ScrollSpec::default())
         .child(page)
 }
-fn form_panel(s: &State, k: &Kit, form: &Form) -> El {
+
+fn form_modal(s: &State, k: &Kit, form: &Form, layer: &mut Vec<El>) {
     let p = &s.agencies;
     let (title, mut fields) = match form {
         Form::Agency(id) => (
@@ -439,41 +499,10 @@ fn form_panel(s: &State, k: &Kit, form: &Form) -> El {
             fields.push(muted(k, "carry-summary", carry_summary(&input)));
         }
     }
-    fields.extend(error_line(s, k));
-    col()
-        .key("agency-form")
-        .w(480.0)
-        .gap(12.0)
-        .padding(16.0)
-        .fill(k.c.layer_01)
-        .child(
-            text(title)
-                .key("form-title")
-                .font(k.ty.ui_medium)
-                .color(k.c.text_base),
-        )
+    FormModal::new("agency-form", title, State::close_agency_form)
         .children(fields)
-        .child(
-            row()
-                .key("form-actions")
-                .gap(8.0)
-                .justify_end()
-                .w_full()
-                .child(
-                    Button::new("Cancel")
-                        .variant(ButtonVariant::Ghost)
-                        .on_press(|s: &mut State| s.close_agency_form())
-                        .build(k)
-                        .key("form-cancel"),
-                )
-                .child(
-                    Button::new("Save")
-                        .variant(ButtonVariant::Contrast)
-                        .on_press(|s: &mut State| s.save_agency_form())
-                        .build(k)
-                        .key("form-save"),
-                ),
-        )
+        .save("Save", State::save_agency_form)
+        .build(s, k, layer);
 }
 
 fn agency_table(s: &State, k: &Kit) -> El {
@@ -501,12 +530,19 @@ fn agency_table(s: &State, k: &Kit) -> El {
                 _ => policy_cell(p.active_policy(a.id), col),
             }
         })
-        .actions(200.0, |s, i, k| {
+        .actions(270.0, |s, i, k| {
             let a = &s.agencies.agencies[i];
-            let (edit, pol, del) = (a.clone(), a.clone(), a.clone());
+            let (edit, pol, del, id) = (a.clone(), a.clone(), a.clone(), a.id);
             vec![
-                row_button(k, "edit", "Edit", move |s| s.open_agency_form(Some(&edit))),
-                row_button(k, "policy", "Policy", move |s| s.open_policy_form(&pol)),
+                row_button_tx(k, "edit", "Edit", move |s, tx| {
+                    s.open_agency_form(Some(&edit));
+                    tx.focus("agency-name", true);
+                }),
+                row_button_tx(k, "policy", "Policy", move |s, tx| {
+                    s.open_policy_form(&pol);
+                    tx.focus("leaves-per-month", true);
+                }),
+                row_button(k, "history", "History", move |s| s.show_policy_history(id)),
                 row_button(k, "delete", "Delete", move |s| s.ask_delete_agency(&del)),
             ]
         })
@@ -515,30 +551,42 @@ fn agency_table(s: &State, k: &Kit) -> El {
         .build(s, k)
 }
 
-fn policy_table(s: &State, k: &Kit) -> El {
-    let t = DataTable::new(
+/// `agency_id`'s policies, newest first, over the list.
+fn history_modal(s: &State, k: &Kit, agency_id: i64, layer: &mut Vec<El>) {
+    let p = &s.agencies;
+    let name = p
+        .agencies
+        .iter()
+        .find(|a| a.id == agency_id)
+        .map_or("", |a| a.name.as_str());
+    let table = policy_columns(DataTable::new(
         "policy-table",
         (|s| &s.agencies.history, |s| &mut s.agencies.history),
-        |s| s.agencies.policies.len(),
-        |s, i| format!("policy-{}", s.agencies.policies[i].policy.id),
+        |s| s.agencies.history_rows.len(),
+        |s, i| format!("policy-{}", s.agencies.history_rows[i].policy.id),
+    ))
+    .column("status", "Status", 90.0, Align::Start)
+    .column("created", "Created (UTC)", 190.0, Align::End)
+    .cells(|s, i, col| {
+        let p = &s.agencies.history_rows[i].policy;
+        match col {
+            "status" if p.active => Cell::text("Active"),
+            "status" => Cell::text("Replaced").muted(),
+            "created" => Cell::text(p.created_at.to_string()).mono().muted(),
+            _ => policy_cell(Some(p), col),
+        }
+    })
+    .selection(p.history_cursor.row, |s, i| {
+        s.agencies.history_cursor.row = i
+    })
+    .empty("No leave policy yet. Press p on the agency to add one.")
+    .build(s, k);
+    FormModal::new(
+        "policy-history",
+        format!("Policy history: {name} ({})", p.history_rows.len()),
+        |s| s.agencies.history_of = None,
     )
-    .column("name", "Name", 0.0, Align::Start)
-    .column("code", "Code", 110.0, Align::Start);
-    policy_columns(t)
-        .column("status", "Status", 90.0, Align::Start)
-        .column("created", "Created (UTC)", 190.0, Align::End)
-        .cells(|s, i, col| {
-            let l = &s.agencies.policies[i];
-            let p = &l.policy;
-            match col {
-                "name" => Cell::text(&l.agency_name),
-                "code" => Cell::text(l.agency_number.clone().unwrap_or_default()),
-                "status" if p.active => Cell::text("Active"),
-                "status" => Cell::text("Replaced").muted(),
-                "created" => Cell::text(p.created_at.to_string()).mono().muted(),
-                _ => policy_cell(Some(p), col),
-            }
-        })
-        .empty("No leave policies yet.")
-        .build(s, k)
+    .width(820.0)
+    .child(table)
+    .build(s, k, layer);
 }
