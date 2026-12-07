@@ -128,6 +128,10 @@ pub struct Tokens {
     pub divider: Color,
     pub header_bg: Color,
     pub selected: Color,
+    /// A weekly-off or holiday column in a day grid.
+    pub off_day: Color,
+    /// Today's column in a day grid.
+    pub today: Color,
 }
 
 pub fn tokens(k: &Kit) -> Tokens {
@@ -137,6 +141,8 @@ pub fn tokens(k: &Kit) -> Tokens {
         divider: ink(0.08, 0.09),
         header_bg: ink(0.035, 0.05),
         selected: k.alpha(k.c.text_accent, if k.dark { 0.24 } else { 0.14 }),
+        off_day: ink(0.06, 0.08),
+        today: k.alpha(k.c.warning.fg, if k.dark { 0.16 } else { 0.12 }),
     }
 }
 
@@ -249,6 +255,8 @@ pub fn panel(
 const MAX_ROWS: usize = 12;
 const ROW_HEIGHT: f32 = 32.0;
 const HEADER_HEIGHT: f32 = 32.0;
+/// A table cell's padding on each side (rune-kit's default).
+pub const CELL_PAD: f32 = 10.0;
 
 /// Finds a table's [`TableState`] in the app state.
 type Lens = (fn(&State) -> &TableState, fn(&mut State) -> &mut TableState);
@@ -271,6 +279,7 @@ pub struct DataTable {
     actions: Option<(f32, Actions)>,
     selection: Option<(usize, Pick)>,
     frozen: usize,
+    header_height: f32,
     empty: String,
 }
 
@@ -294,6 +303,7 @@ impl DataTable {
             actions: None,
             selection: None,
             frozen: 0,
+            header_height: HEADER_HEIGHT,
             empty: String::new(),
         }
     }
@@ -339,6 +349,12 @@ impl DataTable {
         self
     }
 
+    /// A taller header row, for titles on two lines.
+    pub fn header_height(mut self, h: f32) -> DataTable {
+        self.header_height = h.max(HEADER_HEIGHT);
+        self
+    }
+
     pub fn empty(mut self, note: impl Into<String>) -> DataTable {
         self.empty = note.into();
         self
@@ -356,7 +372,8 @@ impl DataTable {
         .frozen_columns(self.frozen)
         .style(TableStyle {
             row_height: ROW_HEIGHT,
-            header_height: HEADER_HEIGHT,
+            header_height: self.header_height,
+            cell_pad: CELL_PAD,
             font: k.ty.body,
             // `Cell::mono` keeps the body face, with tabular digits so numbers line up.
             mono: k.ty.body.features("'tnum' 1"),
@@ -415,7 +432,7 @@ impl DataTable {
                 )
             })
             .build(s, k)
-            .h(HEADER_HEIGHT + len.min(MAX_ROWS) as f32 * ROW_HEIGHT)
+            .h(self.header_height + len.min(MAX_ROWS) as f32 * ROW_HEIGHT)
             .fill(t.header_bg);
         let mut out = col()
             .key(self.key)
