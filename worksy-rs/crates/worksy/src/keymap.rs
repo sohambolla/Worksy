@@ -858,9 +858,34 @@ pub(crate) mod tests {
 
     /// Every table a screen can put together.
     const TABLES: &[&[Binding]] = &[
-        GLOBAL, ZOOM, SHELL, LIST, FILTER, GRID, DIALOG, OVERLAY, FIRST_RUN, IMPORTED, FORMS,
-        AGENCIES, EMPLOYEES, IMPORT, OPENING, PICKER, HOLIDAYS, FLAGS, ATTENDANCE, LEAVE,
-        COMP_OFFS, MONTHLY, EXPORT, EXPORTS, SEARCH, DASHBOARD, EXPORT_PAGE, PERIOD,
+        GLOBAL,
+        ZOOM,
+        SHELL,
+        LIST,
+        FILTER,
+        GRID,
+        DIALOG,
+        OVERLAY,
+        FIRST_RUN,
+        IMPORTED,
+        FORMS,
+        AGENCIES,
+        EMPLOYEES,
+        IMPORT,
+        OPENING,
+        PICKER,
+        HOLIDAYS,
+        FLAGS,
+        ATTENDANCE,
+        LEAVE,
+        COMP_OFFS,
+        MONTHLY,
+        EXPORT,
+        EXPORTS,
+        SEARCH,
+        DASHBOARD,
+        EXPORT_PAGE,
+        PERIOD,
     ];
 
     /// No key (or sequence) in `set` is another's, or the start of another's.

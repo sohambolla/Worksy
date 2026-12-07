@@ -553,7 +553,10 @@ impl State {
         self.exports.ask = match self.exports.ask {
             Some(What::Attendance(year, month)) => {
                 let m = year * 12 + month as i32 - 1 + by;
-                Some(What::Attendance(m.div_euclid(12), m.rem_euclid(12) as u32 + 1))
+                Some(What::Attendance(
+                    m.div_euclid(12),
+                    m.rem_euclid(12) as u32 + 1,
+                ))
             }
             Some(What::Leave(year)) => Some(What::Leave(year + by)),
             other => other,
@@ -597,9 +600,17 @@ pub fn page(s: &State, k: &Kit) -> El {
     )
     .column("name", "Export", 220.0, Align::Start)
     .column("about", "What it has", 0.0, Align::Start)
-    .cells(|_, i, col| Cell::text(if col == "name" { ITEMS[i].0 } else { ITEMS[i].1 }))
+    .cells(|_, i, col| {
+        Cell::text(if col == "name" {
+            ITEMS[i].0
+        } else {
+            ITEMS[i].1
+        })
+    })
     .actions(110.0, |_, i, k| {
-        vec![row_button(k, "export", "Export…", move |s| s.pick_export(i))]
+        vec![row_button(k, "export", "Export…", move |s| {
+            s.pick_export(i)
+        })]
     })
     .selection(s.exports.cursor.row, |s, i| s.exports.cursor.row = i)
     .build(s, k);

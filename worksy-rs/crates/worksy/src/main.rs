@@ -2808,9 +2808,7 @@ mod tests {
                         Some(What::Attendance(2026, 11)),
                         "the grid's month first"
                     );
-                    rt.update(|s, _| {
-                        keymap::tests::assert_no_clash("period", &keymap::active(s))
-                    });
+                    rt.update(|s, _| keymap::tests::assert_no_clash("period", &keymap::active(s)));
                     press(&mut rt, "H");
                     press(&mut rt, "y");
                 }
@@ -2856,7 +2854,10 @@ mod tests {
         press(&mut rt, "x");
         assert!(rt.find("period-confirm").is_some());
         press(&mut rt, "Esc");
-        assert_eq!(read(&mut rt, |s| (s.exports.ask, s.export.what)), (None, None));
+        assert_eq!(
+            read(&mut rt, |s| (s.exports.ask, s.export.what)),
+            (None, None)
+        );
     }
 
     /// Signed in on the fixture's dashboard for 2026-12-02, with two records deleted, an open
