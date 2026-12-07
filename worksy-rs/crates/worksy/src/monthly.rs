@@ -280,13 +280,9 @@ fn width(text: &str, font: TextStyle) -> f32 {
     rune::text::measure(text, &[], font, None).0
 }
 
-/// Day `day`'s header: the weekday's first two letters above the date ("Th" over "3").
+/// Day `day`'s header: the weekday's three letters above the date ("Thu" over "3").
 pub fn day_title(date: Date) -> String {
-    format!(
-        "{}\n{}",
-        &date.0.format("%a").to_string()[..2],
-        date.0.day()
-    )
+    format!("{}\n{}", date.0.format("%a"), date.0.day())
 }
 
 /// A column wide enough for `widest` (its header and cells) plus the cell padding, rounded up
@@ -305,14 +301,17 @@ fn grid(s: &State, k: &Kit) -> El {
             .fold(width(title, header), f32::max)
     };
     // Each line of a day header, and the longest code (HDPL, HDCO).
-    let day_w = fit(widest("We", &mut ["30", "HDPL", "HDCO"].into_iter()));
+    let day_w = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+        .map(|d| fit(widest(d, &mut ["30", "HDPL", "HDCO"].into_iter())))
+        .into_iter()
+        .fold(0.0, f32::max);
     let name_w = fit(widest("Name", &mut p.rows.iter().map(|r| r.name.as_str()))).min(NAME_CAP);
     let agency_w = fit(widest(
         "Agency",
         &mut p.rows.iter().map(|r| r.agency_name.as_str()),
     ))
     .min(NAME_CAP);
-    let header_h = rune::text::measure("We\n30", &[], header, None).1 + 12.0;
+    let header_h = rune::text::measure("Wed\n30", &[], header, None).1 + 12.0;
     let mut table = DataTable::new(
         "monthly-table",
         (|s| &s.monthly.table, |s| &mut s.monthly.table),
