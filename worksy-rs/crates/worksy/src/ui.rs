@@ -140,6 +140,8 @@ pub struct State {
     pub monthly: monthly::Page,
     /// The open export dialog (#20).
     pub export: crate::export::Page,
+    /// The Exports page (#55).
+    pub exports: crate::export::Hub,
     pub dashboard: dashboard::Page,
     /// The Ctrl+K search.
     pub search: Search,
@@ -196,6 +198,7 @@ impl State {
             comp_offs: comp_offs::Page::default(),
             monthly: monthly::Page::default(),
             export: Default::default(),
+            exports: Default::default(),
             dashboard: dashboard::Page::default(),
             search: Search::default(),
             images: None,
@@ -488,6 +491,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .fill(k.c.bg_base)
         .scroll_xy()
         .child(body);
+    crate::export::period_dialog(s, &k, &mut layer);
     crate::export::dialog(s, &k, &mut layer);
     widgets::confirm(s, &k, &mut layer);
     keymap::overlay(s, &k, &mut layer);
@@ -854,15 +858,7 @@ fn shell(s: &State, k: &Kit, current: Section, layer: &mut Vec<El>) -> El {
         Section::CompOffs => comp_offs::page(s, k),
         Section::Monthly => monthly::page(s, k, layer),
         Section::Dashboard => dashboard::page(s, k),
-        other => col()
-            .key("placeholder")
-            .gap(8.0)
-            .child(heading(k, "page-title", other.title()))
-            .child(muted(
-                k,
-                "page-note",
-                "This section arrives in a later release.",
-            )),
+        Section::Exports => crate::export::page(s, k),
     };
     row()
         .key("shell")

@@ -1,7 +1,7 @@
 //! Exports (#20, #21): the scope picker (all, agencies, employees or one employee) and the one
 //! export dialog, for the monthly grid's attendance and the employee, leave, comp-off and flag
 //! lists. The workbook and its file name come from core; the native save dialog picks where it
-//! goes.
+//! goes. The Exports page (#55) starts any of them from one place.
 
 use std::collections::BTreeSet;
 
@@ -10,8 +10,8 @@ use rune_kit::{Button, ButtonVariant, Cell, Checkbox, Dialog, Kit, SegmentedCont
 use worksy_core::{Export, ReportRow, Scope};
 
 use crate::keymap::{Cmd, Cursor};
-use crate::ui::State;
-use crate::widgets::{DataTable, Toast, panel, search};
+use crate::ui::{State, heading, muted};
+use crate::widgets::{DataTable, Toast, panel, row_button, search};
 
 /// Whose rows an export has.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -493,5 +493,194 @@ pub fn dialog(s: &State, k: &Kit, layer: &mut Vec<El>) {
         .close_button(false)
         .on_close(|s: &mut State| s.close_export())
         .child(body.child(buttons))
+        .build(k, layer);
+}
+
+/// The Exports page (#55): one row per export. Attendance and leave ask for their month or
+/// year, then every export goes through the same dialog as the screens' Export… buttons.
+#[derive(Default)]
+pub struct Hub {
+    pub cursor: Cursor,
+    pub table: TableState,
+    /// The attendance or leave export waiting for its month or year.
+    pub ask: Option<What>,
+}
+
+/// The page's rows, in order: the name and a one-line description.
+const ITEMS: [(&str, &str); 5] = [
+    (
+        "Attendance (monthly)",
+        "One month's day codes and pay totals, one row per employee.",
+    ),
+    (
+        "Employees",
+        "The employee master data, inactive employees included.",
+    ),
+    (
+        "Leave balances and ledger",
+        "One year's paid-leave and comp-off balances, and its ledger.",
+    ),
+    (
+        "Comp offs",
+        "Comp-off balances today, and every credit, adjustment and day taken.",
+    ),
+    ("Flags", "Every attendance flag, newest first."),
+];
+
+impl State {
+    /// Row `i`'s export: attendance starts at the monthly grid's month, leave at the leave
+    /// page's year.
+    fn hub_item(&self, i: usize) -> What {
+        [
+            What::Attendance(self.monthly.year, self.monthly.month),
+            What::Employees,
+            What::Leave(self.leave.year),
+            What::CompOff,
+            What::Flags,
+        ][i]
+    }
+
+    /// Starts row `i`'s export, asking for the month or year first where it has one.
+    pub fn pick_export(&mut self, i: usize) {
+        match self.hub_item(i) {
+            w @ (What::Attendance(..) | What::Leave(_)) => self.exports.ask = Some(w),
+            w => self.open_export(w),
+        }
+    }
+
+    /// Moves the asked month (attendance) or year (leave) by `by`.
+    fn step_period(&mut self, by: i32) {
+        self.exports.ask = match self.exports.ask {
+            Some(What::Attendance(year, month)) => {
+                let m = year * 12 + month as i32 - 1 + by;
+                Some(What::Attendance(m.div_euclid(12), m.rem_euclid(12) as u32 + 1))
+            }
+            Some(What::Leave(year)) => Some(What::Leave(year + by)),
+            other => other,
+        };
+    }
+
+    /// From the month or year on to the scope picker.
+    pub fn continue_export(&mut self) {
+        if let Some(what) = self.exports.ask.take() {
+            self.open_export(what);
+        }
+    }
+
+    /// The month or year step's keys.
+    pub fn period_key(&mut self, cmd: Cmd) {
+        match cmd {
+            Cmd::PrevMonth => self.step_period(-1),
+            Cmd::NextMonth => self.step_period(1),
+            _ => {}
+        }
+    }
+
+    /// The page's keys: move, then Enter or x exports the selected row.
+    pub fn exports_key(&mut self, cmd: Cmd, tx: &mut Tx) {
+        let moved = self.exports.cursor.step(cmd, ITEMS.len(), 1);
+        let row = self.exports.cursor.row;
+        if moved {
+            tx.scroll_into_view_in("exports-table", format!("export-{row}"));
+        } else if matches!(cmd, Cmd::Open | Cmd::Export) {
+            self.pick_export(row);
+        }
+    }
+}
+
+pub fn page(s: &State, k: &Kit) -> El {
+    let table = DataTable::new(
+        "exports-table",
+        (|s| &s.exports.table, |s| &mut s.exports.table),
+        |_| ITEMS.len(),
+        |_, i| format!("export-{i}"),
+    )
+    .column("name", "Export", 220.0, Align::Start)
+    .column("about", "What it has", 0.0, Align::Start)
+    .cells(|_, i, col| Cell::text(if col == "name" { ITEMS[i].0 } else { ITEMS[i].1 }))
+    .actions(110.0, |_, i, k| {
+        vec![row_button(k, "export", "Export…", move |s| s.pick_export(i))]
+    })
+    .selection(s.exports.cursor.row, |s, i| s.exports.cursor.row = i)
+    .build(s, k);
+    col()
+        .key("exports")
+        .w_full()
+        .gap(16.0)
+        .child(heading(k, "page-title", "Exports"))
+        .child(muted(
+            k,
+            "exports-note",
+            "Each export saves the same workbook as Export… on its screen. Pick everyone, \
+             agencies, employees or one employee next.",
+        ))
+        .child(panel(
+            k,
+            "exports-panel",
+            "Exports",
+            Some(ITEMS.len()),
+            Vec::new(),
+            table,
+        ))
+}
+
+/// The month (attendance) or year (leave) step before the scope picker.
+pub fn period_dialog(s: &State, k: &Kit, layer: &mut Vec<El>) {
+    let Some(what) = s.exports.ask else {
+        return;
+    };
+    let unit = match what {
+        What::Attendance(..) => "month",
+        _ => "year",
+    };
+    let button = |label: String, key: &str, by: i32| {
+        Button::new(label)
+            .variant(ButtonVariant::Ghost)
+            .on_press(move |s: &mut State| s.step_period(by))
+            .build(k)
+            .key(key)
+    };
+    let body = col()
+        .key("period-body")
+        .w_full()
+        .px(16.0)
+        .pb(16.0)
+        .gap(12.0)
+        .child(
+            row()
+                .key("period-step")
+                .gap(8.0)
+                .child(button(format!("‹ Previous {unit}"), "period-prev", -1))
+                .child(button(format!("Next {unit} ›"), "period-next", 1)),
+        )
+        .child(
+            row()
+                .key("period-actions")
+                .w_full()
+                .gap(8.0)
+                .justify_end()
+                .child(
+                    Button::new("Cancel")
+                        .variant(ButtonVariant::Ghost)
+                        .on_press(|s: &mut State| s.exports.ask = None)
+                        .build(k)
+                        .key("period-cancel"),
+                )
+                .child(
+                    Button::new("Continue")
+                        .variant(ButtonVariant::Contrast)
+                        .on_press(|s: &mut State| s.continue_export())
+                        .build(k)
+                        .key("period-confirm"),
+                ),
+        );
+    Dialog::new("export-period", what.text().0)
+        .description(format!("Pick the {unit} to export, then who."))
+        .width(480.0)
+        .fit()
+        .open(true)
+        .close_button(false)
+        .on_close(|s: &mut State| s.exports.ask = None)
+        .child(body)
         .build(k, layer);
 }
