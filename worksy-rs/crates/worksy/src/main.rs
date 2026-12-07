@@ -2387,7 +2387,9 @@ mod tests {
             s.comp_offs.days = TextEdit::new("1");
             s.comp_offs.note = TextEdit::new("Worked Sunday");
         });
-        click(&mut rt, "comp-off-save", 0.1);
+        // Let the form panel's slide-in finish: mid-way the list's toolbar covers Save.
+        rt.frame(1.0);
+        click(&mut rt, "comp-off-save", 1.1);
         let today = worksy_core::today();
         rt.update(|s, _| {
             assert_eq!(s.form_error, None);
@@ -2674,7 +2676,10 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let mut rt = runtime(monthly_state(&tmp.path().join("data")));
         press(&mut rt, "x");
-        assert_eq!(read(&mut rt, |s| s.export.month), Some((2026, 11)));
+        assert_eq!(
+            read(&mut rt, |s| s.export.what),
+            Some(export::What::Attendance(2026, 11))
+        );
         rt.update(|s, _| keymap::tests::assert_no_clash("export", &keymap::active(s)));
 
         // All employees warns about the unmarked days before anything is saved.
@@ -2736,13 +2741,13 @@ mod tests {
         let got = cells(std::fs::read(&out).unwrap());
         assert_eq!(got.height(), 2, "the header and the one employee");
         assert_eq!(got, cells(want));
-        assert_eq!(read(&mut rt, |s| s.export.month), None, "saving closes it");
+        assert_eq!(read(&mut rt, |s| s.export.what), None, "saving closes it");
         assert!(toast_text(&mut rt).unwrap().starts_with("Exported to"));
 
         // Esc cancels.
         press(&mut rt, "x");
         press(&mut rt, "Esc");
-        assert_eq!(read(&mut rt, |s| s.export.month), None);
+        assert_eq!(read(&mut rt, |s| s.export.what), None);
     }
 
     /// Signed in on the fixture's dashboard for 2026-12-02, with two records deleted, an open

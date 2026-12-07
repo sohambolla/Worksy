@@ -380,14 +380,17 @@ pub fn page(s: &State, k: &Kit) -> El {
         "comp-off-panel",
         "Balances today",
         Some(p.list.len()),
-        vec![search(
-            k,
-            "comp-off-search",
-            "Search name or agency",
-            &p.query,
-            |s| &mut s.comp_offs.query,
-            State::load_comp_offs,
-        )],
+        vec![
+            search(
+                k,
+                "comp-off-search",
+                "Search name or agency",
+                &p.query,
+                |s| &mut s.comp_offs.query,
+                State::load_comp_offs,
+            ),
+            crate::export::button(k, "comp-off-export", |_| crate::export::What::CompOff),
+        ],
         balance_table(s, k),
     ));
     if p.employee.is_some() {

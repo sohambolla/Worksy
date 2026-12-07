@@ -345,7 +345,6 @@ fn month_bar(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
 }
 
 pub fn page(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
-    crate::export::dialog(s, k, layer);
     let p = &s.monthly;
     let mut filters = vec![ALL];
     filters.extend(p.agencies.iter().map(|a| a.name.as_str()));
@@ -370,10 +369,9 @@ pub fn page(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
             s.filter_month(id);
         })
         .build(k, layer);
-    let export = Button::new("Export…")
-        .on_press(|s: &mut State| s.open_attendance_export())
-        .build(k)
-        .key("monthly-export");
+    let export = crate::export::button(k, "monthly-export", |s| {
+        crate::export::What::Attendance(s.monthly.year, s.monthly.month)
+    });
     let tools = vec![
         search(
             k,

@@ -166,6 +166,9 @@ pub fn page(s: &State, k: &Kit) -> El {
                     title(status).to_lowercase().replace(' ', "-")
                 ))
         })
+        .chain([crate::export::button(k, "flag-export", |_| {
+            crate::export::What::Flags
+        })])
         .collect();
     page = page.child(panel(
         k,

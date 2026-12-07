@@ -306,6 +306,9 @@ pub fn page(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         ),
         filter,
         year_bar(k, "leave-year-bar", p.year, State::show_leave_year),
+        crate::export::button(k, "leave-export", |s| {
+            crate::export::What::Leave(s.leave.year)
+        }),
     ];
     crate::opening::dialog(s, k, layer);
     let mut page = col()
