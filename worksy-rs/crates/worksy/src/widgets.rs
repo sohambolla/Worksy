@@ -111,7 +111,7 @@ pub fn confirm(s: &State, k: &Kit, layer: &mut Vec<El>) {
         );
     Dialog::new("confirm", c.title.clone())
         .description(c.body.clone())
-        .width(400.0)
+        .width(dialog_width(s, 400.0))
         .fit()
         .open(true)
         .close_button(false)
@@ -274,7 +274,7 @@ impl FormModal {
             dialog = dialog.description(d);
         }
         dialog
-            .width(self.width)
+            .width(dialog_width(s, self.width))
             .fit()
             .open(true)
             .close_button(false)
@@ -371,6 +371,50 @@ pub fn year_bar(k: &Kit, key: &str, year: i32, show: fn(&mut State, i32)) -> El 
         .key(key)
 }
 
+/// The layout for a window width in points at the current zoom (#62).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Breakpoint {
+    /// Under 800: the sidebar is an overlay behind a toggle, padding shrinks, dialogs widen.
+    Narrow,
+    /// 800 to 1199: a narrower sidebar and no low-priority columns.
+    Medium,
+    /// 1200 and up.
+    Wide,
+}
+
+impl Breakpoint {
+    pub fn of(width: f32) -> Breakpoint {
+        if width >= 1200.0 {
+            Breakpoint::Wide
+        } else if width >= 800.0 {
+            Breakpoint::Medium
+        } else {
+            Breakpoint::Narrow
+        }
+    }
+}
+
+/// A dialog `w` points wide; on a narrow window, as wide as the window allows (the dialog
+/// keeps its margin).
+pub fn dialog_width(s: &State, w: f32) -> f32 {
+    match s.breakpoint() {
+        Breakpoint::Narrow => w.max(s.window.get()[0]),
+        _ => w,
+    }
+}
+
+/// A screen's body under its sidebar: scrolls, and is at least as tall as its viewport so the
+/// screen's grown main [`panel`] and its [`DataTable::fill`] table take the height left.
+pub fn screen(s: &State, key: &str, page: El) -> El {
+    col()
+        .key(key)
+        .w_full()
+        .h_full()
+        .min_h(0.0)
+        .scroll(ScrollSpec::default())
+        .child(page.min_h(s.page_h.get()))
+}
+
 /// A titled section of a page: the title, its row count, an optional toolbar on the right, and
 /// a thin border that keeps it apart from the next panel.
 pub fn panel(
@@ -384,6 +428,7 @@ pub fn panel(
     let mut head = row()
         .key("panel-head")
         .w_full()
+        .flex_wrap()
         .gap(8.0)
         .items_center()
         .child(
@@ -410,8 +455,12 @@ pub fn panel(
         .border(1.0, tokens(k).border)
         .child(
             head.child(el().grow(1.0)).child(
+                // On a narrow tile the tools wrap under the title, then onto more lines.
                 row()
                     .key("panel-tools")
+                    .flex_wrap()
+                    .shrink()
+                    .min_w(0.0)
                     .gap(8.0)
                     .items_center()
                     .children(toolbar),
@@ -422,6 +471,8 @@ pub fn panel(
 
 /// Rows a table shows before it scrolls under its header.
 const MAX_ROWS: usize = 12;
+/// Rows a [`DataTable::fill`] table keeps on a short window; past them the page scrolls.
+const FILL_MIN_ROWS: usize = 3;
 const ROW_HEIGHT: f32 = 32.0;
 const HEADER_HEIGHT: f32 = 32.0;
 /// A table cell's padding on each side (rune-kit's default).
@@ -443,13 +494,15 @@ pub struct DataTable {
     get_mut: fn(&mut State) -> &mut TableState,
     len: fn(&State) -> usize,
     row_id: fn(&State, usize) -> String,
-    columns: Vec<TableColumn>,
+    /// Each column, and whether it is low priority (hidden below [`Breakpoint::Wide`]).
+    columns: Vec<(TableColumn, bool)>,
     cells: Option<Cells>,
     actions: Option<(f32, Actions)>,
     selection: Option<(usize, Pick)>,
     frozen: usize,
     header_height: f32,
     empty: String,
+    fill: bool,
 }
 
 impl DataTable {
@@ -474,6 +527,7 @@ impl DataTable {
             frozen: 0,
             header_height: HEADER_HEIGHT,
             empty: String::new(),
+            fill: false,
         }
     }
 
@@ -481,11 +535,37 @@ impl DataTable {
     /// which the table scrolls sideways). Numbers and dates take [`Align::End`].
     pub fn column(mut self, id: &str, title: &str, w: f32, align: Align) -> DataTable {
         let c = TableColumn::new(id, title).align(align).resizable(false);
-        self.columns.push(if w > 0.0 {
-            c.width(w)
-        } else {
-            c.flex(1.0).min(140.0)
-        });
+        self.columns.push((
+            if w > 0.0 {
+                c.width(w)
+            } else {
+                c.flex(1.0).min(140.0)
+            },
+            false,
+        ));
+        self
+    }
+
+    /// A column sharing the free width, at least `min` points wide.
+    pub fn flex(mut self, id: &str, title: &str, min: f32, align: Align) -> DataTable {
+        let c = TableColumn::new(id, title).align(align).resizable(false);
+        self.columns.push((c.flex(1.0).min(min), false));
+        self
+    }
+
+    /// Marks the last column low priority: hidden on a window narrower than
+    /// [`Breakpoint::Wide`]. Its value stays in the row's edit form.
+    pub fn low(mut self) -> DataTable {
+        if let Some(c) = self.columns.last_mut() {
+            c.1 = true;
+        }
+        self
+    }
+
+    /// The screen's main list: fills the height its parent leaves (a grown [`panel`] in a
+    /// [`screen`]) instead of stopping at a fixed row count, and scrolls under its header.
+    pub fn fill(mut self) -> DataTable {
+        self.fill = true;
         self
     }
 
@@ -533,12 +613,18 @@ impl DataTable {
         let t = tokens(k);
         let (len_fn, row_id) = (self.len, self.row_id);
         let len = len_fn(s);
+        let wide = s.breakpoint() == Breakpoint::Wide;
+        let shown = |c: &(TableColumn, bool)| wide || !c.1;
+        let frozen = self.columns[..self.frozen.min(self.columns.len())]
+            .iter()
+            .filter(|c| shown(c))
+            .count();
         let mut table = Table::new(self.get, self.get_mut, len_fn, move |s: &State, i| {
             Cow::Owned(row_id(s, i))
         })
         .name(self.key.clone())
         .scroll_wide(true)
-        .frozen_columns(self.frozen)
+        .frozen_columns(frozen)
         .style(TableStyle {
             row_height: ROW_HEIGHT,
             header_height: self.header_height,
@@ -550,7 +636,7 @@ impl DataTable {
             selected: Color::TRANSPARENT,
             ..TableStyle::from_kit(k)
         });
-        for c in self.columns {
+        for (c, _) in self.columns.into_iter().filter(shown) {
             table = table.column(c);
         }
         if let Some((w, _)) = &self.actions {
@@ -601,16 +687,25 @@ impl DataTable {
                 )
             })
             .build(s, k)
-            .h(self.header_height + len.min(MAX_ROWS) as f32 * ROW_HEIGHT)
             .fill(t.header_bg);
+        let rows_h = |n: usize| self.header_height + n as f32 * ROW_HEIGHT;
         let mut out = col()
             .key(self.key)
             .w_full()
             .padding(1.0)
             .radius(6.0)
             .clip_rounded(6.0)
-            .border(1.0, t.border)
-            .child(table);
+            .border(1.0, t.border);
+        out = if self.fill && len > 0 {
+            // Grows into the space left, down to a few rows and up to every row (+ the 1 point
+            // padding each side), so a short list leaves no empty table under its last row.
+            out.grow(1.0)
+                .min_h(rows_h(len.min(FILL_MIN_ROWS)) + 2.0)
+                .max_h(rows_h(len) + 2.0)
+                .child(table.grow(1.0).min_h(0.0))
+        } else {
+            out.child(table.h(rows_h(len.min(MAX_ROWS))))
+        };
         if len == 0 {
             out = out.child(
                 text(self.empty)

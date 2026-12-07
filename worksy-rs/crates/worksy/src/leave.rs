@@ -1,7 +1,7 @@
 //! The leave page: every employee's balance for a year (search, agency filter), one
 //! employee's ledger, and the manual credit, debit and adjustment form. The rules live in core.
 
-use rune::{Align, El, ScrollSpec, TextEdit, Tx, col, row};
+use rune::{Align, El, TextEdit, Tx, col, row};
 use rune_kit::{
     Button, ButtonVariant, Cell, Field, Kit, SegmentedControl, Select, TableState, TextInput,
 };
@@ -346,14 +346,8 @@ pub fn page(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
             Some(p.list.len()),
             tools,
             balance_table(s, k),
-        ));
-    col()
-        .key("leave-scroll")
-        .w_full()
-        .h_full()
-        .min_h(0.0)
-        .scroll(ScrollSpec::default())
-        .child(page)
+        ).grow(1.0));
+    crate::widgets::screen(s, "leave-scroll", page)
 }
 
 fn form_modal(s: &State, k: &Kit, id: i64, kind: Entry, layer: &mut Vec<El>) {
@@ -486,8 +480,10 @@ fn balance_table(s: &State, k: &Kit) -> El {
     .column("name", "Name", 0.0, Align::Start)
     .column("agency", "Agency", 130.0, Align::Start)
     .column("per-month", "Per month", 80.0, Align::End)
+    .low()
     .column("carry", "Carried", 70.0, Align::End)
     .column("accrued", "Accrued", 70.0, Align::End)
+    .low()
     .column("taken", "Taken", 60.0, Align::End)
     .column("adjusted", "Adjusted", 76.0, Align::End)
     .column("lapsed", "Lapsed", 66.0, Align::End)
@@ -521,6 +517,7 @@ fn balance_table(s: &State, k: &Kit) -> El {
     })
     .selection(p.cursor.row, |s, i| s.leave.cursor.row = i)
     .empty(empty)
+    .fill()
     .build(s, k)
 }
 

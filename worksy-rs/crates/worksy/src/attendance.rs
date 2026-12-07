@@ -1,7 +1,7 @@
 //! Attendance by date: every active employee on one day, marking and changing records, quick
 //! marks, delete, the change history, and moving through days. The rules live in core.
 
-use rune::{Align, Color, El, ScrollSpec, TextEdit, Tx, col, row};
+use rune::{Align, Color, El, TextEdit, Tx, col, row};
 use rune_kit::{Button, ButtonVariant, Cell, Field, Kit, Select, TableState, TextInput};
 use worksy_core::models::{AttendanceHistory, AttendanceStatus, AttendanceType, Date};
 use worksy_core::{DayKind, DayRow, Mark};
@@ -546,6 +546,7 @@ fn table(s: &State, k: &Kit) -> El {
     )
     .column("name", "Name", 0.0, Align::Start)
     .column("agency", "Agency", 140.0, Align::Start)
+    .low()
     .column("status", "Status", 150.0, Align::Start)
     .column("type", "Type", 130.0, Align::Start)
     .column("remarks", "Remarks", 0.0, Align::Start)
@@ -586,6 +587,7 @@ fn table(s: &State, k: &Kit) -> El {
     } else {
         "No employees match the search."
     })
+    .fill()
     .build(s, k)
 }
 
@@ -605,9 +607,11 @@ fn history_modal(s: &State, k: &Kit, employee_id: i64, layer: &mut Vec<El>) {
     )
     .column("when", "When (UTC)", 170.0, Align::End)
     .column("action", "Action", 100.0, Align::Start)
+    .low()
     .column("before", "Before", 120.0, Align::Start)
     .column("after", "After", 120.0, Align::Start)
     .column("by", "By", 110.0, Align::Start)
+    .low()
     .column("remarks", "Remarks", 0.0, Align::Start)
     .cells(move |s, i, col| {
         let h = &s.attendance.changes[i];
@@ -654,26 +658,23 @@ pub fn page(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         form_modal(s, k, id, layer);
     }
     let marked = p.list.iter().filter(|r| r.record.is_some()).count();
-    page = page.child(panel(
-        k,
-        "attendance-panel",
-        format!("{} · {marked} marked", p.date.0.format("%A, %-d %B %Y")),
-        Some(p.list.len()),
-        vec![search(
+    page = page.child(
+        panel(
             k,
-            "attendance-search",
-            "Search name or agency",
-            &p.query,
-            |s| &mut s.attendance.query,
-            State::load_day,
-        )],
-        table(s, k),
-    ));
-    col()
-        .key("attendance-scroll")
-        .w_full()
-        .h_full()
-        .min_h(0.0)
-        .scroll(ScrollSpec::default())
-        .child(page)
+            "attendance-panel",
+            format!("{} · {marked} marked", p.date.0.format("%A, %-d %B %Y")),
+            Some(p.list.len()),
+            vec![search(
+                k,
+                "attendance-search",
+                "Search name or agency",
+                &p.query,
+                |s| &mut s.attendance.query,
+                State::load_day,
+            )],
+            table(s, k),
+        )
+        .grow(1.0),
+    );
+    crate::widgets::screen(s, "attendance-scroll", page)
 }

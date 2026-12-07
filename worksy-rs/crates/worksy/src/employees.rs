@@ -4,8 +4,8 @@
 use std::path::PathBuf;
 
 use rune::{
-    Align, El, FileDialogOptions, FileDialogResult, Image, ScrollSpec, SurfaceFit, TextEdit, Tx,
-    col, el, row, text,
+    Align, El, FileDialogOptions, FileDialogResult, Image, SurfaceFit, TextEdit, Tx, col, el, row,
+    text,
 };
 use rune_kit::{Button, ButtonVariant, Cell, Field, Kit, Select, TableState, TextInput};
 use worksy_core::models::Agency;
@@ -500,21 +500,18 @@ pub fn page(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         form_modal(s, k, id, layer);
     }
     import_dialog(s, k, layer);
-    page = page.child(panel(
-        k,
-        "employee-panel",
-        "Employees",
-        Some(p.list.len()),
-        tools,
-        table(s, k),
-    ));
-    col()
-        .key("employees-scroll")
-        .w_full()
-        .h_full()
-        .min_h(0.0)
-        .scroll(ScrollSpec::default())
-        .child(page)
+    page = page.child(
+        panel(
+            k,
+            "employee-panel",
+            "Employees",
+            Some(p.list.len()),
+            tools,
+            table(s, k),
+        )
+        .grow(1.0),
+    );
+    crate::widgets::screen(s, "employees-scroll", page)
 }
 
 fn photo_row(s: &State, k: &Kit) -> El {
@@ -635,7 +632,9 @@ fn table(s: &State, k: &Kit) -> El {
     .column("name", "Name", 0.0, Align::Start)
     .column("agency", "Agency", 140.0, Align::Start)
     .column("email", "Email", 0.0, Align::Start)
+    .low()
     .column("phone", "Phone", 120.0, Align::End)
+    .low()
     .column("username", "Username", 140.0, Align::Start)
     .cells(|s, i, col| {
         let l = &s.employees.list[i];
@@ -661,6 +660,7 @@ fn table(s: &State, k: &Kit) -> El {
     })
     .selection(p.cursor.row, |s, i| s.employees.cursor.row = i)
     .empty(empty)
+    .fill()
     .build(s, k)
 }
 
@@ -711,9 +711,11 @@ fn import_dialog(s: &State, k: &Kit, layer: &mut Vec<El>) {
     .column("row", "Row", 56.0, Align::End)
     .column("name", "Name", 150.0, Align::Start)
     .column("email", "Email", 180.0, Align::Start)
+    .low()
     .column("phone", "Phone", 100.0, Align::End)
     .column("agency", "Agency", 110.0, Align::Start)
     .column("joined", "Joined", 96.0, Align::End)
+    .low()
     .column("result", "Result", 0.0, Align::Start)
     .cells(move |s, i, col| {
         let r = &import_rows(s)[i];

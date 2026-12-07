@@ -1,7 +1,7 @@
 //! The agencies and leave policies page: search, the agency list, the agency and policy
 //! forms, and one agency's policy history. The rules live in core.
 
-use rune::{Align, El, ScrollSpec, TextEdit, Tx, col, row};
+use rune::{Align, El, TextEdit, Tx, col, row};
 use rune_kit::{Button, ButtonVariant, Cell, Field, Kit, Switch, TableState, TextInput};
 use worksy_core::models::{Agency, AgencyLeavePolicy};
 use worksy_core::{AgencyInput, ListedPolicy, PolicyInput, carry_summary};
@@ -385,21 +385,18 @@ pub fn page(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
             .build(k)
             .key("add-agency"),
     ];
-    let page = page.child(panel(
-        k,
-        "agency-panel",
-        "Agencies",
-        Some(p.agencies.len()),
-        tools,
-        agency_table(s, k),
-    ));
-    col()
-        .key("agencies-scroll")
-        .w_full()
-        .h_full()
-        .min_h(0.0)
-        .scroll(ScrollSpec::default())
-        .child(page)
+    let page = page.child(
+        panel(
+            k,
+            "agency-panel",
+            "Agencies",
+            Some(p.agencies.len()),
+            tools,
+            agency_table(s, k),
+        )
+        .grow(1.0),
+    );
+    crate::widgets::screen(s, "agencies-scroll", page)
 }
 
 fn form_modal(s: &State, k: &Kit, form: &Form, layer: &mut Vec<El>) {
@@ -548,6 +545,7 @@ fn agency_table(s: &State, k: &Kit) -> El {
         })
         .selection(p.cursor.row, |s, i| s.agencies.cursor.row = i)
         .empty(empty)
+        .fill()
         .build(s, k)
 }
 
@@ -567,6 +565,7 @@ fn history_modal(s: &State, k: &Kit, agency_id: i64, layer: &mut Vec<El>) {
     ))
     .column("status", "Status", 90.0, Align::Start)
     .column("created", "Created (UTC)", 190.0, Align::End)
+    .low()
     .cells(|s, i, col| {
         let p = &s.agencies.history_rows[i].policy;
         match col {

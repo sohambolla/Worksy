@@ -1,7 +1,7 @@
 //! The flag review page: status filter chips with counts, the flag list and the review form.
 //! Flags came from the mobile app, so none are created here. The rules live in core.
 
-use rune::{Align, El, ScrollSpec, TextEdit, Tx, col, text};
+use rune::{Align, El, TextEdit, Tx, col, text};
 use rune_kit::{Button, ButtonVariant, Cell, Field, Kit, TableState, TextInput};
 use worksy_core::models::FlagStatus;
 use worksy_core::{FlagCounts, ListedFlag};
@@ -192,21 +192,18 @@ pub fn page(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
             crate::export::What::Flags
         })])
         .collect();
-    page = page.child(panel(
-        k,
-        "flag-panel",
-        "Attendance flags",
-        Some(p.list.len()),
-        chips,
-        flag_table(s, k),
-    ));
-    col()
-        .key("flags-scroll")
-        .w_full()
-        .h_full()
-        .min_h(0.0)
-        .scroll(ScrollSpec::default())
-        .child(page)
+    page = page.child(
+        panel(
+            k,
+            "flag-panel",
+            "Attendance flags",
+            Some(p.list.len()),
+            chips,
+            flag_table(s, k),
+        )
+        .grow(1.0),
+    );
+    crate::widgets::screen(s, "flags-scroll", page)
 }
 
 fn review_modal(s: &State, k: &Kit, f: &ListedFlag, layer: &mut Vec<El>) {
@@ -317,5 +314,6 @@ fn flag_table(s: &State, k: &Kit) -> El {
     })
     .selection(p.cursor.row, |s, i| s.flags.cursor.row = i)
     .empty(empty)
+    .fill()
     .build(s, k)
 }

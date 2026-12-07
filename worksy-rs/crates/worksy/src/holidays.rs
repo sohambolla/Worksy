@@ -1,6 +1,6 @@
 //! The holiday screen: holidays by year; add, rename, move and remove.
 
-use rune::{Align, El, ScrollSpec, TextEdit, Tx, col};
+use rune::{Align, El, TextEdit, Tx, col};
 use rune_kit::{Button, ButtonVariant, Cell, Checkbox, Field, Kit, TableState, TextInput};
 use worksy_core::models::{Date, Holiday, HolidayKind};
 
@@ -243,6 +243,7 @@ fn holiday_table(s: &State, k: &Kit) -> El {
     })
     .selection(h.cursor.row, |s, i| s.holidays.cursor.row = i)
     .empty(format!("No holidays in {}.", h.year))
+    .fill()
     .build(s, k)
 }
 
@@ -276,12 +277,6 @@ pub fn page(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
             Some(h.list.len()),
             vec![year_bar(k, "year-bar", h.year, State::show_holidays), add],
             holiday_table(s, k),
-        ));
-    col()
-        .key("holidays-scroll")
-        .w_full()
-        .h_full()
-        .min_h(0.0)
-        .scroll(ScrollSpec::default())
-        .child(page)
+        ).grow(1.0));
+    crate::widgets::screen(s, "holidays-scroll", page)
 }

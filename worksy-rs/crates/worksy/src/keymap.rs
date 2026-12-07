@@ -103,6 +103,10 @@ pub enum Cmd {
     /// Scroll half a view down or up (vim's Ctrl+D / Ctrl+U).
     HalfPageDown,
     HalfPageUp,
+    /// Show or hide the sidebar overlay on a narrow window.
+    ToggleNav,
+    /// Scroll the selected row back into view (after a resize). No key runs it.
+    Reveal,
 }
 
 /// One shortcut. `keys` is a sequence of key names: a typed character (`j`, `G` is Shift+G,
@@ -136,6 +140,8 @@ impl Binding {
             [k] if k.len() == 1 && k.chars().all(|c| c.is_ascii_uppercase()) => {
                 format!("Shift+{k}")
             }
+            // `gg`, but `Space e`.
+            keys if keys.iter().any(|k| k.chars().count() > 1) => keys.join(" "),
             keys => keys.concat(),
         }
     }
@@ -162,6 +168,13 @@ pub const SHELL: &[Binding] = &[
     bind(&["J"], "Next section", Global, NextSection),
     bind(&["K"], "Previous section", Global, PrevSection),
     bind(&["Ctrl+K"], "Search", Global, Search),
+    bind(&["Ctrl+B"], "Show or hide the sections", Global, ToggleNav),
+    bind(
+        &["Space", "e"],
+        "Show or hide the sections",
+        Global,
+        ToggleNav,
+    ),
 ];
 
 pub const LIST: &[Binding] = &[
@@ -610,6 +623,7 @@ impl Cursor {
             Left => self.col = self.col.saturating_sub(1),
             First => self.row = 0,
             Last => self.row = last_row,
+            Reveal => {}
             _ => return false,
         }
         true
@@ -631,6 +645,7 @@ fn key_name(ev: &KeyEvent) -> Option<String> {
     let m = ev.mods;
     match &ev.key {
         Key::Command(c) if !m.alt && !m.logo => Some(format!("Ctrl+{}", c.to_ascii_uppercase())),
+        Key::Text(t) if !m.cmd && !m.ctrl && !m.alt && !m.logo && t == " " => Some("Space".into()),
         Key::Text(t) if !m.cmd && !m.ctrl && !m.alt && !m.logo && t.chars().count() == 1 => {
             Some(t.clone())
         }
@@ -668,7 +683,11 @@ pub fn on_key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
     // A focused button takes its own Enter, unless the keys in play bind Enter: a row's
     // button left focused by a click must not steal the list's Enter (#61), and in the search
     // Enter opens the selected result.
-    if name == "Enter" && tx.focused().is_some() && !active(s).iter().any(|b| b.keys == ["Enter"]) {
+    // Space too: it presses a focused button unless a sequence starts with it.
+    if (name == "Enter" || name == "Space")
+        && tx.focused().is_some()
+        && !active(s).iter().any(|b| b.keys[0] == name)
+    {
         return false;
     }
     let now = tx.clock();
@@ -744,6 +763,7 @@ fn run(s: &mut State, cmd: Cmd, tx: &mut Tx) {
             }
         }
         (Search, _) => s.open_search(tx),
+        (ToggleNav, _) => s.nav_open = !s.nav_open,
         (ZoomIn, _) => s.zoom(1),
         (ZoomOut, _) => s.zoom(-1),
         (ZoomReset, _) => s.zoom(0),
@@ -801,6 +821,11 @@ fn run(s: &mut State, cmd: Cmd, tx: &mut Tx) {
     }
 }
 
+/// Scrolls the current list's selected row back into view, as a move would.
+pub fn reveal(s: &mut State, tx: &mut Tx) {
+    run(s, Reveal, tx);
+}
+
 /// The `?` list's scroll viewport.
 const HELP_SCROLL: &str = "help-scroll";
 
@@ -835,6 +860,10 @@ fn scroll_help_by(tx: &mut Tx, by: impl FnOnce(f32) -> f32 + 'static) {
 /// Esc in normal mode: closes the top dialog, else the screen's open form.
 fn escape(s: &mut State) {
     if s.overlay.take().is_some() || s.confirm.take().is_some() {
+        return;
+    }
+    if s.nav_open {
+        s.nav_open = false;
         return;
     }
     if s.export.what.is_some() {
@@ -929,7 +958,7 @@ pub fn overlay(s: &State, k: &Kit, layer: &mut Vec<El>) {
                 );
             }
             Dialog::new("help", "Keyboard shortcuts")
-                .width(480.0)
+                .width(crate::widgets::dialog_width(s, 480.0))
                 .fit()
                 .open(true)
                 .on_close(close)
@@ -1054,6 +1083,8 @@ pub(crate) mod tests {
         assert_eq!(SHELL[0].keys_label(), "Shift+J");
         assert_eq!(LIST[2].keys_label(), "gg");
         assert_eq!(SHELL[2].keys_label(), "Ctrl+K");
+        assert_eq!(SHELL[3].keys_label(), "Ctrl+B");
+        assert_eq!(SHELL[4].keys_label(), "Space e");
         assert_eq!(GLOBAL[0].keys_label(), "?");
         assert_eq!(ZOOM[1].keys_label(), "Ctrl++");
     }

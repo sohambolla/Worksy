@@ -253,8 +253,10 @@ pub fn dialog(s: &State, k: &Kit, layer: &mut Vec<El>) {
     .column("row", "Row", 56.0, Align::End)
     .column("name", "Name", 170.0, Align::Start)
     .column("agency", "Agency", 130.0, Align::Start)
+    .low()
     .column("balance", "Balance", 76.0, Align::End)
     .column("ledger", "Ledger", 70.0, Align::End)
+    .low()
     .column("adjustment", "Adjustment", 90.0, Align::End)
     .column("result", "Result", 0.0, Align::Start)
     .cells(move |s, i, col| {
