@@ -422,6 +422,20 @@ const EXPORT: &[Binding] = &[
     bind(&["Esc"], "Cancel the export", Dialog, Escape),
 ];
 
+/// The Exports page (#55): j/k (from [`MOVES`]) pick an export, Enter or x starts it.
+const EXPORT_PAGE: &[Binding] = &[
+    bind(&["Enter"], "Export the selected kind", List, Open),
+    bind(&["x"], "Export the selected kind", Screen, Export),
+];
+
+/// The month or year asked before an attendance or leave export.
+const PERIOD: &[Binding] = &[
+    bind(&["H"], "Previous month or year", Dialog, PrevMonth),
+    bind(&["L"], "Next month or year", Dialog, NextMonth),
+    bind(&["y"], "Continue to the scope", Dialog, Confirm),
+    bind(&["Esc"], "Cancel the export", Dialog, Escape),
+];
+
 /// The comp-off list: Enter shows history, `n` credits, `a` adjusts. Entries are never
 /// deleted (corrections are adjustments), so no `dd`.
 const COMP_OFFS: &[Binding] = &[
@@ -477,7 +491,7 @@ fn screen_keys(s: &State) -> Vec<&'static [Binding]> {
             vec![SHELL, &LIST[..6], &LIST[7..], FILTER, ATTENDANCE]
         }
         Route::Shell(Section::Dashboard) => vec![SHELL, MOVES, DASHBOARD],
-        Route::Shell(_) => vec![SHELL],
+        Route::Shell(Section::Exports) => vec![SHELL, MOVES, EXPORT_PAGE],
     }
 }
 
@@ -504,6 +518,8 @@ pub fn active(s: &State) -> Vec<&'static Binding> {
         OPENING.iter().chain(ZOOM).collect()
     } else if s.export.what.is_some() {
         EXPORT.iter().chain(ZOOM).collect()
+    } else if s.exports.ask.is_some() {
+        PERIOD.iter().chain(ZOOM).collect()
     } else if s.employees.picker.is_some()
         || s.attendance.popup_open()
         || s.leave.picker
@@ -688,6 +704,8 @@ fn run(s: &mut State, cmd: Cmd, tx: &mut Tx) {
                 s.finish_opening_import();
             } else if s.export.what.is_some() {
                 s.start_export(tx);
+            } else if s.exports.ask.is_some() {
+                s.continue_export();
             }
         }
         (ImportFolder, _) => crate::ui::pick_import(tx, true),
@@ -703,6 +721,7 @@ fn run(s: &mut State, cmd: Cmd, tx: &mut Tx) {
             true,
         ),
         _ if s.export.what.is_some() => s.export_key(cmd, tx),
+        _ if s.exports.ask.is_some() => s.period_key(cmd),
         (Export, Some(Section::Employees)) => s.open_export(What::Employees),
         (Export, Some(Section::Leave)) => s.open_export(What::Leave(s.leave.year)),
         (Export, Some(Section::CompOffs)) => s.open_export(What::CompOff),
@@ -716,6 +735,7 @@ fn run(s: &mut State, cmd: Cmd, tx: &mut Tx) {
         (_, Some(Section::CompOffs)) => s.comp_off_key(cmd, tx),
         (_, Some(Section::Monthly)) => s.monthly_key(cmd, tx),
         (_, Some(Section::Dashboard)) => s.dashboard_key(cmd, tx),
+        (_, Some(Section::Exports)) => s.exports_key(cmd, tx),
         _ => {}
     }
 }
@@ -727,6 +747,9 @@ fn escape(s: &mut State) {
     }
     if s.export.what.is_some() {
         return s.close_export();
+    }
+    if s.exports.ask.take().is_some() {
+        return;
     }
     match s.route {
         Route::Shell(Section::Agencies) => s.close_agency_form(),
@@ -761,8 +784,13 @@ pub fn overlay(s: &State, k: &Kit, layer: &mut Vec<El>) {
                     | Section::Employees
                     | Section::Leave
                     | Section::CompOffs
-                    | Section::Flags,
+                    | Section::Flags
+                    | Section::Exports,
                 ) => EXPORT,
+                _ => &[],
+            };
+            let period = match s.route {
+                Route::Shell(Section::Exports) => PERIOD,
                 _ => &[],
             };
             let search = match s.route {
@@ -773,6 +801,7 @@ pub fn overlay(s: &State, k: &Kit, layer: &mut Vec<El>) {
                 .into_iter()
                 .chain(DIALOG)
                 .chain(import)
+                .chain(period)
                 .chain(export)
                 .chain(search);
             for (i, b) in all.enumerate() {
@@ -829,9 +858,34 @@ pub(crate) mod tests {
 
     /// Every table a screen can put together.
     const TABLES: &[&[Binding]] = &[
-        GLOBAL, ZOOM, SHELL, LIST, FILTER, GRID, DIALOG, OVERLAY, FIRST_RUN, IMPORTED, FORMS,
-        AGENCIES, EMPLOYEES, IMPORT, OPENING, PICKER, HOLIDAYS, FLAGS, ATTENDANCE, LEAVE,
-        COMP_OFFS, MONTHLY, EXPORT, EXPORTS, SEARCH, DASHBOARD,
+        GLOBAL,
+        ZOOM,
+        SHELL,
+        LIST,
+        FILTER,
+        GRID,
+        DIALOG,
+        OVERLAY,
+        FIRST_RUN,
+        IMPORTED,
+        FORMS,
+        AGENCIES,
+        EMPLOYEES,
+        IMPORT,
+        OPENING,
+        PICKER,
+        HOLIDAYS,
+        FLAGS,
+        ATTENDANCE,
+        LEAVE,
+        COMP_OFFS,
+        MONTHLY,
+        EXPORT,
+        EXPORTS,
+        SEARCH,
+        DASHBOARD,
+        EXPORT_PAGE,
+        PERIOD,
     ];
 
     /// No key (or sequence) in `set` is another's, or the start of another's.

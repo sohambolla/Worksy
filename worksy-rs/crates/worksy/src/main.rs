@@ -2750,6 +2750,116 @@ mod tests {
         assert_eq!(read(&mut rt, |s| s.export.what), None);
     }
 
+    /// Signed in on the Exports page: attendance starts at November 2026, leave at 2026.
+    fn exports_state(dir: &std::path::Path) -> State {
+        let mut s = monthly_state(dir);
+        s.leave.year = 2026;
+        s.go(Section::Exports);
+        s
+    }
+
+    #[test]
+    fn exports_page_snapshot() {
+        let tmp = tempfile::tempdir().unwrap();
+        assert_snapshot("exports", exports_state(tmp.path()));
+    }
+
+    #[test]
+    fn export_period_snapshot() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut s = exports_state(tmp.path());
+        s.pick_export(0);
+        assert_snapshot("export_period", s);
+    }
+
+    /// Every export starts from the Exports page by keyboard (attendance and leave after their
+    /// month or year) and saves the workbook its screen's Export… builds.
+    #[test]
+    fn exports_page_by_keyboard() {
+        use export::What;
+        let tmp = tempfile::tempdir().unwrap();
+        let mut rt = runtime(exports_state(&tmp.path().join("data")));
+        rt.update(|s, _| keymap::tests::assert_no_clash("exports page", &keymap::active(s)));
+        // Every sheet's cells: the workbook's timestamp differs, its cells don't.
+        let cells = |xlsx: Vec<u8>| {
+            use calamine::Reader;
+            let mut wb = calamine::Xlsx::new(std::io::Cursor::new(xlsx)).unwrap();
+            wb.sheet_names()
+                .into_iter()
+                .map(|n| wb.worksheet_range(&n).unwrap())
+                .collect::<Vec<_>>()
+        };
+        let all = [
+            What::Attendance(2026, 10),
+            What::Employees,
+            What::Leave(2027),
+            What::CompOff,
+            What::Flags,
+        ];
+        for (i, what) in all.into_iter().enumerate() {
+            if i > 0 {
+                press(&mut rt, "j");
+            }
+            press(&mut rt, if i % 2 == 0 { "x" } else { "Enter" });
+            match what {
+                What::Attendance(..) => {
+                    assert_eq!(
+                        read(&mut rt, |s| s.exports.ask),
+                        Some(What::Attendance(2026, 11)),
+                        "the grid's month first"
+                    );
+                    rt.update(|s, _| keymap::tests::assert_no_clash("period", &keymap::active(s)));
+                    press(&mut rt, "H");
+                    press(&mut rt, "y");
+                }
+                What::Leave(_) => {
+                    assert_eq!(read(&mut rt, |s| s.exports.ask), Some(What::Leave(2026)));
+                    press(&mut rt, "L");
+                    press(&mut rt, "y");
+                }
+                _ => assert_eq!(read(&mut rt, |s| s.exports.ask), None),
+            }
+            assert_eq!(read(&mut rt, |s| s.export.what), Some(what));
+            press(&mut rt, "y");
+            let want = read(&mut rt, |s| {
+                let (db, all) = (s.db(), &worksy_core::Scope::All);
+                match what {
+                    What::Attendance(y, m) => db.attendance_export(y, m, all),
+                    What::Employees => db.employee_export(all),
+                    What::Leave(y) => db.leave_export(y, all),
+                    What::CompOff => db.comp_off_export(all),
+                    What::Flags => db.flag_export(all),
+                }
+                .unwrap()
+            });
+            assert_eq!(
+                rt.file_dialog()
+                    .map(|(kind, o)| (kind, o.file_name.clone())),
+                Some((FileDialogKind::Save, Some(want.file_name.clone())))
+            );
+            let out = tmp.path().join(&want.file_name);
+            rt.resolve_file_dialog(Some(out.clone())).unwrap();
+            rt.frame(0.1);
+            assert_eq!(
+                cells(std::fs::read(&out).unwrap()),
+                cells(want.xlsx),
+                "{what:?}"
+            );
+            assert_eq!(read(&mut rt, |s| s.export.what), None, "saving closes it");
+        }
+
+        // Esc cancels the month step.
+        press(&mut rt, "g");
+        press(&mut rt, "g");
+        press(&mut rt, "x");
+        assert!(rt.find("period-confirm").is_some());
+        press(&mut rt, "Esc");
+        assert_eq!(
+            read(&mut rt, |s| (s.exports.ask, s.export.what)),
+            (None, None)
+        );
+    }
+
     /// Signed in on the fixture's dashboard for 2026-12-02, with two records deleted, an open
     /// flag and half a comp-off day left for employee 3.
     fn dashboard_state(dir: &std::path::Path) -> State {
