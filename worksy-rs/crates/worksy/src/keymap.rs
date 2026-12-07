@@ -2,7 +2,10 @@
 //! them. Screens add their keys to [`screen_keys`] and handle their commands in [`run`];
 //! nothing else in the app reads keys. See "Adding shortcuts to a screen" in the roadmap.
 
-use rune::{El, Key, KeyEvent, Tx, col, row, text};
+use std::cell::Cell;
+use std::rc::Rc;
+
+use rune::{El, Key, KeyEvent, ScrollSpec, Tx, col, row, text};
 use rune_kit::{Dialog, Kit};
 use worksy_core::models::AttendanceStatus;
 
@@ -96,6 +99,9 @@ pub enum Cmd {
     ZoomIn,
     ZoomOut,
     ZoomReset,
+    /// Scroll half a view down or up (vim's Ctrl+D / Ctrl+U).
+    HalfPageDown,
+    HalfPageUp,
 }
 
 /// One shortcut. `keys` is a sequence of key names: a typed character (`j`, `G` is Shift+G,
@@ -199,10 +205,16 @@ pub const SEARCH: &[Binding] = &[
     ),
 ];
 
-/// The help overlay only closes.
+/// The help overlay scrolls its list and closes.
 const OVERLAY: &[Binding] = &[
-    bind(&["?"], "Close", Dialog, Help),
-    bind(&["Esc"], "Close", Dialog, Escape),
+    bind(&["j"], "Scroll these shortcuts down", Dialog, Down),
+    bind(&["k"], "Scroll these shortcuts up", Dialog, Up),
+    bind(&["Ctrl+D"], "Scroll down half a page", Dialog, HalfPageDown),
+    bind(&["Ctrl+U"], "Scroll up half a page", Dialog, HalfPageUp),
+    bind(&["g", "g"], "Scroll to the first shortcut", Dialog, First),
+    bind(&["G"], "Scroll to the last shortcut", Dialog, Last),
+    bind(&["?"], "Close these shortcuts", Dialog, Help),
+    bind(&["Esc"], "Close these shortcuts", Dialog, Escape),
 ];
 
 const FIRST_RUN: &[Binding] = &[
@@ -657,6 +669,9 @@ fn run(s: &mut State, cmd: Cmd, tx: &mut Tx) {
     if s.overlay == Some(Overlay::Search) && cmd != Escape && !zoom {
         return s.search_key(cmd, tx);
     }
+    if s.overlay == Some(Overlay::Help) && !matches!(cmd, Help | Escape) && !zoom {
+        return help_scroll(cmd, tx);
+    }
     match (cmd, section) {
         (Help, _) => {
             s.overlay = match s.overlay {
@@ -712,6 +727,37 @@ fn run(s: &mut State, cmd: Cmd, tx: &mut Tx) {
     }
 }
 
+/// The `?` list's scroll viewport.
+const HELP_SCROLL: &str = "help-scroll";
+
+/// j/k scroll the `?` list a line, Ctrl+D/U half its view, gg/G to its ends.
+fn help_scroll(cmd: Cmd, tx: &mut Tx) {
+    const LINE: f32 = 24.0;
+    let half = match cmd {
+        First => return tx.scroll_to_y(HELP_SCROLL, 0.0),
+        Last => return tx.scroll_to_bottom_instant(HELP_SCROLL),
+        Down => return scroll_help_by(tx, move |_| LINE),
+        Up => return scroll_help_by(tx, move |_| -LINE),
+        HalfPageDown => 0.5,
+        HalfPageUp => -0.5,
+        _ => return,
+    };
+    scroll_help_by(tx, move |view_h| view_h * half);
+}
+
+/// Scrolls the `?` list by `by(view height)` points from where it is: the viewport's top less
+/// the list's (scrolled) top is the offset.
+fn scroll_help_by(tx: &mut Tx, by: impl FnOnce(f32) -> f32 + 'static) {
+    let view = Rc::new(Cell::new(None));
+    let seen = view.clone();
+    tx.read_layout(HELP_SCROLL, move |_: &mut State, r, _| seen.set(r));
+    tx.read_layout("help-list", move |_: &mut State, list, tx| {
+        if let (Some(v), Some(l)) = (view.get(), list) {
+            tx.scroll_to_y(HELP_SCROLL, v[1] - l[1] + by(v[3]));
+        }
+    });
+}
+
 /// Esc in normal mode: closes the top dialog, else the screen's open form.
 fn escape(s: &mut State) {
     if s.overlay.take().is_some() || s.confirm.take().is_some() {
@@ -756,7 +802,8 @@ pub fn overlay(s: &State, k: &Kit, layer: &mut Vec<El>) {
                 .into_iter()
                 .chain(DIALOG)
                 .chain(import)
-                .chain(search);
+                .chain(search)
+                .chain(OVERLAY);
             for (i, b) in all.enumerate() {
                 if scope != Some(b.scope) {
                     scope = Some(b.scope);
@@ -787,7 +834,16 @@ pub fn overlay(s: &State, k: &Kit, layer: &mut Vec<El>) {
                 .fit()
                 .open(true)
                 .on_close(close)
-                .child(list)
+                .child(
+                    // Dialog::fit caps the panel at the window; the list scrolls in what's left.
+                    col()
+                        .key(HELP_SCROLL)
+                        .w_full()
+                        .shrink()
+                        .min_h(0.0)
+                        .scroll(ScrollSpec::default())
+                        .child(list),
+                )
                 .build(k, layer);
         }
     }
