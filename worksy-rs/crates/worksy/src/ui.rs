@@ -970,7 +970,7 @@ fn shell(s: &State, k: &Kit, current: Section, layer: &mut Vec<El>) -> El {
     if bp == widgets::Breakpoint::Narrow {
         page_col = page_col.child(
             row().key("nav-bar").child(
-                Button::new("☰ Sections")
+                Button::new("Sections")
                     .variant(ButtonVariant::Ghost)
                     .on_press(|s: &mut State| s.nav_open = !s.nav_open)
                     .build(k)

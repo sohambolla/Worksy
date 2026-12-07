@@ -3,8 +3,8 @@ kit-root/root role=group key=Some("root") text=None rect=[0.0, 0.0, 640.0, 1080.
 kit-root/root/shell role=group key=Some("shell") text=None rect=[0.0, 0.0, 640.0, 1080.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
 kit-root/root/shell/page role=group key=Some("page") text=None rect=[0.0, 0.0, 640.0, 1080.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
 kit-root/root/shell/page/nav-bar role=group key=Some("nav-bar") text=None rect=[16.0, 16.0, 608.0, 24.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/root/shell/page/nav-bar/nav-toggle role=button key=Some("nav-toggle") text=None rect=[16.0, 16.0, 93.609375, 24.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/root/shell/page/nav-bar/nav-toggle/label role=text key=Some("label") text=Some("☰ Sections") rect=[28.0, 18.0, 69.609375, 20.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/root/shell/page/nav-bar/nav-toggle role=button key=Some("nav-toggle") text=None rect=[16.0, 16.0, 77.921875, 24.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/root/shell/page/nav-bar/nav-toggle/label role=text key=Some("label") text=Some("Sections") rect=[28.0, 18.0, 53.921875, 20.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
 kit-root/root/shell/page/page-body role=group key=Some("page-body") text=None rect=[16.0, 48.0, 608.0, 1016.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
 kit-root/root/shell/page/page-body/attendance-scroll role=group key=Some("attendance-scroll") text=None rect=[16.0, 48.0, 608.0, 1016.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
 kit-root/root/shell/page/page-body/attendance-scroll/attendance role=group key=Some("attendance") text=None rect=[16.0, 48.0, 608.0, 1016.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
