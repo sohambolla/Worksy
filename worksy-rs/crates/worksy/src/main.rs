@@ -2624,7 +2624,7 @@ mod tests {
         assert!(lname[1] > header[1], "rows stay under the header");
     }
 
-    /// In a 1280×800 window at 100% and 200%, every day header ("Th" over "3"), name and
+    /// In a 1280×800 window at 100% and 200%, every day header ("Thu" over "3"), name and
     /// agency shows whole: each text's laid-out width is its full measured width.
     #[test]
     fn monthly_grid_headers_and_names_fit_their_columns() {
@@ -2657,7 +2657,11 @@ mod tests {
                     e.rect[2]
                 );
                 if day_header {
-                    assert!(t.contains('\n'), "{t:?}: weekday above the date");
+                    let weekday = t.split('\n').next().unwrap();
+                    assert!(
+                        ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].contains(&weekday),
+                        "{t:?}: the weekday's three letters above the date"
+                    );
                     days += 1;
                 } else {
                     names += 1;
