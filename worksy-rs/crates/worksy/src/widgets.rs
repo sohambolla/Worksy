@@ -1,11 +1,12 @@
 //! Shared components every screen uses: the theme, the toast, the confirm dialog, the date
-//! picker, and the Panel and DataTable every list screen is built from.
+//! picker, the FormModal every form and detail table opens in, and the Panel and DataTable
+//! every list screen is built from.
 
 use std::borrow::Cow;
 use std::rc::Rc;
 
 use chrono::{Datelike, NaiveDate};
-use rune::{Align, Color, El, Shadow, TextEdit, Tx, col, el, row, text};
+use rune::{Align, Color, El, ScrollSpec, Shadow, TextEdit, Tx, col, el, row, text};
 use rune_kit::{
     Button, ButtonVariant, Cell, Dialog, FieldMetrics, Kit, Placement, Popover, SegmentedControl,
     Table, TableColumn, TableState, TableStyle, TextInput, Toast as KitToast, ToastRegion,
@@ -117,6 +118,174 @@ pub fn confirm(s: &State, k: &Kit, layer: &mut Vec<El>) {
         .on_close(|s: &mut State| s.confirm = None)
         .child(buttons)
         .build(k, layer);
+}
+
+/// What a [`FormModal`]'s Save runs.
+type Save = fn(&mut State, &mut Tx);
+
+/// How much a [`FormModal`] blurs the page behind it, in points.
+const BACKDROP_BLUR: f32 = 6.0;
+
+/// The one modal every create and edit form, and every detail table over a list, opens in: a
+/// centred dialog over the dimmed and blurred page with the title, the fields, the form's error
+/// and its buttons (#61). The page behind doesn't move. Cancel, Esc and the backdrop run
+/// `cancel`; Save, Ctrl+Enter and Enter in a one-line field run `save`. Without
+/// [`Self::save`] it is a detail panel, closed with Close.
+pub struct FormModal {
+    key: String,
+    title: String,
+    description: Option<String>,
+    width: f32,
+    cancel_focus: bool,
+    body: Vec<El>,
+    popups: Vec<El>,
+    actions: Vec<El>,
+    save: Option<(String, Save)>,
+    cancel: fn(&mut State),
+}
+
+impl FormModal {
+    /// `key` names the dialog (`{key}-dialog`); `cancel` closes it.
+    pub fn new(key: &str, title: impl Into<String>, cancel: fn(&mut State)) -> FormModal {
+        FormModal {
+            key: key.into(),
+            title: title.into(),
+            description: None,
+            width: 480.0,
+            cancel_focus: false,
+            body: Vec::new(),
+            popups: Vec::new(),
+            actions: Vec::new(),
+            save: None,
+            cancel,
+        }
+    }
+
+    /// A line under the title.
+    pub fn description(mut self, d: impl Into<String>) -> FormModal {
+        self.description = Some(d.into());
+        self
+    }
+
+    /// Opens with the focus on Cancel (or Close): normal mode, so the list keys of a dialog
+    /// without a field to type in work at once, and Return doesn't save.
+    pub fn focus_cancel(mut self) -> FormModal {
+        self.cancel_focus = true;
+        self
+    }
+
+    pub fn width(mut self, w: f32) -> FormModal {
+        self.width = w;
+        self
+    }
+
+    pub fn child(mut self, el: El) -> FormModal {
+        self.body.push(el);
+        self
+    }
+
+    pub fn children(mut self, els: impl IntoIterator<Item = El>) -> FormModal {
+        self.body.extend(els);
+        self
+    }
+
+    /// Drop-down lists the fields opened (a `Select` builds its list into these), drawn over
+    /// the modal.
+    pub fn popups(mut self, popups: Vec<El>) -> FormModal {
+        self.popups = popups;
+        self
+    }
+
+    /// A button between Cancel and Save.
+    pub fn action(mut self, button: El) -> FormModal {
+        self.actions.push(button);
+        self
+    }
+
+    /// The Save button's label and what it runs.
+    pub fn save(mut self, label: impl Into<String>, f: Save) -> FormModal {
+        self.save = Some((label.into(), f));
+        self
+    }
+
+    pub fn build(self, s: &State, k: &Kit, layer: &mut Vec<El>) {
+        let cancel = self.cancel;
+        let mut close = Button::new(if self.save.is_some() {
+            "Cancel"
+        } else {
+            "Close"
+        })
+        .variant(ButtonVariant::Ghost)
+        .on_press_tx(move |s: &mut State, tx: &mut Tx| {
+            cancel(s);
+            tx.blur();
+        })
+        .build(k)
+        .key("form-cancel");
+        if self.cancel_focus {
+            close = close.autofocus();
+        }
+        let mut buttons = row()
+            .key("form-actions")
+            .w_full()
+            .px(16.0)
+            .gap(8.0)
+            .justify_end()
+            .child(close)
+            .children(self.actions);
+        if let Some((label, save)) = self.save {
+            let save = Button::new(label)
+                .variant(ButtonVariant::Contrast)
+                .on_press_tx(save)
+                .build(k)
+                .key("form-save");
+            // Return presses it once no field has the focus (after Esc); never in a dialog
+            // that opens on Cancel, where Return mustn't commit.
+            buttons = buttons.child(if self.cancel_focus {
+                save
+            } else {
+                save.default_button()
+            });
+        }
+        // The fields scroll when the window is short; the buttons stay in view.
+        let fields = col()
+            .key("form-fields")
+            .w_full()
+            .shrink()
+            .min_h(0.0)
+            .scroll(ScrollSpec::default())
+            .px(16.0)
+            .pt(2.0)
+            .gap(12.0)
+            .children(self.body)
+            .children(crate::ui::error_line(s, k));
+        let body = col()
+            .key("form-body")
+            .w_full()
+            .shrink()
+            .min_h(0.0)
+            .pb(16.0)
+            .gap(12.0)
+            .child(fields)
+            .child(buttons);
+        let scrim = layer.len();
+        let mut dialog = Dialog::new(self.key, self.title);
+        if let Some(d) = self.description {
+            dialog = dialog.description(d);
+        }
+        dialog
+            .width(self.width)
+            .fit()
+            .open(true)
+            .close_button(false)
+            .on_close(move |s: &mut State| cancel(s))
+            .child(body)
+            .build(k, layer);
+        if let Some(e) = layer.get_mut(scrim) {
+            *e = std::mem::replace(e, el()).backdrop_blur(BACKDROP_BLUR);
+        }
+        layer.extend(self.popups);
+    }
 }
 
 /// The app's own theme tokens on top of the kit's: table and panel edges and the selected row.

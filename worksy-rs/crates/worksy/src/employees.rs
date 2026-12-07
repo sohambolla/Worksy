@@ -7,13 +7,15 @@ use rune::{
     Align, El, FileDialogOptions, FileDialogResult, Image, ScrollSpec, SurfaceFit, TextEdit, Tx,
     col, el, row, text,
 };
-use rune_kit::{Button, ButtonVariant, Cell, Dialog, Field, Kit, Select, TableState, TextInput};
+use rune_kit::{Button, ButtonVariant, Cell, Field, Kit, Select, TableState, TextInput};
 use worksy_core::models::Agency;
 use worksy_core::{EmployeeInput, ImportReport, ImportRow, ListedEmployee};
 
 use crate::keymap::{Cmd, Cursor};
-use crate::ui::{Action, State, error_line, heading, muted};
-use crate::widgets::{Confirm, DataTable, Toast, panel, row_button, search};
+use crate::ui::{Action, State, heading, muted};
+use crate::widgets::{
+    Confirm, DataTable, FormModal, Toast, panel, row_button, row_button_tx, search,
+};
 
 /// The filter option for every agency.
 const ALL: &str = "All agencies";
@@ -123,6 +125,9 @@ impl State {
             .or(p.agencies.first().map(|a| a.id));
         p.form = Some(e.map(|e| e.id));
         p.picker = None;
+        if let Some(e) = e {
+            p.cursor.select(&p.list, |x| x.employee.id == e.id);
+        }
         let photo = e.and_then(|e| e.profile_photo.clone()).unwrap_or_default();
         self.set_photo(photo);
         self.form_error = None;
@@ -135,7 +140,9 @@ impl State {
         self.form_error = None;
     }
 
-    pub fn save_employee_form(&mut self) {
+    /// Saves the form. The saved or new employee's row is selected and in view after, and
+    /// nothing keeps the focus.
+    pub fn save_employee_form(&mut self, tx: &mut Tx) {
         let Some(id) = self.employees.form else {
             return;
         };
@@ -157,6 +164,14 @@ impl State {
             Ok(created) => {
                 self.close_employee_form();
                 self.load_employees();
+                tx.blur();
+                let p = &mut self.employees;
+                let saved_id = created.as_ref().map(|c| c.employee.id).or(id);
+                if let Some(saved_id) = saved_id
+                    && p.cursor.select(&p.list, |e| e.employee.id == saved_id)
+                {
+                    tx.scroll_into_view_in("employee-table", format!("employee-{saved_id}"));
+                }
                 self.toast = Some(Toast::info(match &created {
                     Some(c) => format!("{} added", c.employee.full_name),
                     None => "Employee updated".into(),
@@ -406,7 +421,7 @@ fn input(
                 .label(label)
                 .width(None)
                 .on_edit(lens)
-                .on_submit(|s: &mut State, _: &mut Tx| s.save_employee_form())
+                .on_submit(|s: &mut State, tx: &mut Tx| s.save_employee_form(tx))
                 .build(k)
                 .key(key),
         )
@@ -457,7 +472,10 @@ pub fn page(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         crate::export::button(k, "employee-export", |_| crate::export::What::Employees),
         Button::new("Add employee")
             .variant(ButtonVariant::Contrast)
-            .on_press(|s: &mut State| s.open_employee_form(None))
+            .on_press_tx(|s: &mut State, tx: &mut Tx| {
+                s.open_employee_form(None);
+                tx.focus("employee-name", true);
+            })
             .build(k)
             .key("add-employee"),
     ];
@@ -479,7 +497,7 @@ pub fn page(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         );
     }
     if let Some(id) = p.form {
-        page = page.child(form_panel(s, k, id, layer));
+        form_modal(s, k, id, layer);
     }
     import_dialog(s, k, layer);
     page = page.child(panel(
@@ -510,19 +528,15 @@ fn photo_row(s: &State, k: &Kit) -> El {
         None if p.photo.is_empty() => muted(k, "photo-none", "No photo"),
         None => muted(k, "photo-url", p.photo.clone()),
     };
-    let mut line = row()
-        .key("photo")
-        .w_full()
-        .gap(8.0)
-        .items_center()
-        .child(shown)
-        .child(
-            Button::new("Choose photo…")
-                .variant(ButtonVariant::Ghost)
-                .on_press_tx(|_: &mut State, tx: &mut Tx| pick_photo(tx))
-                .build(k)
-                .key("choose-photo"),
-        );
+    // The buttons first: a long photo address wraps under them instead of pushing them past
+    // the modal's edge.
+    let mut line = row().key("photo").w_full().gap(8.0).items_center().child(
+        Button::new("Choose photo…")
+            .variant(ButtonVariant::Ghost)
+            .on_press_tx(|_: &mut State, tx: &mut Tx| pick_photo(tx))
+            .build(k)
+            .key("choose-photo"),
+    );
     if !p.photo.is_empty() {
         line = line.child(
             Button::new("Remove photo")
@@ -542,10 +556,13 @@ fn photo_row(s: &State, k: &Kit) -> El {
                 .color(k.c.text_muted),
         )
         .child(line)
+        .child(shown)
 }
 
-fn form_panel(s: &State, k: &Kit, id: Option<i64>, layer: &mut Vec<El>) -> El {
+fn form_modal(s: &State, k: &Kit, id: Option<i64>, layer: &mut Vec<El>) {
     let p = &s.employees;
+    // The agency drop-down's list, drawn over the modal.
+    let mut popups = Vec::new();
     let names: Vec<&str> = p.agencies.iter().map(|a| a.name.as_str()).collect();
     let agency = Select::new("employee-agency", &names)
         .label("Agency")
@@ -559,7 +576,7 @@ fn form_panel(s: &State, k: &Kit, id: Option<i64>, layer: &mut Vec<El>) -> El {
             s.employees.form_agency = s.employees.agency_id(v);
             s.employees.picker = None;
         })
-        .build(k, layer);
+        .build(k, &mut popups);
     let mut fields = vec![
         input(k, "employee-name", "Full name", &p.name, |s| {
             &mut s.employees.name
@@ -587,45 +604,19 @@ fn form_panel(s: &State, k: &Kit, id: Option<i64>, layer: &mut Vec<El>) -> El {
             "A login is made from the name, with the phone number as the first password.",
         ));
     }
-    fields.extend(error_line(s, k));
-    col()
-        .key("employee-form")
-        .w(480.0)
-        .gap(12.0)
-        .padding(16.0)
-        .fill(k.c.layer_01)
-        .child(
-            text(if id.is_some() {
-                "Edit employee"
-            } else {
-                "Add employee"
-            })
-            .key("form-title")
-            .font(k.ty.ui_medium)
-            .color(k.c.text_base),
-        )
-        .children(fields)
-        .child(
-            row()
-                .key("form-actions")
-                .gap(8.0)
-                .justify_end()
-                .w_full()
-                .child(
-                    Button::new("Cancel")
-                        .variant(ButtonVariant::Ghost)
-                        .on_press(|s: &mut State| s.close_employee_form())
-                        .build(k)
-                        .key("form-cancel"),
-                )
-                .child(
-                    Button::new("Save")
-                        .variant(ButtonVariant::Contrast)
-                        .on_press(|s: &mut State| s.save_employee_form())
-                        .build(k)
-                        .key("form-save"),
-                ),
-        )
+    FormModal::new(
+        "employee-form",
+        if id.is_some() {
+            "Edit employee"
+        } else {
+            "Add employee"
+        },
+        State::close_employee_form,
+    )
+    .children(fields)
+    .popups(popups)
+    .save("Save", State::save_employee_form)
+    .build(s, k, layer);
 }
 
 fn table(s: &State, k: &Kit) -> El {
@@ -661,8 +652,9 @@ fn table(s: &State, k: &Kit) -> El {
         let l = &s.employees.list[i];
         let (edit, del) = (l.clone(), l.clone());
         vec![
-            row_button(k, "edit", "Edit", move |s| {
-                s.open_employee_form(Some(&edit))
+            row_button_tx(k, "edit", "Edit", move |s, tx| {
+                s.open_employee_form(Some(&edit));
+                tx.focus("employee-name", true);
             }),
             row_button(k, "delete", "Delete", move |s| s.ask_delete_employee(&del)),
         ]
@@ -751,50 +743,23 @@ fn import_dialog(s: &State, k: &Kit, layer: &mut Vec<El>) {
     })
     .empty("The workbook has no employee rows.")
     .build(s, k);
-    let mut buttons = row()
-        .key("import-actions")
-        .w_full()
-        .gap(8.0)
-        .justify_end()
-        .child(
-            Button::new(if imp.done { "Close" } else { "Cancel" })
-                .variant(ButtonVariant::Ghost)
-                .on_press(|s: &mut State| s.close_employee_import())
-                .build(k)
-                .key("import-cancel"),
-        );
-    if !imp.done && ok > 0 {
-        buttons = buttons.child(
-            Button::new(format!("Import {ok} employee(s)"))
-                .variant(ButtonVariant::Contrast)
-                .on_press(|s: &mut State| s.finish_employee_import())
-                .build(k)
-                .key("import-confirm"),
-        );
-    }
-    Dialog::new(
+    let mut modal = FormModal::new(
         "employee-import",
         if imp.done {
             "Import finished"
         } else {
             "Import employees"
         },
+        State::close_employee_import,
     )
     .description(description)
     .width(IMPORT_TABLE_W + 32.0)
-    .fit()
-    .open(true)
-    .close_button(false)
-    .on_close(|s: &mut State| s.close_employee_import())
-    .child(
-        col()
-            .key("import-body")
-            .w_full()
-            .px(16.0)
-            .pb(16.0)
-            .gap(12.0)
-            .child(col().key("import-table-box").w(IMPORT_TABLE_W).child(table))
-            .child(buttons),
-    )
-    .build(k, layer);
+    .focus_cancel()
+    .child(col().key("import-table-box").w(IMPORT_TABLE_W).child(table));
+    if !imp.done && ok > 0 {
+        modal = modal.save(format!("Import {ok} employee(s)"), |s, _| {
+            s.finish_employee_import()
+        });
+    }
+    modal.build(s, k, layer);
 }

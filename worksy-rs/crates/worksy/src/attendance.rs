@@ -1,15 +1,16 @@
 //! Attendance by date: every active employee on one day, marking and changing records, quick
 //! marks, delete, the change history, and moving through days. The rules live in core.
 
-use rune::{Align, Color, El, ScrollSpec, TextEdit, Tx, col, row, text};
+use rune::{Align, Color, El, ScrollSpec, TextEdit, Tx, col, row};
 use rune_kit::{Button, ButtonVariant, Cell, Field, Kit, Select, TableState, TextInput};
 use worksy_core::models::{AttendanceHistory, AttendanceStatus, AttendanceType, Date};
 use worksy_core::{DayKind, DayRow, Mark};
 
 use crate::keymap::{Cmd, Cursor};
-use crate::ui::{Action, State, error_line, heading, muted};
+use crate::ui::{Action, State, heading, muted};
 use crate::widgets::{
-    Confirm, DataTable, DatePicker, Toast, date_picker, panel, row_button, search,
+    Confirm, DataTable, DatePicker, FormModal, Toast, date_picker, panel, row_button,
+    row_button_tx, search,
 };
 
 /// What the status picker offers.
@@ -134,6 +135,7 @@ pub struct Page {
     /// The employee whose change history shows, and their changes on `date`.
     pub history: Option<i64>,
     pub changes: Vec<AttendanceHistory>,
+    pub history_cursor: Cursor,
     pub cursor: Cursor,
     pub table: TableState,
     pub history_table: TableState,
@@ -156,6 +158,7 @@ impl Default for Page {
             comp_off: 0.0,
             history: None,
             changes: Vec::new(),
+            history_cursor: Cursor::default(),
             cursor: Cursor::default(),
             table: TableState::default(),
             history_table: TableState::default(),
@@ -220,15 +223,8 @@ impl State {
         let status = rec.map_or(AttendanceStatus::Present, |r| r.status);
         let kind = rec.and_then(|r| r.attendance_type);
         let remarks = rec.and_then(|r| r.remarks.clone()).unwrap_or_default();
-        if let Some(i) = self
-            .attendance
-            .list
-            .iter()
-            .position(|r| r.employee_id == employee_id)
-        {
-            self.attendance.cursor.row = i;
-        }
         let p = &mut self.attendance;
+        p.cursor.select(&p.list, |r| r.employee_id == employee_id);
         (p.status, p.kind, p.remarks) = (status, kind, TextEdit::new(remarks));
         p.form = Some(employee_id);
         p.picker = None;
@@ -263,7 +259,8 @@ impl State {
         Ok(())
     }
 
-    pub fn save_attendance_form(&mut self) {
+    /// Saves the form; the row stays selected and in view, and nothing keeps the focus.
+    pub fn save_attendance_form(&mut self, tx: &mut Tx) {
         let Some(employee_id) = self.attendance.form else {
             return;
         };
@@ -278,6 +275,11 @@ impl State {
             Ok(()) => {
                 self.close_attendance_form();
                 self.toast = Some(Toast::info("Attendance saved"));
+                tx.blur();
+                let p = &mut self.attendance;
+                if p.cursor.select(&p.list, |r| r.employee_id == employee_id) {
+                    tx.scroll_into_view_in("attendance-table", format!("att-{employee_id}"));
+                }
             }
             Err(e) => self.form_error = Some(e.to_string()),
         }
@@ -339,8 +341,14 @@ impl State {
         }
     }
 
-    /// Opens (or reloads) the history panel for `employee_id` on the shown date.
+    /// Opens (or reloads) the history over the list for `employee_id` on the shown date, and
+    /// selects their row.
     pub fn show_history(&mut self, employee_id: i64) {
+        let p = &mut self.attendance;
+        p.cursor.select(&p.list, |r| r.employee_id == employee_id);
+        if p.history != Some(employee_id) {
+            p.history_cursor = Cursor::default();
+        }
         match self
             .db()
             .attendance_history(employee_id, self.attendance.date)
@@ -353,6 +361,14 @@ impl State {
     /// The day view's keys.
     pub fn attendance_key(&mut self, cmd: Cmd, tx: &mut Tx) {
         let p = &mut self.attendance;
+        if p.history.is_some() {
+            if p.history_cursor.step(cmd, p.changes.len(), 1)
+                && let Some(h) = p.history_cursor.pick(&p.changes)
+            {
+                tx.scroll_into_view_in("history-table", format!("change-{}", h.id));
+            }
+            return;
+        }
         if p.cursor.step(cmd, p.list.len(), 1) {
             if let Some(r) = p.cursor.pick(&p.list) {
                 tx.scroll_into_view_in("attendance-table", format!("att-{}", r.employee_id));
@@ -433,7 +449,9 @@ fn day_bar(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         .children(note)
 }
 
-fn form_panel(s: &State, k: &Kit, employee_id: i64, layer: &mut Vec<El>) -> El {
+fn form_modal(s: &State, k: &Kit, employee_id: i64, layer: &mut Vec<El>) {
+    // The drop-downs' lists, drawn over the modal.
+    let mut popups = Vec::new();
     let p = &s.attendance;
     let name = p.row(employee_id).map_or("", |r| r.name.as_str());
     let toggle = |which: Picker| {
@@ -456,7 +474,7 @@ fn form_panel(s: &State, k: &Kit, employee_id: i64, layer: &mut Vec<El>) -> El {
             }
             s.attendance.picker = None;
         })
-        .build(k, layer);
+        .build(k, &mut popups);
     let mut types = vec![NO_TYPE];
     types.extend(TYPES.map(type_label));
     let kind = Select::new("attendance-type", &types)
@@ -470,26 +488,20 @@ fn form_panel(s: &State, k: &Kit, employee_id: i64, layer: &mut Vec<El>) -> El {
             s.attendance.kind = TYPES.into_iter().find(|&t| type_label(t) == v);
             s.attendance.picker = None;
         })
-        .build(k, layer);
+        .build(k, &mut popups);
     let remarks = TextInput::new(&p.remarks)
         .label("Remarks")
         .width(None)
         .on_edit(|s: &mut State| &mut s.attendance.remarks)
-        .on_submit(|s: &mut State, _: &mut Tx| s.save_attendance_form())
+        .on_submit(|s: &mut State, tx: &mut Tx| s.save_attendance_form(tx))
         .build(k)
         .key("attendance-remarks");
-    col()
-        .key("attendance-form")
-        .w(480.0)
-        .gap(12.0)
-        .padding(16.0)
-        .fill(k.c.layer_01)
-        .child(
-            text(format!("{name} on {}", p.date.0.format("%a %-d %b %Y")))
-                .key("form-title")
-                .font(k.ty.ui_medium)
-                .color(k.c.text_base),
-        )
+    FormModal::new(
+        "attendance-form",
+        format!("{name} on {}", p.date.0.format("%a %-d %b %Y")),
+        State::close_attendance_form,
+    )
+    .popups(popups)
         .child(muted(
             k,
             "form-balance",
@@ -519,28 +531,8 @@ fn form_panel(s: &State, k: &Kit, employee_id: i64, layer: &mut Vec<El>) -> El {
         .child(Field::new().label("Status").control(status).build(k))
         .child(Field::new().label("Type").control(kind).build(k))
         .child(Field::new().label("Remarks").control(remarks).build(k))
-        .children(error_line(s, k))
-        .child(
-            row()
-                .key("form-actions")
-                .gap(8.0)
-                .justify_end()
-                .w_full()
-                .child(
-                    Button::new("Cancel")
-                        .variant(ButtonVariant::Ghost)
-                        .on_press(|s: &mut State| s.close_attendance_form())
-                        .build(k)
-                        .key("form-cancel"),
-                )
-                .child(
-                    Button::new("Save")
-                        .variant(ButtonVariant::Contrast)
-                        .on_press(|s: &mut State| s.save_attendance_form())
-                        .build(k)
-                        .key("form-save"),
-                ),
-        )
+        .save("Save", State::save_attendance_form)
+        .build(s, k, layer);
 }
 
 fn table(s: &State, k: &Kit) -> El {
@@ -575,7 +567,10 @@ fn table(s: &State, k: &Kit) -> El {
         let r = &s.attendance.list[i];
         let id = r.employee_id;
         let mut b = vec![
-            row_button(k, "edit", "Edit", move |s| s.open_attendance_form(id)),
+            row_button_tx(k, "edit", "Edit", move |s, tx| {
+                s.open_attendance_form(id);
+                tx.focus("attendance-remarks", true);
+            }),
             row_button(k, "history", "History", move |s| s.show_history(id)),
         ];
         if r.record.is_some() {
@@ -594,7 +589,8 @@ fn table(s: &State, k: &Kit) -> El {
     .build(s, k)
 }
 
-fn history_panel(s: &State, k: &Kit, employee_id: i64) -> El {
+/// `employee_id`'s changes on the shown day, over the list.
+fn history_modal(s: &State, k: &Kit, employee_id: i64, layer: &mut Vec<El>) {
     let p = &s.attendance;
     let name = p.row(employee_id).map_or("", |r| r.name.as_str());
     let status = |x: Option<AttendanceStatus>| x.map_or("—", status_label);
@@ -628,22 +624,19 @@ fn history_panel(s: &State, k: &Kit, employee_id: i64) -> El {
             _ => Cell::text(h.remarks.clone().unwrap_or_default()),
         }
     })
+    .selection(p.history_cursor.row, |s, i| {
+        s.attendance.history_cursor.row = i
+    })
     .empty("No changes on this day.")
     .build(s, k);
-    panel(
-        k,
+    FormModal::new(
         "history-panel",
-        format!("History: {name}, {}", p.date),
-        Some(p.changes.len()),
-        vec![
-            Button::new("Close")
-                .variant(ButtonVariant::Ghost)
-                .on_press(|s: &mut State| s.attendance.history = None)
-                .build(k)
-                .key("history-close"),
-        ],
-        table,
+        format!("History: {name}, {} ({})", p.date, p.changes.len()),
+        |s| s.attendance.history = None,
     )
+    .width(860.0)
+    .child(table)
+    .build(s, k, layer);
 }
 
 pub fn page(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
@@ -654,8 +647,11 @@ pub fn page(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         .gap(16.0)
         .child(heading(k, "page-title", "Attendance"))
         .child(day_bar(s, k, layer));
+    if let Some(id) = p.history {
+        history_modal(s, k, id, layer);
+    }
     if let Some(id) = p.form {
-        page = page.child(form_panel(s, k, id, layer));
+        form_modal(s, k, id, layer);
     }
     let marked = p.list.iter().filter(|r| r.record.is_some()).count();
     page = page.child(panel(
@@ -673,9 +669,6 @@ pub fn page(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         )],
         table(s, k),
     ));
-    if let Some(id) = p.history {
-        page = page.child(history_panel(s, k, id));
-    }
     col()
         .key("attendance-scroll")
         .w_full()

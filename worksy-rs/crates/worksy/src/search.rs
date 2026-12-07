@@ -122,9 +122,6 @@ impl State {
     pub fn jump(&mut self, to: Jump, tx: &mut Tx) {
         self.overlay = None;
         tx.blur();
-        fn select<T>(cursor: &mut Cursor, list: &[T], is: impl Fn(&T) -> bool) -> bool {
-            list.iter().position(is).map(|i| cursor.row = i).is_some()
-        }
         match to {
             Jump::Screen(s) => self.go(s),
             Jump::Employee(id) => {
@@ -133,7 +130,7 @@ impl State {
                 p.query.clear();
                 self.go(Section::Employees);
                 let p = &mut self.employees;
-                if select(&mut p.cursor, &p.list, |e| e.employee.id == id) {
+                if p.cursor.select(&p.list, |e| e.employee.id == id) {
                     tx.scroll_into_view_in("employee-table", format!("employee-{id}"));
                 }
             }
@@ -141,7 +138,7 @@ impl State {
                 self.agencies.query.clear();
                 self.go(Section::Agencies);
                 let p = &mut self.agencies;
-                if select(&mut p.cursor, &p.agencies, |a| a.id == id) {
+                if p.cursor.select(&p.agencies, |a| a.id == id) {
                     tx.scroll_into_view_in("agency-table", format!("agency-{id}"));
                 }
             }
@@ -150,7 +147,7 @@ impl State {
                 self.attendance.query.clear();
                 self.go(Section::Attendance);
                 let p = &mut self.attendance;
-                if select(&mut p.cursor, &p.list, |r| r.employee_id == id) {
+                if p.cursor.select(&p.list, |r| r.employee_id == id) {
                     tx.scroll_into_view_in("attendance-table", format!("att-{id}"));
                     self.attendance_key(Cmd::Open, tx);
                 }
@@ -159,7 +156,7 @@ impl State {
                 self.flags.filter = None;
                 self.go(Section::Flags);
                 let p = &mut self.flags;
-                if select(&mut p.cursor, &p.list, |f| f.flag.id == id) {
+                if p.cursor.select(&p.list, |f| f.flag.id == id) {
                     tx.scroll_into_view_in("flag-table", format!("flag-{id}"));
                     self.flag_key(Cmd::Open, tx);
                 }
@@ -171,7 +168,7 @@ impl State {
                 p.query.clear();
                 self.go(Section::Leave);
                 let p = &mut self.leave;
-                if select(&mut p.cursor, &p.list, |b| b.employee_id == id) {
+                if p.cursor.select(&p.list, |b| b.employee_id == id) {
                     tx.scroll_into_view_in("leave-table", format!("leave-{id}"));
                     self.leave_key(Cmd::Open, tx);
                 }
@@ -180,7 +177,7 @@ impl State {
                 self.comp_offs.query.clear();
                 self.go(Section::CompOffs);
                 let p = &mut self.comp_offs;
-                if select(&mut p.cursor, &p.list, |b| b.employee_id == id) {
+                if p.cursor.select(&p.list, |b| b.employee_id == id) {
                     tx.scroll_into_view_in("comp-off-table", format!("co-{id}"));
                     self.comp_off_key(Cmd::Open, tx);
                 }
