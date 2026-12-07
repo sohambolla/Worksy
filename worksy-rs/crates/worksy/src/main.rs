@@ -1290,6 +1290,77 @@ mod tests {
         assert_snapshot("help_agencies", s);
     }
 
+    /// At 100%, 200% and 300% (an 800, 400 and 267 point tall window) `?` on Attendance stays in the
+    /// window, and j/k, Ctrl+D/U, gg and G scroll its list so the last row comes into view.
+    #[test]
+    fn help_fits_the_window_and_scrolls() {
+        let tmp = tempfile::tempdir().unwrap();
+        for zoom in [100u16, 200, 300] {
+            let dir = tmp.path().join(zoom.to_string());
+            std::fs::create_dir(&dir).unwrap();
+            let mut s = attendance_state(&dir, "2026-11-11");
+            s.settings.zoom = zoom;
+            let scale = 100.0 / f32::from(zoom);
+            let (w, h) = (1280.0 * scale, 800.0 * scale);
+            let mut rt = runtime(s);
+            press(&mut rt, "?");
+            rt.settle_all();
+            let rect = |rt: &Runtime<State>, key: &str| rt.presented(key).unwrap().0;
+            let inside =
+                |r: [f32; 4], o: [f32; 4]| r[1] >= o[1] - 0.5 && r[1] + r[3] <= o[1] + o[3] + 0.5;
+            let dialog = rect(&rt, "help-dialog");
+            assert!(
+                inside(dialog, [0.0, 0.0, w, h]) && dialog[0] + dialog[2] <= w + 0.5,
+                "{zoom}%: {dialog:?} outside {w}×{h}"
+            );
+            let view = rect(&rt, "help-scroll");
+            let last = rt
+                .elements()
+                .iter()
+                .filter_map(|e| e.key.clone())
+                .filter_map(|k| Some((k.strip_prefix("help-")?.parse::<usize>().ok()?, k)))
+                .max()
+                .unwrap()
+                .1;
+            let top = |rt: &Runtime<State>| rect(rt, "help-list")[1];
+            let start = top(&rt);
+            assert!(
+                !inside(rect(&rt, &last), view),
+                "{zoom}%: list fits already"
+            );
+
+            press(&mut rt, "j");
+            rt.settle_all();
+            assert!(top(&rt) < start, "{zoom}%: j scrolls down");
+            press(&mut rt, "k");
+            rt.settle_all();
+            assert!((top(&rt) - start).abs() < 0.5, "{zoom}%: k scrolls back");
+            press(&mut rt, "Ctrl+D");
+            rt.settle_all();
+            let half = start - top(&rt);
+            assert!((half - view[3] / 2.0).abs() < 1.0, "{zoom}%: Ctrl+D {half}");
+            press(&mut rt, "Ctrl+U");
+            rt.settle_all();
+            assert!(
+                (top(&rt) - start).abs() < 0.5,
+                "{zoom}%: Ctrl+U scrolls back"
+            );
+
+            press(&mut rt, "G");
+            rt.settle_all();
+            assert!(inside(rect(&rt, &last), view), "{zoom}%: G shows {last}");
+            press(&mut rt, "g");
+            press(&mut rt, "g");
+            rt.settle_all();
+            assert!(
+                (top(&rt) - start).abs() < 0.5,
+                "{zoom}%: gg back to the top"
+            );
+            press(&mut rt, "?");
+            assert_eq!(read(&mut rt, |s| s.overlay), None, "{zoom}%: ? closes");
+        }
+    }
+
     #[test]
     fn keys_move_sections_rows_and_delete_through_the_confirm() {
         let tmp = tempfile::tempdir().unwrap();
