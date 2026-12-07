@@ -3041,7 +3041,10 @@ mod tests {
                 .map(|e| e.fill)
         };
         assert_eq!(cell(&rt, future), Some(Some(String::new())));
-        assert_eq!(fill(&rt, future).unwrap().a, 0.0, "not highlighted");
+        // No unmarked highlight; a weekly off or holiday keeps its column's shade.
+        let t = widgets::tokens(&widgets::kit(false));
+        let f = fill(&rt, future).unwrap();
+        assert!(f.a == 0.0 || f == t.off_day, "not highlighted: {f:?}");
         // A past day shows its code.
         assert_ne!(cell(&rt, past), Some(Some(String::new())));
     }
