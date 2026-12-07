@@ -1,23 +1,23 @@
 kit-root role=group key=Some("kit-root") text=None rect=[0.0, 0.0, 1280.0, 800.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/root role=group key=Some("root") text=None rect=[0.0, 0.0, 1280.0, 800.0] fill=Color { r: 1.0, g: 1.0, b: 0.99999994, a: 1.0 }
+kit-root/root role=group key=Some("root") text=None rect=[0.0, 0.0, 1280.0, 800.0] fill=Color { r: 0.012983031, g: 0.012983031, b: 0.027320892, a: 1.0 }
 kit-root/root/center role=group key=Some("center") text=None rect=[0.0, 0.0, 1280.0, 800.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/root/center/login role=group key=Some("login") text=None rect=[460.0, 261.0, 360.0, 278.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/root/center/login/title role=text key=Some("title") text=Some("Worksy") rect=[460.0, 261.0, 360.0, 28.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/root/center/login/subtitle role=text key=Some("subtitle") text=Some("Sign in with your admin account.") rect=[460.0, 305.0, 360.0, 21.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/root/center/login/#2 role=group key=None text=None rect=[460.0, 342.0, 360.0, 52.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/root/center/login/#2/label role=group key=Some("label") text=None rect=[460.0, 342.0, 360.0, 16.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/root/center/login/#2/label/text role=text key=Some("text") text=Some("Username") rect=[460.0, 342.0, 63.84375, 16.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/root/center/login/#2/username role=textbox key=Some("username") text=None rect=[460.0, 366.0, 360.0, 28.0] fill=Color { r: 1.0, g: 1.0, b: 0.99999994, a: 1.0 }
-kit-root/root/center/login/#2/username/value role=group key=Some("value") text=None rect=[460.0, 366.0, 352.0, 28.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/root/center/login/#2/username/value/#0 role=group key=None text=None rect=[460.0, 380.0, 2.0, 0.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/root/center/login/#2/username/value/input role=textbox key=Some("input") text=Some("admin") rect=[468.0, 372.0, 344.0, 16.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/root/center/login/#3 role=group key=None text=None rect=[460.0, 410.0, 360.0, 52.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/root/center/login/#3/label role=group key=Some("label") text=None rect=[460.0, 410.0, 360.0, 16.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/root/center/login/#3/label/text role=text key=Some("text") text=Some("Password") rect=[460.0, 410.0, 60.90625, 16.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/root/center/login/#3/password role=textbox key=Some("password") text=None rect=[460.0, 434.0, 360.0, 28.0] fill=Color { r: 1.0, g: 1.0, b: 0.99999994, a: 1.0 }
-kit-root/root/center/login/#3/password/value role=group key=Some("value") text=None rect=[460.0, 434.0, 352.0, 28.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/root/center/login/#3/password/value/#0 role=group key=None text=None rect=[460.0, 448.0, 2.0, 0.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/root/center/login/#3/password/value/input role=textbox key=Some("input") text=None rect=[468.0, 440.0, 344.0, 16.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/root/center/login/form-error role=alert key=Some("form-error") text=Some("Invalid username or password") rect=[460.0, 478.0, 360.0, 21.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/root/center/login/sign-in role=button key=Some("sign-in") text=None rect=[460.0, 515.0, 360.0, 24.0] fill=Color { r: 0.010531854, g: 0.011433982, b: 0.013429251, a: 1.0 }
+kit-root/root/center/login role=group key=Some("login") text=None rect=[460.0, 259.0, 360.0, 282.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/root/center/login/title role=text key=Some("title") text=Some("Worksy") rect=[460.0, 259.0, 360.0, 28.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/root/center/login/subtitle role=text key=Some("subtitle") text=Some("Sign in with your admin account.") rect=[460.0, 303.0, 360.0, 21.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/root/center/login/#2 role=group key=None text=None rect=[460.0, 340.0, 360.0, 52.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/root/center/login/#2/label role=group key=Some("label") text=None rect=[460.0, 340.0, 360.0, 16.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/root/center/login/#2/label/text role=text key=Some("text") text=Some("Username") rect=[460.0, 340.0, 63.84375, 16.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/root/center/login/#2/username role=textbox key=Some("username") text=None rect=[460.0, 364.0, 360.0, 28.0] fill=Color { r: 0.009134057, g: 0.009134057, b: 0.018500218, a: 1.0 }
+kit-root/root/center/login/#2/username/value role=group key=Some("value") text=None rect=[460.0, 364.0, 352.0, 28.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/root/center/login/#2/username/value/#0 role=group key=None text=None rect=[460.0, 378.0, 2.0, 0.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/root/center/login/#2/username/value/input role=textbox key=Some("input") text=Some("admin") rect=[468.0, 370.0, 344.0, 16.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/root/center/login/#3 role=group key=None text=None rect=[460.0, 408.0, 360.0, 52.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/root/center/login/#3/label role=group key=Some("label") text=None rect=[460.0, 408.0, 360.0, 16.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/root/center/login/#3/label/text role=text key=Some("text") text=Some("Password") rect=[460.0, 408.0, 60.90625, 16.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/root/center/login/#3/password role=textbox key=Some("password") text=None rect=[460.0, 432.0, 360.0, 28.0] fill=Color { r: 0.009134057, g: 0.009134057, b: 0.018500218, a: 1.0 }
+kit-root/root/center/login/#3/password/value role=group key=Some("value") text=None rect=[460.0, 432.0, 352.0, 28.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/root/center/login/#3/password/value/#0 role=group key=None text=None rect=[460.0, 446.0, 2.0, 0.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/root/center/login/#3/password/value/input role=textbox key=Some("input") text=None rect=[468.0, 438.0, 344.0, 16.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/root/center/login/form-error role=alert key=Some("form-error") text=Some("Invalid username or password") rect=[460.0, 476.0, 360.0, 21.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/root/center/login/sign-in role=button key=Some("sign-in") text=None rect=[460.0, 513.0, 360.0, 28.0] fill=Color { r: 0.5972019, g: 0.3813261, b: 0.9301109, a: 1.0 }
 kit-root/root/center/login/sign-in/label role=text key=Some("label") text=Some("Sign in") rect=[618.9531, 517.0, 42.109375, 20.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }

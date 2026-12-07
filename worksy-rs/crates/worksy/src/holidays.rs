@@ -1,7 +1,9 @@
 //! The holiday screen: holidays by year; add, rename, move and remove.
 
 use rune::{Align, El, TextEdit, Tx, col};
-use rune_kit::{Button, ButtonVariant, Cell, Checkbox, Field, Kit, TableState, TextInput};
+use rune_kit::{
+    Button, ButtonVariant, Cell, Checkbox, ControlSize, Field, Kit, TableState, TextInput,
+};
 use worksy_core::models::{Date, Holiday, HolidayKind};
 
 use crate::keymap::{Cmd, Cursor};
@@ -254,6 +256,7 @@ pub fn page(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
     }
     let add = Button::new("Add holiday")
         .variant(ButtonVariant::Contrast)
+        .control_size(ControlSize::Large)
         .on_press_tx(|s: &mut State, tx: &mut Tx| {
             s.new_holiday();
             tx.focus("holiday-date", true);
@@ -277,6 +280,6 @@ pub fn page(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
             Some(h.list.len()),
             vec![year_bar(k, "year-bar", h.year, State::show_holidays), add],
             holiday_table(s, k),
-        ).grow(1.0));
+        ));
     crate::widgets::screen(s, "holidays-scroll", page)
 }

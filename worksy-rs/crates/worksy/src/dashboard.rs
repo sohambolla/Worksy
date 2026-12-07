@@ -5,11 +5,12 @@ use rune::{Align, El, ScrollSpec, Tx, col};
 use rune_kit::{Cell, Kit, TableState};
 use worksy_core::Dashboard;
 
-use crate::attendance::status_label;
+use crate::attendance::{status_label, status_tone};
 use crate::keymap::{Cmd, Cursor};
 use crate::search::Jump;
+use crate::theme::Tone;
 use crate::ui::{State, heading};
-use crate::widgets::{DataTable, Toast, panel, row_button_tx};
+use crate::widgets::{DataTable, Toast, chip, panel, row_button_tx};
 
 /// The panels j/k/Enter work in, in page order; `f` moves between them.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -195,6 +196,7 @@ pub fn page(s: &State, k: &Kit) -> El {
         .h_full()
         .min_h(0.0)
         .scroll(ScrollSpec::default())
+        .padding(crate::widgets::DEPTH_ROOM)
         .child(page)
 }
 
@@ -214,15 +216,18 @@ fn counts(s: &State, k: &Kit) -> El {
     )
     .column("status", "Status", 0.0, Align::Start)
     .column("n", "Employees", 110.0, Align::End)
-    .cells(|s, i, col| {
-        let d = dash(s);
-        let (label, n) = match d.by_status.get(i) {
-            Some(&(st, n)) => (status_label(st), n),
-            None => ("Unmarked", d.unmarked.len()),
-        };
-        match col {
-            "status" => Cell::text(label),
-            _ => Cell::text(n.to_string()).mono(),
+    .cells({
+        let k = k.clone();
+        move |s, i, col| {
+            let d = dash(s);
+            let (label, tone, n) = match d.by_status.get(i) {
+                Some(&(st, n)) => (status_label(st), status_tone(st, 0.0), n),
+                None => ("Unmarked", Tone::Unmarked, d.unmarked.len()),
+            };
+            match col {
+                "status" => Cell::el(chip(&k, tone, label)),
+                _ => Cell::text(n.to_string()).mono(),
+            }
         }
     })
     .build(s, k)

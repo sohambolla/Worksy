@@ -32,6 +32,9 @@ jobs:
           curl -fsSL "https://raw.githubusercontent.com/anomalyco/rune/$rev/Cargo.toml" -o "$RUNNER_TEMP/rune-Cargo.toml"
           python3 scripts/check_rune_pins.py --rune-manifest "$RUNNER_TEMP/rune-Cargo.toml"
 
+      - name: No colours outside theme.rs
+        run: sh scripts/check_colours.sh
+
       - run: cargo fmt --check
       - run: cargo clippy --all-targets --locked -- -D warnings
       - run: cargo test --locked

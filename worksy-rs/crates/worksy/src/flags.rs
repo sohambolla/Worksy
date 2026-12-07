@@ -192,17 +192,14 @@ pub fn page(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
             crate::export::What::Flags
         })])
         .collect();
-    page = page.child(
-        panel(
-            k,
-            "flag-panel",
-            "Attendance flags",
-            Some(p.list.len()),
-            chips,
-            flag_table(s, k),
-        )
-        .grow(1.0),
-    );
+    page = page.child(panel(
+        k,
+        "flag-panel",
+        "Attendance flags",
+        Some(p.list.len()),
+        chips,
+        flag_table(s, k),
+    ));
     crate::widgets::screen(s, "flags-scroll", page)
 }
 

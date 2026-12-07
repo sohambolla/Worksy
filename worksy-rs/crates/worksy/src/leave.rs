@@ -3,7 +3,8 @@
 
 use rune::{Align, El, TextEdit, Tx, col, row};
 use rune_kit::{
-    Button, ButtonVariant, Cell, Field, Kit, SegmentedControl, Select, TableState, TextInput,
+    Button, ButtonVariant, Cell, ControlSize, Field, Kit, SegmentedControl, Select, TableState,
+    TextInput,
 };
 use worksy_core::LeaveBalance;
 use worksy_core::models::{Agency, Date, LeaveTransaction, LeaveTransactionType as T};
@@ -346,7 +347,7 @@ pub fn page(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
             Some(p.list.len()),
             tools,
             balance_table(s, k),
-        ).grow(1.0));
+        ));
     crate::widgets::screen(s, "leave-scroll", page)
 }
 
@@ -454,6 +455,7 @@ fn ledger_modal(s: &State, k: &Kit, id: i64, layer: &mut Vec<El>) {
     .action(
         Button::new("Add entry")
             .variant(ButtonVariant::Contrast)
+            .control_size(ControlSize::Large)
             .on_press_tx(move |s: &mut State, tx: &mut Tx| {
                 s.open_leave_form(id);
                 tx.focus("leave-amount", true);

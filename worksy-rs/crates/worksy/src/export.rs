@@ -6,7 +6,9 @@
 use std::collections::BTreeSet;
 
 use rune::{Align, El, FileDialogOptions, FileDialogResult, TextEdit, Tx, col, row, text};
-use rune_kit::{Button, ButtonVariant, Cell, Checkbox, Dialog, Kit, SegmentedControl, TableState};
+use rune_kit::{
+    Button, ButtonVariant, Cell, Checkbox, ControlSize, Dialog, Kit, SegmentedControl, TableState,
+};
 use worksy_core::{Export, ReportRow, Scope};
 
 use crate::keymap::{Cmd, Cursor};
@@ -481,6 +483,7 @@ pub fn dialog(s: &State, k: &Kit, layer: &mut Vec<El>) {
                 "Export…"
             })
             .variant(ButtonVariant::Contrast)
+            .control_size(ControlSize::Large)
             .on_press_tx(|s: &mut State, tx: &mut Tx| s.start_export(tx))
             .build(k)
             .key("export-confirm"),
@@ -617,6 +620,7 @@ pub fn page(s: &State, k: &Kit) -> El {
     col()
         .key("exports")
         .w_full()
+        .padding(crate::widgets::DEPTH_ROOM)
         .gap(16.0)
         .child(heading(k, "page-title", "Exports"))
         .child(muted(
@@ -680,6 +684,7 @@ pub fn period_dialog(s: &State, k: &Kit, layer: &mut Vec<El>) {
                 .child(
                     Button::new("Continue")
                         .variant(ButtonVariant::Contrast)
+                        .control_size(ControlSize::Large)
                         .on_press(|s: &mut State| s.continue_export())
                         .build(k)
                         .key("period-confirm"),

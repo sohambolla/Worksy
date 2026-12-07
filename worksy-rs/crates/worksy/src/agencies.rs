@@ -2,7 +2,9 @@
 //! forms, and one agency's policy history. The rules live in core.
 
 use rune::{Align, El, TextEdit, Tx, col, row};
-use rune_kit::{Button, ButtonVariant, Cell, Field, Kit, Switch, TableState, TextInput};
+use rune_kit::{
+    Button, ButtonVariant, Cell, ControlSize, Field, Kit, Switch, TableState, TextInput,
+};
 use worksy_core::models::{Agency, AgencyLeavePolicy};
 use worksy_core::{AgencyInput, ListedPolicy, PolicyInput, carry_summary};
 
@@ -378,6 +380,7 @@ pub fn page(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         ),
         Button::new("Add agency")
             .variant(ButtonVariant::Contrast)
+            .control_size(ControlSize::Large)
             .on_press_tx(|s: &mut State, tx: &mut Tx| {
                 s.open_agency_form(None);
                 tx.focus("agency-name", true);
@@ -385,17 +388,14 @@ pub fn page(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
             .build(k)
             .key("add-agency"),
     ];
-    let page = page.child(
-        panel(
-            k,
-            "agency-panel",
-            "Agencies",
-            Some(p.agencies.len()),
-            tools,
-            agency_table(s, k),
-        )
-        .grow(1.0),
-    );
+    let page = page.child(panel(
+        k,
+        "agency-panel",
+        "Agencies",
+        Some(p.agencies.len()),
+        tools,
+        agency_table(s, k),
+    ));
     crate::widgets::screen(s, "agencies-scroll", page)
 }
 

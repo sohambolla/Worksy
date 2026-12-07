@@ -1,15 +1,16 @@
 //! Attendance by date: every active employee on one day, marking and changing records, quick
 //! marks, delete, the change history, and moving through days. The rules live in core.
 
-use rune::{Align, Color, El, TextEdit, Tx, col, row};
+use rune::{Align, El, TextEdit, Tx, col, row};
 use rune_kit::{Button, ButtonVariant, Cell, Field, Kit, Select, TableState, TextInput};
 use worksy_core::models::{AttendanceHistory, AttendanceStatus, AttendanceType, Date};
 use worksy_core::{DayKind, DayRow, Mark};
 
 use crate::keymap::{Cmd, Cursor};
+use crate::theme::Tone;
 use crate::ui::{Action, State, heading, muted};
 use crate::widgets::{
-    Confirm, DataTable, DatePicker, FormModal, Toast, date_picker, panel, row_button,
+    Confirm, DataTable, DatePicker, FormModal, Toast, chip, date_picker, panel, row_button,
     row_button_tx, search,
 };
 
@@ -53,39 +54,37 @@ pub fn status_label(s: AttendanceStatus) -> &'static str {
     }
 }
 
-/// A status's colour in the day view and the monthly grid; `None` is the plain text colour
-/// (worked days). Paid leave or comp off with loss of pay takes the loss-of-pay colour.
-pub fn status_color(k: &Kit, status: AttendanceStatus, loss_of_pay: f64) -> Option<Color> {
+/// A status's colour, by name, in the day view, the monthly grid and the dashboard. Paid leave
+/// or comp off with loss of pay takes the loss-of-pay colour.
+pub fn status_tone(status: AttendanceStatus, loss_of_pay: f64) -> Tone {
     use AttendanceStatus as S;
     let leave = worksy_core::paid_leave_days(status) + worksy_core::comp_off_days(status);
     if leave > 0.0 && loss_of_pay > 0.0 {
-        return Some(k.c.danger.fg);
+        return Tone::LossOfPay;
     }
-    Some(match status {
-        S::Present | S::OnSite => return None,
-        S::PaidLeave => k.c.info.fg,
-        S::HalfDayPl => k.c.success.fg,
-        S::CompOff => k.c.warning.fg,
-        S::HalfDayCo => k.c.text_accent,
-        S::Absent => k.c.danger.fg,
-        S::HalfDay => k.c.warning.fg.mix(k.c.danger.fg, 0.5),
-        S::WeeklyOff => k.c.text_muted,
-        S::Holiday => k.c.info.fg.mix(k.c.success.fg, 0.5),
-    })
+    match status {
+        S::Present => Tone::Present,
+        S::OnSite => Tone::OnSite,
+        S::HalfDay => Tone::HalfDay,
+        S::PaidLeave => Tone::PaidLeave,
+        S::HalfDayPl => Tone::HalfDayPl,
+        S::CompOff => Tone::CompOff,
+        S::HalfDayCo => Tone::HalfDayCo,
+        S::WeeklyOff => Tone::WeeklyOff,
+        S::Holiday => Tone::Holiday,
+        S::Absent => Tone::Absent,
+    }
 }
 
 fn status_cell(k: &Kit, rec: &worksy_core::models::AttendanceRecord) -> Cell {
     let label = status_label(rec.status);
     let takes = worksy_core::paid_leave_days(rec.status) + worksy_core::comp_off_days(rec.status);
-    let cell = if takes > 0.0 && rec.loss_of_pay > 0.0 {
-        Cell::text(format!("{label} · {} LOP", rec.loss_of_pay))
+    let label = if takes > 0.0 && rec.loss_of_pay > 0.0 {
+        format!("{label} · {} LOP", rec.loss_of_pay)
     } else {
-        Cell::text(label)
+        label.to_owned()
     };
-    match status_color(k, rec.status, rec.loss_of_pay) {
-        Some(c) => cell.color(c),
-        None => cell,
-    }
+    Cell::el(chip(k, status_tone(rec.status, rec.loss_of_pay), label))
 }
 
 fn type_label(t: AttendanceType) -> &'static str {
@@ -658,23 +657,20 @@ pub fn page(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         form_modal(s, k, id, layer);
     }
     let marked = p.list.iter().filter(|r| r.record.is_some()).count();
-    page = page.child(
-        panel(
+    page = page.child(panel(
+        k,
+        "attendance-panel",
+        format!("{} · {marked} marked", p.date.0.format("%A, %-d %B %Y")),
+        Some(p.list.len()),
+        vec![search(
             k,
-            "attendance-panel",
-            format!("{} · {marked} marked", p.date.0.format("%A, %-d %B %Y")),
-            Some(p.list.len()),
-            vec![search(
-                k,
-                "attendance-search",
-                "Search name or agency",
-                &p.query,
-                |s| &mut s.attendance.query,
-                State::load_day,
-            )],
-            table(s, k),
-        )
-        .grow(1.0),
-    );
+            "attendance-search",
+            "Search name or agency",
+            &p.query,
+            |s| &mut s.attendance.query,
+            State::load_day,
+        )],
+        table(s, k),
+    ));
     crate::widgets::screen(s, "attendance-scroll", page)
 }

@@ -8,9 +8,10 @@ use rune::{
     Align, Cx, El, FileDialogOptions, FileDialogResult, ScrollSpec, TextEdit, Tx, col, row, text,
 };
 use rune_kit::{
-    Button, ButtonVariant, Cell, Field, Kit, Sidebar, SidebarRow, Spinner, TableState, TextInput,
+    Button, ButtonVariant, Cell, ControlSize, Field, Kit, Sidebar, SidebarRow, Spinner, TableState,
+    TextInput,
 };
-use worksy_core::{DB_FILE, Db, MigrateReport, Profile, Session, Settings};
+use worksy_core::{DB_FILE, Db, MigrateReport, Profile, Session, Settings, Theme};
 
 use crate::agencies;
 use crate::attendance;
@@ -23,6 +24,7 @@ use crate::keymap::{self, Overlay, Pending};
 use crate::leave;
 use crate::monthly;
 use crate::search::Search;
+use crate::theme;
 use crate::widgets::{self, Confirm, DataTable, Toast};
 
 /// Shell sections, one per feature area of spec #1, in sidebar order.
@@ -251,6 +253,19 @@ impl State {
             return;
         }
         self.toast = Some(Toast::info(format!("Zoom {}%", self.settings.zoom)));
+    }
+
+    /// Switches the colour theme at once and saves it.
+    pub fn set_theme(&mut self, theme: Theme) {
+        if self.settings.theme == theme {
+            return;
+        }
+        self.settings.theme = theme;
+        if let Some(file) = &self.settings_file
+            && let Err(e) = self.settings.save(file)
+        {
+            self.toast = Some(Toast::error(format!("Could not save the theme: {e}")));
+        }
     }
 
     /// The app could not open the data dir's database; `why` is shown in the window.
@@ -544,7 +559,8 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     if let Some([_, h]) = cx.layout_size("page-body") {
         s.page_h.set(h);
     }
-    let k = widgets::kit(cx.system_dark());
+    let k = theme::kit(s.settings.theme);
+    let t = theme::tokens_of(s.settings.theme);
     let mut layer = Vec::new();
     let body = match s.route {
         Route::FirstRun => first_run(s, &k),
@@ -557,7 +573,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .key("root")
         .w_full()
         .h_full()
-        .fill(k.c.bg_base)
+        .fill(t.page)
         .scroll_xy()
         .on_layout_tx(resized)
         .child(body);
@@ -728,6 +744,7 @@ fn first_run(s: &State, k: &Kit) -> El {
             children.push(
                 Button::new("Continue to sign in")
                     .variant(ButtonVariant::Contrast)
+                    .control_size(ControlSize::Large)
                     .on_press(|s: &mut State| s.finish_import())
                     .build(k)
                     .key("continue"),
@@ -753,6 +770,7 @@ fn first_run(s: &State, k: &Kit) -> El {
         ),
         Button::new("Import Windows folder…")
             .variant(ButtonVariant::Contrast)
+            .control_size(ControlSize::Large)
             .on_press_tx(|_: &mut State, tx: &mut Tx| pick_import(tx, true))
             .build(k)
             .key("import-folder"),
@@ -829,6 +847,7 @@ fn login(s: &State, k: &Kit) -> El {
     children.push(
         Button::new("Sign in")
             .variant(ButtonVariant::Contrast)
+            .control_size(ControlSize::Large)
             .on_press(|s: &mut State| s.login())
             .build(k)
             .key("sign-in"),
@@ -865,6 +884,7 @@ fn forced_change(s: &State, k: &Kit) -> El {
     children.push(
         Button::new("Save password")
             .variant(ButtonVariant::Contrast)
+            .control_size(ControlSize::Large)
             .on_press(|s: &mut State| s.finish_forced_change())
             .build(k)
             .key("save-password"),
@@ -889,14 +909,21 @@ fn shell(s: &State, k: &Kit, current: Section, layer: &mut Vec<El>) -> El {
                 )
                 .children(keymap::pending(s, k)),
         );
+    let t = theme::tokens(k);
     for section in Section::ALL {
-        nav = nav.child(
-            SidebarRow::new(section.title())
-                .selected(section == current)
-                .on_select(move |s: &mut State, _: &mut Tx| s.go(section))
-                .build(k)
-                .key(section.key()),
-        );
+        let mut item = SidebarRow::new(section.title())
+            .selected(section == current)
+            .on_select(move |s: &mut State, _: &mut Tx| s.go(section))
+            .build(k)
+            .key(section.key());
+        // The active section stands raised off the sidebar.
+        if section == current {
+            item = item.fill(t.page);
+            for sh in t.raised_small() {
+                item = item.box_shadow(sh);
+            }
+        }
+        nav = nav.child(item);
     }
     let user = s.session.as_ref().map_or("", |u| u.username.as_str());
     nav = nav.footer(
@@ -927,6 +954,7 @@ fn shell(s: &State, k: &Kit, current: Section, layer: &mut Vec<El>) -> El {
             .h_full()
             .min_h(0.0)
             .scroll(ScrollSpec::default())
+            .padding(widgets::DEPTH_ROOM)
             .child(profile(s, k)),
         Section::Calendar => holidays::page(s, k, layer),
         Section::Agencies => agencies::page(s, k, layer),
@@ -953,7 +981,7 @@ fn shell(s: &State, k: &Kit, current: Section, layer: &mut Vec<El>) -> El {
             192.0
         })
         .h_full()
-        .fill(k.c.layer_01)
+        .fill(t.sidebar)
         .child(nav.build(k));
     let mut page_col = col()
         .key("page")
@@ -964,18 +992,23 @@ fn shell(s: &State, k: &Kit, current: Section, layer: &mut Vec<El>) -> El {
         // Past this the window scrolls instead of squeezing (300% on a small window).
         .min_w(SHELL_MIN.0)
         .min_h(SHELL_MIN.1)
-        .padding(pad)
+        // The page's own scroll container pads the rest (widgets::DEPTH_ROOM).
+        .padding(pad - widgets::DEPTH_ROOM)
         .gap(8.0);
     let mut shell = row().key("shell").w_full().h_full().min_h(SHELL_MIN.1);
     if bp == widgets::Breakpoint::Narrow {
         page_col = page_col.child(
-            row().key("nav-bar").child(
-                Button::new("Sections")
-                    .variant(ButtonVariant::Ghost)
-                    .on_press(|s: &mut State| s.nav_open = !s.nav_open)
-                    .build(k)
-                    .key("nav-toggle"),
-            ),
+            row()
+                .key("nav-bar")
+                .px(widgets::DEPTH_ROOM)
+                .pt(widgets::DEPTH_ROOM)
+                .child(
+                    Button::new("Sections")
+                        .variant(ButtonVariant::Ghost)
+                        .on_press(|s: &mut State| s.nav_open = !s.nav_open)
+                        .build(k)
+                        .key("nav-toggle"),
+                ),
         );
         if s.nav_open {
             layer.push(
@@ -1090,6 +1123,67 @@ fn profile(s: &State, k: &Kit) -> El {
             .key("change-password"),
     )
     .child(zoom_control(s, k))
+    .child(theme_picker(s, k))
+}
+
+/// Profile's theme picker: each Catppuccin flavour with a swatch of its colours. Picking one
+/// applies it at once and saves it.
+fn theme_picker(s: &State, k: &Kit) -> El {
+    let t = theme::tokens(k);
+    let option = |flavour: Theme| {
+        let p = theme::palette(flavour);
+        let on = flavour == s.settings.theme;
+        let swatch = row().key("swatch").gap(3.0).children(
+            [p.base, p.surface1, p.text, p.mauve, p.green, p.peach, p.red].map(|c| {
+                rune::el()
+                    .size(10.0, 10.0)
+                    .radius(5.0)
+                    .fill(c)
+                    .border(1.0, t.border)
+            }),
+        );
+        let mut b = Button::new(theme::name(flavour))
+            .variant(if on {
+                ButtonVariant::Ghost
+            } else {
+                ButtonVariant::Neutral
+            })
+            .pressed(on)
+            .label_with(move |font, ink| {
+                row()
+                    .gap(8.0)
+                    .items_center()
+                    .child(swatch)
+                    .child(text(theme::name(flavour)).font(font).color(ink))
+            })
+            .on_press(move |s: &mut State| s.set_theme(flavour))
+            .build(k)
+            .key(format!("theme-{}", flavour.as_str()));
+        // The chosen flavour sits pressed in.
+        if on {
+            for sh in t.inset() {
+                b = b.box_shadow(sh);
+            }
+        }
+        b
+    };
+    col()
+        .key("theme")
+        .gap(8.0)
+        .mt(16.0)
+        .child(
+            text("Theme")
+                .key("theme-title")
+                .font(k.ty.ui_medium)
+                .color(k.c.text_base),
+        )
+        .child(
+            row()
+                .key("theme-row")
+                .flex_wrap()
+                .gap(12.0)
+                .children(Theme::ALL.map(option)),
+        )
 }
 
 /// Profile's zoom buttons, the same as Ctrl+- / Ctrl+0 / Ctrl+=.
