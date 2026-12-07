@@ -4,8 +4,9 @@
 //! core's `monthly_report`.
 
 use chrono::{Datelike, NaiveDate};
+use rune::TextStyle;
 use rune::{Align, El, ScrollSpec, TextEdit, Tx, col, el, text};
-use rune_kit::{Button, ButtonVariant, Cell, Kit, Select, TableState};
+use rune_kit::{Button, ButtonVariant, Cell, Kit, Select, TableState, TableStyle};
 use worksy_core::models::{Agency, Date};
 use worksy_core::{DayKind, ReportDay, ReportRow, Scope};
 
@@ -13,12 +14,14 @@ use crate::attendance::status_color;
 use crate::keymap::{Cmd, Cursor};
 use crate::leave::days;
 use crate::ui::{Section, State, heading, muted};
-use crate::widgets::{DataTable, DatePicker, Toast, date_picker, panel, search, tokens};
+use crate::widgets::{CELL_PAD, DataTable, DatePicker, Toast, date_picker, panel, search, tokens};
 
 /// The filter option for every agency.
 const ALL: &str = "All agencies";
 /// The columns left of the days, frozen.
 const FROZEN: usize = 2;
+/// The widest the name and agency columns grow; longer text truncates and shows on hover.
+const NAME_CAP: f32 = 240.0;
 
 /// The totals columns, right of the days: id, title.
 const TOTALS: [(&str, &str); 9] = [
@@ -236,15 +239,16 @@ fn day_cell(s: &State, k: &Kit, i: usize, day: usize) -> Cell {
         ),
         ReportDay::Unmarked => ("–", Some(k.c.danger.fg), Some(k.c.danger.bg)),
     };
+    let t = tokens(k);
     let fill = if selected {
-        Some(tokens(k).selected)
+        Some(t.selected)
     } else {
-        fill
+        fill.or_else(|| column_fill(s, k, day))
     };
+    // Pinned to the grid cell's edges, past its padding, so a column's shade has no gaps.
     let mut cell = el()
         .key("cell")
-        .w_full()
-        .h_full()
+        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
         .center()
         .child(
             text(code)
@@ -258,8 +262,57 @@ fn day_cell(s: &State, k: &Kit, i: usize, day: usize) -> Cell {
     Cell::el(cell)
 }
 
+/// The shade of day `day`'s whole column: today, or a weekly off or holiday.
+fn column_fill(s: &State, k: &Kit, day: usize) -> Option<rune::Color> {
+    let t = tokens(k);
+    let p = &s.monthly;
+    if p.date(day) == s.db().today() {
+        Some(t.today)
+    } else if matches!(p.calendar.get(day), Some(DayKind::Working) | None) {
+        None
+    } else {
+        Some(t.off_day)
+    }
+}
+
+/// `text`'s width in `font`, in points at 100%.
+fn width(text: &str, font: TextStyle) -> f32 {
+    rune::text::measure(text, &[], font, None).0
+}
+
+/// Day `day`'s header: the weekday's first two letters above the date ("Th" over "3").
+pub fn day_title(date: Date) -> String {
+    format!(
+        "{}\n{}",
+        &date.0.format("%a").to_string()[..2],
+        date.0.day()
+    )
+}
+
+/// A column wide enough for `widest` (its header and cells) plus the cell padding, rounded up
+/// so a zoomed layout never cuts it by a fraction of a point.
+fn fit(widest: f32) -> f32 {
+    (widest + 2.0 * CELL_PAD + 2.0).ceil()
+}
+
 fn grid(s: &State, k: &Kit) -> El {
     let p = &s.monthly;
+    let header = TableStyle::from_kit(k).header_font;
+    let body = k.ty.body;
+    let widest = |title: &str, cells: &mut dyn Iterator<Item = &str>| {
+        cells
+            .map(|c| width(c, body))
+            .fold(width(title, header), f32::max)
+    };
+    // Each line of a day header, and the longest code (HDPL, HDCO).
+    let day_w = fit(widest("We", &mut ["30", "HDPL", "HDCO"].into_iter()));
+    let name_w = fit(widest("Name", &mut p.rows.iter().map(|r| r.name.as_str()))).min(NAME_CAP);
+    let agency_w = fit(widest(
+        "Agency",
+        &mut p.rows.iter().map(|r| r.agency_name.as_str()),
+    ))
+    .min(NAME_CAP);
+    let header_h = rune::text::measure("We\n30", &[], header, None).1 + 12.0;
     let mut table = DataTable::new(
         "monthly-table",
         (|s| &s.monthly.table, |s| &mut s.monthly.table),
@@ -267,20 +320,16 @@ fn grid(s: &State, k: &Kit) -> El {
         |s, i| format!("emp-{}", s.monthly.rows[i].employee_id),
     )
     .frozen(FROZEN)
-    .column("name", "Name", 150.0, Align::Start)
-    .column("agency", "Agency", 96.0, Align::Start);
-    for (day, kind) in p.calendar.iter().enumerate() {
-        let date = p.date(day);
-        let weekday = &date.0.format("%a").to_string()[..2];
-        let title = match kind {
-            DayKind::Working => format!("{weekday} {}", day + 1),
-            // Weekly offs and holidays read apart from working days in the header too.
-            _ => format!("{weekday} {}·", day + 1),
-        };
-        table = table.column(&format!("d{}", day + 1), &title, 48.0, Align::Center);
+    .header_height(header_h)
+    .column("name", "Name", name_w, Align::Start)
+    .column("agency", "Agency", agency_w, Align::Start);
+    for day in 0..p.calendar.len() {
+        let title = day_title(p.date(day));
+        table = table.column(&format!("d{}", day + 1), &title, day_w, Align::Center);
     }
     for (id, title) in TOTALS {
-        table = table.column(id, title, 84.0, Align::End);
+        let w = fit(widest(title, &mut ["000.5"].into_iter()));
+        table = table.column(id, title, w, Align::End);
     }
     let kit = k.clone();
     table

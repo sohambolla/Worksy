@@ -2624,6 +2624,91 @@ mod tests {
         assert!(lname[1] > header[1], "rows stay under the header");
     }
 
+    /// In a 1280×800 window at 100% and 200%, every day header ("Th" over "3"), name and
+    /// agency shows whole: each text's laid-out width is its full measured width.
+    #[test]
+    fn monthly_grid_headers_and_names_fit_their_columns() {
+        let k = widgets::kit(false);
+        let header = rune_kit::TableStyle::from_kit(&k).header_font;
+        for zoom in [100u16, 200] {
+            let tmp = tempfile::tempdir().unwrap();
+            let mut s = monthly_state(tmp.path());
+            s.settings.zoom = zoom;
+            let mut rt = runtime(s);
+            rt.settle_all();
+            // Zoom scales the window's logical size down, so widths stay in 100% points.
+            let (mut days, mut names) = (0, 0);
+            for e in rt.elements() {
+                let Some(t) = &e.text else { continue };
+                if !e.path.contains("/monthly-table/") {
+                    continue;
+                }
+                let day_header = e.path.contains("/header/d") && e.path.ends_with("/title");
+                let in_header = e.path.contains("/header/");
+                let name = !in_header && (e.path.contains("/agency/") || e.path.contains("/name/"));
+                if !(day_header || name) {
+                    continue;
+                }
+                let font = if in_header { header } else { k.ty.body };
+                let full = rune::text::measure(t, &[], font, None).0;
+                assert!(
+                    e.rect[2] >= full - 0.5,
+                    "{t:?} cut off at {zoom}%: {} of {full} points",
+                    e.rect[2]
+                );
+                if day_header {
+                    assert!(t.contains('\n'), "{t:?}: weekday above the date");
+                    days += 1;
+                } else {
+                    names += 1;
+                }
+            }
+            assert_eq!(days, 30, "every day header checked at {zoom}%");
+            assert!(names >= 2 * 12, "names and agencies checked at {zoom}%");
+        }
+    }
+
+    /// Today's column and the weekly-off and holiday columns are shaded, apart from working
+    /// days and from each other in both themes.
+    #[test]
+    fn monthly_grid_shades_today_and_days_off() {
+        for dark in [false, true] {
+            let t = widgets::tokens(&widgets::kit(dark));
+            let shades = [t.today, t.off_day, t.selected, rune::Color::TRANSPARENT];
+            for (i, a) in shades.iter().enumerate() {
+                for b in &shades[i + 1..] {
+                    assert_ne!(a, b, "dark {dark}");
+                }
+            }
+        }
+        let tmp = tempfile::tempdir().unwrap();
+        let mut s = monthly_state(tmp.path());
+        s.db().set_today(Some("2026-11-18".parse().unwrap()));
+        s.load_month();
+        let off = s
+            .monthly
+            .calendar
+            .iter()
+            .position(|d| *d != DayKind::Working)
+            .unwrap();
+        let working = (0..30)
+            .find(|&d| d != 17 && s.monthly.calendar[d] == DayKind::Working)
+            .unwrap();
+        // Off the cursor's row, so the selection doesn't cover the shade.
+        let id = s.monthly.rows[1].employee_id;
+        let mut rt = runtime(s);
+        rt.settle_all();
+        let t = widgets::tokens(&widgets::kit(false));
+        let fill = |day: usize| {
+            let key = format!("/emp-{id}/d{}/cell", day + 1);
+            let e = rt.elements().into_iter().find(|e| e.path.ends_with(&key));
+            e.unwrap_or_else(|| panic!("no {key}")).fill
+        };
+        assert_eq!(fill(17), t.today);
+        assert_eq!(fill(off), t.off_day);
+        assert_eq!(fill(working), rune::Color::TRANSPARENT);
+    }
+
     #[test]
     fn monthly_keys_move_change_month_filter_and_open_the_day() {
         let tmp = tempfile::tempdir().unwrap();
@@ -3142,7 +3227,10 @@ mod tests {
                 .map(|e| e.fill)
         };
         assert_eq!(cell(&rt, future), Some(Some(String::new())));
-        assert_eq!(fill(&rt, future).unwrap().a, 0.0, "not highlighted");
+        // No unmarked highlight; a weekly off or holiday keeps its column's shade.
+        let t = widgets::tokens(&widgets::kit(false));
+        let f = fill(&rt, future).unwrap();
+        assert!(f.a == 0.0 || f == t.off_day, "not highlighted: {f:?}");
         // A past day shows its code.
         assert_ne!(cell(&rt, past), Some(Some(String::new())));
     }
