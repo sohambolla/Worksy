@@ -1,7 +1,7 @@
 //! Comp offs: every active employee's comp-off balance, crediting and adjusting it by hand, and
 //! one employee's history. The rules live in core.
 
-use rune::{Align, El, ScrollSpec, TextEdit, Tx, col, row};
+use rune::{Align, El, TextEdit, Tx, col, row};
 use rune_kit::{Cell, Field, Kit, TableState, TextInput};
 use worksy_core::CompOffBalance;
 use worksy_core::models::{Date, LeaveTransaction, LeaveTransactionType as T};
@@ -311,6 +311,7 @@ fn balance_table(s: &State, k: &Kit) -> El {
     } else {
         "No employees match the search."
     })
+    .fill()
     .build(s, k)
 }
 
@@ -331,6 +332,7 @@ fn history_modal(s: &State, k: &Kit, id: i64, layer: &mut Vec<El>) {
     .column("days", "Days", 80.0, Align::End)
     .column("note", "Note", 0.0, Align::Start)
     .column("by", "By", 110.0, Align::Start)
+    .low()
     .cells(|s, i, col| {
         let t = &s.comp_offs.history[i];
         match col {
@@ -391,12 +393,6 @@ pub fn page(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
                 crate::export::button(k, "comp-off-export", |_| crate::export::What::CompOff),
             ],
             balance_table(s, k),
-        ));
-    col()
-        .key("comp-offs-scroll")
-        .w_full()
-        .h_full()
-        .min_h(0.0)
-        .scroll(ScrollSpec::default())
-        .child(page)
+        ).grow(1.0));
+    crate::widgets::screen(s, "comp-offs-scroll", page)
 }

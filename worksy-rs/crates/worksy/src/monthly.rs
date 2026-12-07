@@ -5,7 +5,7 @@
 
 use chrono::{Datelike, NaiveDate};
 use rune::TextStyle;
-use rune::{Align, El, ScrollSpec, TextEdit, Tx, col, el, text};
+use rune::{Align, El, TextEdit, Tx, col, el, text};
 use rune_kit::{Button, ButtonVariant, Cell, Kit, Select, TableState, TableStyle};
 use worksy_core::models::{Agency, Date};
 use worksy_core::{DayKind, ReportDay, ReportRow, Scope};
@@ -320,8 +320,9 @@ fn grid(s: &State, k: &Kit) -> El {
     )
     .frozen(FROZEN)
     .header_height(header_h)
-    .column("name", "Name", name_w, Align::Start)
-    .column("agency", "Agency", agency_w, Align::Start);
+    .flex("name", "Name", name_w, Align::Start)
+    .column("agency", "Agency", agency_w, Align::Start)
+    .low();
     for day in 0..p.calendar.len() {
         let title = day_title(p.date(day));
         table = table.column(&format!("d{}", day + 1), &title, day_w, Align::Center);
@@ -356,6 +357,7 @@ fn grid(s: &State, k: &Kit) -> El {
         } else {
             "No employees match the search."
         })
+        .fill()
         .build(s, k)
 }
 
@@ -458,12 +460,6 @@ pub fn page(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
             Some(p.rows.len()),
             tools,
             grid(s, k),
-        ));
-    col()
-        .key("monthly-scroll")
-        .w_full()
-        .h_full()
-        .min_h(0.0)
-        .scroll(ScrollSpec::default())
-        .child(page)
+        ).grow(1.0));
+    crate::widgets::screen(s, "monthly-scroll", page)
 }

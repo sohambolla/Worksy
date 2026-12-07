@@ -56,7 +56,7 @@ fn spec() -> AppSpec<ui::State> {
         setup: Some(|s, waker| s.images = Some(rune::ImageCache::new(waker))),
         ..AppSpec::new(
             "Worksy",
-            (1280.0, 800.0),
+            ui::WINDOW,
             || ui::State::new(PathBuf::new(), None),
             ui::view,
         )
@@ -147,9 +147,14 @@ mod tests {
     );
 
     fn runtime(state: State) -> Runtime<State> {
+        runtime_at(state, ui::WINDOW)
+    }
+
+    /// A headless window `size` points big.
+    fn runtime_at(state: State, size: (f32, f32)) -> Runtime<State> {
         let mut rt = app()
             .init(move || state)
-            .headless_runtime((1280.0, 800.0), Env::new(false, 1.0));
+            .headless_runtime(size, Env::new(false, 1.0));
         rt.frame(0.0);
         rt
     }
@@ -171,7 +176,12 @@ mod tests {
     /// Headless element tree of `state`'s window, compared with `src/snapshots/<name>.txt`.
     /// `BLESS=1 cargo test` rewrites the snapshots.
     fn assert_snapshot(name: &str, state: State) {
-        let mut rt = runtime(state);
+        assert_snapshot_at(name, state, ui::WINDOW);
+    }
+
+    /// [`assert_snapshot`] of a `size` window. Returns the runtime for more checks.
+    fn assert_snapshot_at(name: &str, state: State, size: (f32, f32)) -> Runtime<State> {
+        let mut rt = runtime_at(state, size);
         rt.settle_all();
         let tree: String = rt
             .elements()
@@ -192,6 +202,7 @@ mod tests {
             std::fs::read_to_string(&path).unwrap_or_default(),
             "{name} snapshot"
         );
+        rt
     }
 
     /// A fresh database with the seeded admin/admin.
@@ -1169,6 +1180,10 @@ mod tests {
             "Enter" => KeyEvent::from(Key::Enter),
             "←" => KeyEvent::from(Key::Left),
             "→" => KeyEvent::from(Key::Right),
+            "Space" => KeyEvent {
+                key: Key::Text(" ".into()),
+                mods: Mods::default(),
+            },
             "Ctrl+Enter" => KeyEvent {
                 key: Key::Enter,
                 mods: Mods {
@@ -3051,7 +3066,7 @@ mod tests {
     }
 
     /// In a 1280×800 window at 100% and 200%, every day header ("Thu" over "3"), name and
-    /// agency shows whole: each text's laid-out width is its full measured width.
+    /// agency (when shown) shows whole: each text's laid-out width is its full measured width.
     #[test]
     fn monthly_grid_headers_and_names_fit_their_columns() {
         let k = widgets::kit(false);
@@ -3094,7 +3109,12 @@ mod tests {
                 }
             }
             assert_eq!(days, 30, "every day header checked at {zoom}%");
-            assert!(names >= 2 * 12, "names and agencies checked at {zoom}%");
+            // At 200% the window is 640 points: narrow, so the low-priority Agency is hidden.
+            let columns = if zoom == 100 { 2 } else { 1 };
+            assert!(
+                names >= columns * 12,
+                "names and agencies checked at {zoom}%"
+            );
         }
     }
 
@@ -3665,5 +3685,231 @@ mod tests {
         assert!(f.a == 0.0 || f == t.off_day, "not highlighted: {f:?}");
         // A past day shows its code.
         assert_ne!(cell(&rt, past), Some(Some(String::new())));
+    }
+
+    /// Window sizes tiling WMs give (#62): full HD, a half and a third tile, and a short strip.
+    const TILES: [(&str, (f32, f32)); 4] = [
+        ("1920", (1920.0, 1080.0)),
+        ("half", (960.0, 1080.0)),
+        ("third", (640.0, 1080.0)),
+        ("short", (1280.0, 400.0)),
+    ];
+
+    /// The responsive screens: snapshot name, state, main table and its panel.
+    type Screen = (
+        &'static str,
+        fn(&std::path::Path) -> State,
+        &'static str,
+        &'static str,
+    );
+    const RESPONSIVE: [Screen; 4] = [
+        (
+            "attendance",
+            |d| attendance_state(d, "2026-11-11"),
+            "attendance-table",
+            "attendance-panel",
+        ),
+        (
+            "employees",
+            employees_state,
+            "employee-table",
+            "employee-panel",
+        ),
+        ("leave", leave_state, "leave-table", "leave-panel"),
+        ("monthly", monthly_state, "monthly-table", "monthly-panel"),
+    ];
+
+    fn element(rt: &Runtime<State>, key: &str) -> rune::ElementInfo {
+        rt.elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some(key) && !e.exiting)
+            .unwrap_or_else(|| panic!("no element {key}"))
+    }
+
+    /// Nothing draws outside the window: an element is inside its nearest clipping ancestor
+    /// (sideways too, unless that one scrolls sideways), and one with none is inside the window.
+    fn assert_inside_window(rt: &Runtime<State>, (w, h): (f32, f32), what: &str) {
+        let els = rt.elements();
+        let clips: Vec<_> = els
+            .iter()
+            .filter(|e| e.clips && e.key.as_deref() != Some("root"))
+            .collect();
+        for e in els
+            .iter()
+            .filter(|e| !e.exiting && e.rect[2] * e.rect[3] > 0.0)
+        {
+            let r = e.rect;
+            let clip = clips
+                .iter()
+                .filter(|c| e.path.starts_with(&format!("{}/", c.path)))
+                .max_by_key(|c| c.path.len());
+            let (o, sideways_only) = match clip {
+                None => ([0.0, 0.0, w, h], false),
+                Some(c) if c.scroll_axes[0] => continue,
+                Some(c) => (c.rect, c.scroll_axes[1]),
+            };
+            let x_in = r[0] >= o[0] - 0.5 && r[0] + r[2] <= o[0] + o[2] + 0.5;
+            let y_in = sideways_only || (r[1] >= o[1] - 0.5 && r[1] + r[3] <= o[1] + o[3] + 0.5);
+            assert!(x_in && y_in, "{what}: {} {r:?} outside {o:?}", e.path);
+        }
+    }
+
+    /// The main table spans its panel, and either shows every row or reaches the panel's
+    /// bottom: no empty space under it while rows are hidden.
+    fn assert_table_fills(rt: &Runtime<State>, table: &str, panel: &str, what: &str) {
+        let (t, p) = (element(rt, table).rect, element(rt, panel).rect);
+        const PAD: f32 = 16.0;
+        assert!(
+            (t[0] + t[2] - (p[0] + p[2] - PAD)).abs() < 1.0,
+            "{what}: {table} {t:?} short of {panel}'s right edge {p:?}"
+        );
+        let content = rt
+            .elements()
+            .into_iter()
+            .find(|e| {
+                e.path.starts_with(&element(rt, table).path) && e.key.as_deref() == Some("content")
+            })
+            .unwrap()
+            .rect;
+        // + the table's 1 point padding each side.
+        let full = content[3] + 2.0;
+        if full > t[3] + 0.5 {
+            assert!(
+                (t[1] + t[3] - (p[1] + p[3] - PAD)).abs() < 1.0,
+                "{what}: rows hidden but {table} {t:?} stops above {panel}'s bottom {p:?}"
+            );
+        } else {
+            assert!(
+                (t[3] - full).abs() < 1.0,
+                "{what}: {table} {t:?} taller than its rows"
+            );
+        }
+    }
+
+    /// #62: Attendance, Employees, Leave and the Monthly report at a full-HD window, half and
+    /// third tiles and a short strip: snapshots, nothing outside the window, tables filling.
+    #[test]
+    fn responsive_layout_at_tile_sizes() {
+        let tmp = tempfile::tempdir().unwrap();
+        for (screen, state, table, panel) in RESPONSIVE {
+            for (tile, size) in TILES {
+                let what = format!("{screen} {tile}");
+                let dir = tmp.path().join(&what);
+                std::fs::create_dir(&dir).unwrap();
+                let rt = assert_snapshot_at(&format!("{screen}_{tile}"), state(&dir), size);
+                assert_inside_window(&rt, size, &what);
+                assert_table_fills(&rt, table, panel, &what);
+            }
+        }
+    }
+
+    /// Below 800 points the sidebar is an overlay: Ctrl+B or Space e opens it, Esc, the scrim
+    /// or picking a section closes it. Wider, it is always there.
+    #[test]
+    fn narrow_sidebar_toggles() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut rt = runtime_at(employees_state(tmp.path()), (640.0, 1080.0));
+        rt.settle_all();
+        let shown = |rt: &Runtime<State>| rt.find("nav-attendance").is_some();
+        assert!(!shown(&rt) && rt.find("nav-toggle").is_some());
+        press(&mut rt, "Ctrl+B");
+        rt.settle_all();
+        assert!(shown(&rt), "Ctrl+B opens it");
+        assert_inside_window(&rt, (640.0, 1080.0), "overlay");
+        press(&mut rt, "Esc");
+        rt.settle_all();
+        assert!(!shown(&rt), "Esc closes it");
+        press(&mut rt, "Space");
+        press(&mut rt, "e");
+        rt.settle_all();
+        assert!(shown(&rt), "Space e opens it");
+        click(&mut rt, "nav-attendance", 1.0);
+        rt.settle_all();
+        assert!(!shown(&rt), "picking a section closes it");
+        assert_eq!(
+            read(&mut rt, |s| s.route),
+            Route::Shell(Section::Attendance)
+        );
+        click(&mut rt, "nav-toggle", 2.0);
+        rt.settle_all();
+        assert!(shown(&rt), "the toggle opens it");
+        rt.set_viewport((1280.0, 1080.0), 1.0);
+        rt.frame(3.0);
+        rt.settle_all();
+        assert!(
+            shown(&rt) && rt.find("nav-toggle").is_none(),
+            "wide: a plain sidebar"
+        );
+    }
+
+    /// Low-priority columns go below 1200 points; the edit form still has their values.
+    #[test]
+    fn medium_hides_low_priority_columns() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut rt = runtime_at(employees_state(tmp.path()), (960.0, 1080.0));
+        rt.settle_all();
+        let titles = |rt: &Runtime<State>| -> Vec<String> {
+            rt.elements().into_iter().filter_map(|e| e.text).collect()
+        };
+        assert!(!titles(&rt).iter().any(|t| t == "Email" || t == "Phone"));
+        press(&mut rt, "Enter");
+        rt.settle_all();
+        assert!(
+            rt.find("employee-email").is_some(),
+            "the form keeps the email"
+        );
+        press(&mut rt, "Esc");
+        press(&mut rt, "Esc");
+        rt.set_viewport((1920.0, 1080.0), 1.0);
+        rt.frame(1.0);
+        rt.settle_all();
+        assert!(titles(&rt).iter().any(|t| t == "Email"));
+    }
+
+    /// Resizing from 1920 to a 640 third tile and back keeps the selected row in view, on
+    /// every list that fills the window.
+    #[test]
+    fn resize_keeps_the_selected_row_in_view() {
+        let tmp = tempfile::tempdir().unwrap();
+        for (screen, state, table, _) in RESPONSIVE {
+            let dir = tmp.path().join(screen);
+            std::fs::create_dir(&dir).unwrap();
+            let mut rt = runtime_at(state(&dir), (1920.0, 1080.0));
+            rt.settle_all();
+            press(&mut rt, "G");
+            rt.settle_all();
+            let selected = read(&mut rt, |s| match screen {
+                "attendance" => format!("att-{}", s.attendance.list.last().unwrap().employee_id),
+                "employees" => format!("employee-{}", s.employees.list.last().unwrap().employee.id),
+                "leave" => format!("leave-{}", s.leave.list.last().unwrap().employee_id),
+                _ => format!("emp-{}", s.monthly.rows.last().unwrap().employee_id),
+            });
+            let in_view = |rt: &Runtime<State>| {
+                let t = element(rt, table).path;
+                let view = rt
+                    .elements()
+                    .into_iter()
+                    .find(|e| e.path.starts_with(&t) && e.key.as_deref() == Some("viewport"))
+                    .unwrap()
+                    .rect;
+                let r = rt
+                    .presented(&selected)
+                    .unwrap_or_else(|| panic!("{screen}: no {selected}"))
+                    .0;
+                r[1] >= view[1] - 0.5 && r[1] + r[3] <= view[1] + view[3] + 0.5
+            };
+            assert!(in_view(&rt), "{screen}: G shows the last row");
+            for (i, size) in [(640.0, 1080.0), (640.0, 500.0), (1920.0, 1080.0)]
+                .into_iter()
+                .enumerate()
+            {
+                rt.set_viewport(size, 1.0);
+                for f in 0..30 {
+                    rt.frame(1.0 + i as f64 + f64::from(f) / 60.0);
+                }
+                rt.settle_all();
+                assert!(in_view(&rt), "{screen}: last row out of view at {size:?}");
+            }
+        }
     }
 }

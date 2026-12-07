@@ -161,6 +161,13 @@ pub struct State {
     pub settings: Settings,
     /// Where `settings` are saved. `None` keeps them in memory only (tests, no `$HOME`).
     pub settings_file: Option<PathBuf>,
+    /// The window's `[width, height]` in points at the current zoom, as the view last laid it
+    /// out (a `Cell`: the view reads it from the layout).
+    pub window: std::cell::Cell<[f32; 2]>,
+    /// The height of the screen's scrolling body, which its main list fills.
+    pub page_h: std::cell::Cell<f32>,
+    /// The sidebar overlay on a narrow window (Ctrl+B).
+    pub nav_open: bool,
 }
 
 impl State {
@@ -209,7 +216,15 @@ impl State {
             pending: None,
             settings: Settings::default(),
             settings_file: None,
+            // The window's first size, so the first frame is already laid out for it.
+            window: std::cell::Cell::new([WINDOW.0, WINDOW.1]),
+            page_h: std::cell::Cell::new(WINDOW.1 - 2.0 * PAGE_PAD),
+            nav_open: false,
         }
+    }
+
+    pub fn breakpoint(&self) -> widgets::Breakpoint {
+        widgets::Breakpoint::of(self.window.get()[0])
     }
 
     /// Loads the settings from `file`, which later changes are saved to.
@@ -381,6 +396,7 @@ impl State {
 
     pub fn go(&mut self, section: Section) {
         self.form_error = None;
+        self.nav_open = false;
         self.route = Route::Shell(section);
         if section == Section::Dashboard {
             self.dashboard.focus = dashboard::Focus::default();
@@ -509,12 +525,25 @@ pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     widgets::poll_toast(&mut s.toast, now, tx) || imported
 }
 
-/// The smallest shell page, in view points, before the window scrolls.
-const PAGE_MIN: (f32, f32) = (488.0, 480.0);
+/// The window's size when it opens, in points.
+pub const WINDOW: (f32, f32) = (1280.0, 800.0);
+
+/// The smallest shell, in view points, before the window scrolls instead of squeezing.
+const SHELL_MIN: (f32, f32) = (480.0, 400.0);
+
+/// The page's padding on a wide window.
+const PAGE_PAD: f32 = 32.0;
 
 pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     // Rune's page zoom: text, spacing, icons and hit areas scale together.
     cx.zoom(f32::from(s.settings.zoom) / 100.0);
+    // Layout reads settle in the commit that lays out, so the first frame already fits.
+    if let Some(size) = cx.layout_size("root") {
+        s.window.set(size);
+    }
+    if let Some([_, h]) = cx.layout_size("page-body") {
+        s.page_h.set(h);
+    }
     let k = widgets::kit(cx.system_dark());
     let mut layer = Vec::new();
     let body = match s.route {
@@ -530,6 +559,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .h_full()
         .fill(k.c.bg_base)
         .scroll_xy()
+        .on_layout_tx(resized)
         .child(body);
     crate::export::period_dialog(s, &k, &mut layer);
     crate::export::dialog(s, &k, &mut layer);
@@ -537,6 +567,15 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     keymap::overlay(s, &k, &mut layer);
     widgets::toast(s, &k, &mut layer);
     rune_kit::root(base, layer)
+}
+
+/// The window was resized: keep the selected row in view, and drop the sidebar overlay once
+/// the sidebar is back.
+fn resized(s: &mut State, r: [f32; 4], tx: &mut Tx) {
+    if widgets::Breakpoint::of(r[2]) != widgets::Breakpoint::Narrow {
+        s.nav_open = false;
+    }
+    keymap::reveal(s, tx);
 }
 
 pub(crate) fn heading(k: &Kit, key: &str, t: impl Into<String>) -> El {
@@ -900,32 +939,76 @@ fn shell(s: &State, k: &Kit, current: Section, layer: &mut Vec<El>) -> El {
         Section::Dashboard => dashboard::page(s, k),
         Section::Exports => crate::export::page(s, k),
     };
-    row()
-        .key("shell")
-        .w_full()
+    let bp = s.breakpoint();
+    let pad = match bp {
+        widgets::Breakpoint::Wide => PAGE_PAD,
+        widgets::Breakpoint::Medium => 24.0,
+        widgets::Breakpoint::Narrow => 16.0,
+    };
+    let nav = col()
+        .key("nav")
+        .w(if bp == widgets::Breakpoint::Wide {
+            232.0
+        } else {
+            192.0
+        })
         .h_full()
-        .min_h(PAGE_MIN.1)
-        .child(
+        .fill(k.c.layer_01)
+        .child(nav.build(k));
+    let mut page_col = col()
+        .key("page")
+        // Basis 0: a wide table scrolls inside the page instead of widening it.
+        .w(0.0)
+        .grow(1.0)
+        .h_full()
+        // Past this the window scrolls instead of squeezing (300% on a small window).
+        .min_w(SHELL_MIN.0)
+        .min_h(SHELL_MIN.1)
+        .padding(pad)
+        .gap(8.0);
+    let mut shell = row().key("shell").w_full().h_full().min_h(SHELL_MIN.1);
+    if bp == widgets::Breakpoint::Narrow {
+        page_col = page_col.child(
+            row().key("nav-bar").child(
+                Button::new("☰ Sections")
+                    .variant(ButtonVariant::Ghost)
+                    .on_press(|s: &mut State| s.nav_open = !s.nav_open)
+                    .build(k)
+                    .key("nav-toggle"),
+            ),
+        );
+        if s.nav_open {
+            layer.push(
+                row()
+                    .key("nav-overlay")
+                    .absolute(0.0, 0.0)
+                    .w_full()
+                    .h_full()
+                    .child(nav)
+                    .child(
+                        rune::el()
+                            .key("nav-scrim")
+                            .grow(1.0)
+                            .h_full()
+                            .fill(k.c.scrim)
+                            .on_press(|s: &mut State| s.nav_open = false)
+                            .a11y_hidden(),
+                    ),
+            );
+        }
+    } else {
+        shell = shell.child(nav);
+    }
+    shell.child(
+        page_col.child(
             col()
-                .key("nav")
-                .w(232.0)
-                .h_full()
-                .fill(k.c.layer_01)
-                .child(nav.build(k)),
-        )
-        .child(
-            // Past this the window scrolls instead of squeezing (300% on a small window).
-            col()
-                .key("page")
-                // Basis 0: a wide table scrolls inside the page instead of widening it.
-                .w(0.0)
+                .key("page-body")
+                .w_full()
                 .grow(1.0)
-                .h_full()
-                .min_w(PAGE_MIN.0)
-                .min_h(PAGE_MIN.1)
-                .padding(32.0)
+                .min_h(0.0)
                 .child(page),
-        )
+        ),
+    )
 }
 
 fn profile(s: &State, k: &Kit) -> El {

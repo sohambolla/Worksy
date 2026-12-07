@@ -487,7 +487,7 @@ pub fn dialog(s: &State, k: &Kit, layer: &mut Vec<El>) {
         );
     Dialog::new("export", title)
         .description(description)
-        .width(640.0)
+        .width(crate::widgets::dialog_width(s, 640.0))
         .fit()
         .open(true)
         .close_button(false)
@@ -687,7 +687,7 @@ pub fn period_dialog(s: &State, k: &Kit, layer: &mut Vec<El>) {
         );
     Dialog::new("export-period", what.text().0)
         .description(format!("Pick the {unit} to export, then who."))
-        .width(480.0)
+        .width(crate::widgets::dialog_width(s, 480.0))
         .fit()
         .open(true)
         .close_button(false)

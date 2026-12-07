@@ -237,7 +237,7 @@ pub fn overlay(s: &State, k: &Kit, layer: &mut Vec<El>) {
             "Enter opens the selected result. Ctrl+N / Ctrl+P move; Esc leaves the field, then j / k move.",
         ));
     Dialog::new("search", "Search")
-        .width(560.0)
+        .width(crate::widgets::dialog_width(s, 560.0))
         .fit()
         .open(true)
         .on_close(|s: &mut State| s.overlay = None)
