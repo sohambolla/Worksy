@@ -350,9 +350,9 @@ fn grid(s: &State, k: &Kit) -> El {
 /// Previous/next month, the month picker and This month.
 fn month_bar(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
     let p = &s.monthly;
-    let ghost = |label: &str, key: &str, f: fn(&mut State)| {
+    let tool = |label: &str, key: &str, f: fn(&mut State)| {
         Button::new(label)
-            .variant(ButtonVariant::Ghost)
+            .variant(ButtonVariant::Neutral)
             .on_press(f)
             .build(k)
             .key(key)
@@ -361,7 +361,7 @@ fn month_bar(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         .key("month-bar")
         .gap(8.0)
         .items_center()
-        .child(ghost("‹ Previous month", "prev-month", |s| {
+        .child(tool("‹ Previous month", "prev-month", |s| {
             s.step_month(-1)
         }))
         .child(date_picker(
@@ -373,8 +373,8 @@ fn month_bar(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
             |s| &mut s.monthly.calendar_picker,
             |s, d| s.show_month(d.year(), d.0.month()),
         ))
-        .child(ghost("Next month ›", "next-month", |s| s.step_month(1)))
-        .child(ghost("This month", "this-month", |s| {
+        .child(tool("Next month ›", "next-month", |s| s.step_month(1)))
+        .child(tool("This month", "this-month", |s| {
             let today = worksy_core::today();
             s.show_month(today.year(), today.0.month());
         }))

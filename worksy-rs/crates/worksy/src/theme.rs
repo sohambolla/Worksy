@@ -104,6 +104,40 @@ pub fn palette(theme: Theme) -> Palette {
     }
 }
 
+/// `c` in OKLCH with its chroma scaled by `k`: the same hue, more saturated.
+fn saturate(c: Color, k: f32) -> Color {
+    let [l, a, b, alpha] = c.to_oklab();
+    Color::from_oklab([l, a * k, b * k, alpha])
+}
+
+/// The colours the app draws with. The dark flavours keep their own backgrounds and surfaces,
+/// but their text, accent and status colours are raised to Tokyo Night's brightness (its
+/// values where Catppuccin's look washed out next to them, else Catppuccin's hue more
+/// saturated). Latte is Catppuccin's as is.
+pub fn colours(theme: Theme) -> Palette {
+    let p = palette(theme);
+    if theme == Theme::Latte {
+        return p;
+    }
+    let tn = |s: &str| hex(s).expect("a Tokyo Night hex");
+    Palette {
+        text: tn("#c0caf5"),
+        subtext1: tn("#a9b1d6"),
+        blue: tn("#7aa2f7"),
+        green: tn("#9ece6a"),
+        // On site stays green-blue and HDPL cyan, so the two read apart.
+        teal: saturate(p.teal, 1.6),
+        sapphire: tn("#0db9d7"),
+        mauve: tn("#bb9af7"),
+        lavender: tn("#ad8ee6"),
+        red: tn("#f7768e"),
+        peach: tn("#ff9e64"),
+        yellow: tn("#e0af68"),
+        pink: saturate(p.pink, 2.2),
+        ..p
+    }
+}
+
 /// The flavour's name as the picker shows it.
 pub fn name(theme: Theme) -> &'static str {
     match theme {
@@ -218,7 +252,9 @@ impl Tone {
 pub const NONE: Color = Color::TRANSPARENT;
 
 /// Table and panel line width, in points (zoom scales it).
-pub const LINE: f32 = 1.5;
+pub const LINE: f32 = 2.0;
+/// The rule under a table's header.
+pub const HEADER_RULE: f32 = 3.0;
 /// A panel's corner radius.
 pub const PANEL_RADIUS: f32 = 16.0;
 
@@ -226,7 +262,10 @@ pub const PANEL_RADIUS: f32 = 16.0;
 #[derive(Debug, Clone, Copy)]
 pub struct Tokens {
     pub theme: Theme,
+    /// [`colours`]: the flavour's palette as drawn.
     pub p: Palette,
+    /// Primary buttons, the focus ring, the selected row and accent text.
+    pub accent: Color,
     /// The page and panels.
     pub page: Color,
     /// The sidebar.
@@ -235,6 +274,8 @@ pub struct Tokens {
     pub border: Color,
     /// The rule between table rows.
     pub divider: Color,
+    /// The rule under a table's header.
+    pub header_rule: Color,
     pub row: Color,
     /// Every other table row.
     pub stripe: Color,
@@ -295,41 +336,42 @@ impl Tokens {
             Tone::HalfDayPl => p.sapphire,
             Tone::CompOff => p.mauve,
             Tone::HalfDayCo => p.lavender,
-            Tone::WeeklyOff => p.overlay1,
+            Tone::WeeklyOff => p.overlay2,
             Tone::Holiday => p.pink,
             Tone::Absent | Tone::LossOfPay => p.red,
-            Tone::Unmarked => p.maroon,
+            Tone::Unmarked => p.yellow,
         }
     }
 
-    /// A status chip's pastel fill; its text is `p.text`.
-    pub fn tint(&self, tone: Tone) -> Color {
-        mix(
-            self.p.base,
-            self.hue(tone),
-            if self.theme == Theme::Latte {
-                0.3
-            } else {
-                0.26
-            },
-        )
+    /// A status chip's fill and ink. Dark flavours fill it with the status's own colour and
+    /// write in crust, the darkest; Latte keeps a pastel tint under its text colour.
+    pub fn chip(&self, tone: Tone) -> (Color, Color) {
+        if self.theme == Theme::Latte {
+            (mix(self.p.base, self.hue(tone), 0.3), self.p.text)
+        } else {
+            (self.hue(tone), self.p.crust)
+        }
     }
 }
 
 pub fn tokens_of(theme: Theme) -> Tokens {
-    let p = palette(theme);
+    let p = colours(theme);
     let d = depth(theme);
+    let dark = theme != Theme::Latte;
+    let accent = if dark { p.blue } else { p.mauve };
     Tokens {
         theme,
         p,
+        accent,
         page: p.base,
         sidebar: p.mantle,
-        border: p.surface2,
-        divider: p.surface1,
+        border: if dark { p.overlay1 } else { p.overlay0 },
+        divider: p.overlay0,
+        header_rule: p.overlay2,
         row: p.base,
         stripe: mix(p.base, p.mantle, 0.4),
         header_bg: p.mantle,
-        selected: mix(p.base, p.mauve, 0.24),
+        selected: mix(p.base, accent, 0.24),
         off_day: mix(p.base, p.overlay1, 0.14),
         today: mix(p.base, p.yellow, 0.16),
         light: lighten(p.base, d.light).alpha(d.light_alpha),
@@ -352,11 +394,11 @@ pub fn tokens(k: &Kit) -> Tokens {
     tokens_of(theme_of(k))
 }
 
-/// The rune-kit tokens for a flavour: Catppuccin surfaces, text and accent; raised buttons and
+/// The rune-kit tokens for a flavour: its surfaces, text and accent; raised buttons and
 /// inset fields; pill buttons; an offset 2.5 point focus ring; a 150 ms press.
 pub fn kit(theme: Theme) -> Kit {
-    let p = palette(theme);
     let t = tokens_of(theme);
+    let p = t.p;
     let dark = theme != Theme::Latte;
     let mut k = Kit::neutral(dark);
     let state = |hue: Color| StateColors {
@@ -376,10 +418,10 @@ pub fn kit(theme: Theme) -> Kit {
     c.layer_03 = p.surface1;
     c.layer_04 = p.surface2;
     c.bg_inverse = p.text;
-    c.bg_contrast = p.mauve;
+    c.bg_contrast = t.accent;
     c.bg_button_neutral = p.base;
-    c.bg_icon_button_contrast = p.mauve;
-    c.bg_accent = p.mauve;
+    c.bg_icon_button_contrast = t.accent;
+    c.bg_accent = t.accent;
     c.submit_highlight = NONE;
     c.submit_fg = p.base;
     c.submit_icon = p.base;
@@ -389,17 +431,17 @@ pub fn kit(theme: Theme) -> Kit {
     c.text_faint = p.subtext1;
     c.text_inverse = p.base;
     c.text_contrast = p.base;
-    c.text_accent = p.mauve;
+    c.text_accent = t.accent;
     c.icon_base = p.text;
     c.icon_muted = p.subtext1;
     c.icon_faint = p.overlay2;
     c.icon_inverse = p.base;
     c.icon_contrast = p.base;
-    c.icon_accent = p.mauve;
+    c.icon_accent = t.accent;
     c.border_muted = p.surface0;
     c.border_base = p.surface1;
     c.border_strong = p.surface2;
-    c.border_focus = p.mauve;
+    c.border_focus = t.accent;
     c.hover = p.text.alpha(if dark { 0.06 } else { 0.05 });
     c.pressed = t.shade.alpha(0.35);
     c.contrast_hover = p.base.alpha(0.12);
@@ -421,7 +463,7 @@ pub fn kit(theme: Theme) -> Kit {
     c.surface_disabled = p.surface0;
     c.border_weak = t.border;
     c.border_hover = p.overlay0;
-    c.border_active = p.mauve;
+    c.border_active = t.accent;
     c.border_disabled = p.surface1;
     c.text_strong = p.text;
     c.text_weak = p.subtext1;
@@ -531,7 +573,8 @@ mod tests {
                 ("danger chip", c.text_base, "danger chip", c.danger.bg),
             ];
             for tone in Tone::ALL {
-                pairs.push(("text", c.text_base, "status chip", t.tint(tone)));
+                let (fill, ink) = t.chip(tone);
+                pairs.push(("chip ink", ink, "status chip", fill));
             }
             for (ink_name, ink, bg_name, bg) in pairs {
                 let r = contrast(ink, bg);

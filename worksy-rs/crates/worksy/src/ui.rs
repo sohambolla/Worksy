@@ -784,7 +784,7 @@ fn first_run(s: &State, k: &Kit) -> El {
             "No Windows data? Start with an empty database and the admin account admin / admin.",
         ),
         Button::new("Start empty")
-            .variant(ButtonVariant::Ghost)
+            .variant(ButtonVariant::Neutral)
             .on_press(|s: &mut State| s.start_empty())
             .build(k)
             .key("start-empty"),
@@ -1004,7 +1004,7 @@ fn shell(s: &State, k: &Kit, current: Section, layer: &mut Vec<El>) -> El {
                 .pt(widgets::DEPTH_ROOM)
                 .child(
                     Button::new("Sections")
-                        .variant(ButtonVariant::Ghost)
+                        .variant(ButtonVariant::Neutral)
                         .on_press(|s: &mut State| s.nav_open = !s.nav_open)
                         .build(k)
                         .key("nav-toggle"),
@@ -1131,10 +1131,11 @@ fn profile(s: &State, k: &Kit) -> El {
 fn theme_picker(s: &State, k: &Kit) -> El {
     let t = theme::tokens(k);
     let option = |flavour: Theme| {
-        let p = theme::palette(flavour);
+        let p = theme::colours(flavour);
+        let accent = theme::tokens_of(flavour).accent;
         let on = flavour == s.settings.theme;
         let swatch = row().key("swatch").gap(3.0).children(
-            [p.base, p.surface1, p.text, p.mauve, p.green, p.peach, p.red].map(|c| {
+            [p.base, p.surface1, p.text, accent, p.green, p.peach, p.red].map(|c| {
                 rune::el()
                     .size(10.0, 10.0)
                     .radius(5.0)
@@ -1190,7 +1191,7 @@ fn theme_picker(s: &State, k: &Kit) -> El {
 fn zoom_control(s: &State, k: &Kit) -> El {
     let button = |label: &str, key: &str, steps: i64| {
         Button::new(label)
-            .variant(ButtonVariant::Ghost)
+            .variant(ButtonVariant::Neutral)
             .on_press(move |s: &mut State| s.zoom(steps))
             .build(k)
             .key(key)

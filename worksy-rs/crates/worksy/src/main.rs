@@ -3733,7 +3733,7 @@ mod tests {
         assert!(matches!(cell(&rt, past), Some(Some(code)) if !code.is_empty()));
     }
 
-    /// #57: PNGs of every screen in Mocha and Latte at 100% and 200% zoom, for the PR, in
+    /// #57: PNGs of every screen in every flavour at 100% and 200% zoom, for the PR, in
     /// `$SHOTS`: `SHOTS=/tmp/shots cargo test -p worksy screenshots -- --ignored`. Needs a GPU.
     #[test]
     #[ignore]
@@ -3761,7 +3761,7 @@ mod tests {
         let mut renderer = Renderer::new(&gpu.device, OFFSCREEN_FORMAT);
         let (w, h) = ui::WINDOW;
         let target = Offscreen::new(&gpu.device, w as u32, h as u32);
-        for flavour in [Theme::Mocha, Theme::Latte] {
+        for flavour in Theme::ALL {
             for zoom in [100u16, 200] {
                 for (name, make) in screens {
                     let tmp = tempfile::tempdir().unwrap();

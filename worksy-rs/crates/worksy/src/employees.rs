@@ -463,7 +463,7 @@ pub fn page(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         ),
         filter,
         Button::new("Template")
-            .variant(ButtonVariant::Ghost)
+            .variant(ButtonVariant::Neutral)
             .on_press_tx(|_: &mut State, tx: &mut Tx| save_template(tx))
             .build(k)
             .key("import-template"),
@@ -529,7 +529,7 @@ fn photo_row(s: &State, k: &Kit) -> El {
     // the modal's edge.
     let mut line = row().key("photo").w_full().gap(8.0).items_center().child(
         Button::new("Choose photo…")
-            .variant(ButtonVariant::Ghost)
+            .variant(ButtonVariant::Neutral)
             .on_press_tx(|_: &mut State, tx: &mut Tx| pick_photo(tx))
             .build(k)
             .key("choose-photo"),
@@ -537,7 +537,7 @@ fn photo_row(s: &State, k: &Kit) -> El {
     if !p.photo.is_empty() {
         line = line.child(
             Button::new("Remove photo")
-                .variant(ButtonVariant::Ghost)
+                .variant(ButtonVariant::Neutral)
                 .on_press(|s: &mut State| s.set_photo(String::new()))
                 .build(k)
                 .key("remove-photo"),

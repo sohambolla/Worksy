@@ -416,9 +416,9 @@ impl State {
 /// Prev/next day, the date picker and Today.
 fn day_bar(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
     let p = &s.attendance;
-    let ghost = |label: &str, key: &str, f: fn(&mut State)| {
+    let tool = |label: &str, key: &str, f: fn(&mut State)| {
         Button::new(label)
-            .variant(ButtonVariant::Ghost)
+            .variant(ButtonVariant::Neutral)
             .on_press(f)
             .build(k)
             .key(key)
@@ -431,7 +431,7 @@ fn day_bar(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         .key("day-bar")
         .gap(8.0)
         .items_center()
-        .child(ghost("‹ Previous day", "prev-day", |s| s.step_day(-1)))
+        .child(tool("‹ Previous day", "prev-day", |s| s.step_day(-1)))
         .child(date_picker(
             k,
             layer,
@@ -441,10 +441,8 @@ fn day_bar(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
             |s| &mut s.attendance.calendar,
             State::show_day,
         ))
-        .child(ghost("Next day ›", "next-day", |s| s.step_day(1)))
-        .child(ghost("Today", "today", |s| {
-            s.show_day(worksy_core::today())
-        }))
+        .child(tool("Next day ›", "next-day", |s| s.step_day(1)))
+        .child(tool("Today", "today", |s| s.show_day(worksy_core::today())))
         .children(note)
 }
 

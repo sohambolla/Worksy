@@ -179,7 +179,7 @@ pub fn page(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
                 .variant(if status == p.filter {
                     ButtonVariant::Contrast
                 } else {
-                    ButtonVariant::Ghost
+                    ButtonVariant::Neutral
                 })
                 .on_press(move |s: &mut State| s.filter_flags(status))
                 .build(k)
@@ -207,7 +207,7 @@ fn review_modal(s: &State, k: &Kit, f: &ListedFlag, layer: &mut Vec<El>) {
     let status_button = |label: &str, key: &str, status: FlagStatus| {
         let f = f.clone();
         Button::new(label)
-            .variant(ButtonVariant::Ghost)
+            .variant(ButtonVariant::Neutral)
             .on_press_tx(move |s: &mut State, tx: &mut Tx| {
                 s.set_flag_status(&f, status);
                 tx.blur();

@@ -19,5 +19,5 @@ kit-root/root/center/login/#3/password/value role=group key=Some("value") text=N
 kit-root/root/center/login/#3/password/value/#0 role=group key=None text=None rect=[460.0, 446.0, 2.0, 0.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
 kit-root/root/center/login/#3/password/value/input role=textbox key=Some("input") text=None rect=[468.0, 438.0, 344.0, 16.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
 kit-root/root/center/login/form-error role=alert key=Some("form-error") text=Some("Invalid username or password") rect=[460.0, 476.0, 360.0, 21.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/root/center/login/sign-in role=button key=Some("sign-in") text=None rect=[460.0, 513.0, 360.0, 28.0] fill=Color { r: 0.5972019, g: 0.3813261, b: 0.9301109, a: 1.0 }
+kit-root/root/center/login/sign-in role=button key=Some("sign-in") text=None rect=[460.0, 513.0, 360.0, 28.0] fill=Color { r: 0.19461781, g: 0.36130688, b: 0.9301109, a: 1.0 }
 kit-root/root/center/login/sign-in/label role=text key=Some("label") text=Some("Sign in") rect=[618.9531, 517.0, 42.109375, 20.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }

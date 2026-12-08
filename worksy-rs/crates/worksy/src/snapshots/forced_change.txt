@@ -19,5 +19,5 @@ kit-root/root/center/forced-change/#3/repeat-password/value role=group key=Some(
 kit-root/root/center/forced-change/#3/repeat-password/value/#0 role=group key=None text=None rect=[460.0, 456.5, 2.0, 0.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
 kit-root/root/center/forced-change/#3/repeat-password/value/input role=textbox key=Some("input") text=None rect=[468.0, 448.5, 344.0, 16.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
 kit-root/root/center/forced-change/form-error role=alert key=Some("form-error") text=Some("The new passwords do not match") rect=[460.0, 486.5, 360.0, 21.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/root/center/forced-change/save-password role=button key=Some("save-password") text=None rect=[460.0, 523.5, 360.0, 28.0] fill=Color { r: 0.5972019, g: 0.3813261, b: 0.9301109, a: 1.0 }
+kit-root/root/center/forced-change/save-password role=button key=Some("save-password") text=None rect=[460.0, 523.5, 360.0, 28.0] fill=Color { r: 0.19461781, g: 0.36130688, b: 0.9301109, a: 1.0 }
 kit-root/root/center/forced-change/save-password/label role=text key=Some("label") text=Some("Save password") rect=[592.65625, 527.5, 94.6875, 20.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }

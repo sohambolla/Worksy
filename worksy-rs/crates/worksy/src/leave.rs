@@ -447,7 +447,7 @@ fn ledger_modal(s: &State, k: &Kit, id: i64, layer: &mut Vec<El>) {
     .child(ledger_table(s, k))
     .action(
         Button::new("Initialize accruals")
-            .variant(ButtonVariant::Ghost)
+            .variant(ButtonVariant::Neutral)
             .on_press(move |s: &mut State| s.initialize_leave(id))
             .build(k)
             .key("leave-initialize"),

@@ -13,7 +13,7 @@ use rune_kit::{
 };
 use worksy_core::models::Date;
 
-use crate::theme::{LINE, NONE, PANEL_RADIUS, Tone, tokens};
+use crate::theme::{HEADER_RULE, LINE, NONE, PANEL_RADIUS, Tone, tokens};
 use crate::ui::{Action, State};
 
 /// Seconds a toast stays up.
@@ -685,7 +685,19 @@ impl DataTable {
         } else {
             rows_h(len.min(MAX_ROWS))
         };
-        out = out.child(table.h(h - 2.0 * LINE));
+        // A heavier rule under the header than the kit's hairline, drawn over it.
+        let header_rule = el()
+            .key("header-rule")
+            .pin(
+                Some(0.0),
+                Some(LINE + self.header_height - HEADER_RULE),
+                Some(0.0),
+                None,
+            )
+            .h(HEADER_RULE)
+            .fill(t.header_rule)
+            .a11y_hidden();
+        out = out.child(table.h(h - 2.0 * LINE)).child(header_rule);
         if len == 0 {
             out = out.child(
                 text(self.empty)
@@ -703,18 +715,18 @@ impl DataTable {
     }
 }
 
-/// A status chip: `label` on its status's pastel tint, as the day view, the grid and the
-/// dashboard show a status.
+/// A status chip: `label` on its status's colour, as the day view, the grid and the dashboard
+/// show a status.
 pub fn chip(k: &Kit, tone: Tone, label: impl Into<String>) -> El {
-    let t = tokens(k);
+    let (fill, ink) = tokens(k).chip(tone);
     row()
         .key("chip")
         .h(22.0)
         .px(6.0)
         .radius(11.0)
         .center()
-        .fill(t.tint(tone))
-        .child(text(label.into()).font(k.ty.body).color(t.p.text))
+        .fill(fill)
+        .child(text(label.into()).font(k.ty.body_medium).color(ink))
 }
 
 /// A ghost button for a table's actions column.

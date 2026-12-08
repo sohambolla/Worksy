@@ -650,7 +650,7 @@ pub fn period_dialog(s: &State, k: &Kit, layer: &mut Vec<El>) {
     };
     let button = |label: String, key: &str, by: i32| {
         Button::new(label)
-            .variant(ButtonVariant::Ghost)
+            .variant(ButtonVariant::Neutral)
             .on_press(move |s: &mut State| s.step_period(by))
             .build(k)
             .key(key)

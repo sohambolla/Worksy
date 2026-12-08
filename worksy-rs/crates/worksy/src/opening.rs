@@ -195,7 +195,7 @@ pub fn save_template(tx: &mut Tx) {
 pub fn buttons(k: &Kit) -> El {
     row().key("opening-tools").gap(8.0).children([
         Button::new("Balance template")
-            .variant(ButtonVariant::Ghost)
+            .variant(ButtonVariant::Neutral)
             .on_press_tx(|_: &mut State, tx: &mut Tx| save_template(tx))
             .build(k)
             .key("opening-template"),
@@ -311,7 +311,7 @@ pub fn dialog(s: &State, k: &Kit, layer: &mut Vec<El>) {
     if !imp.done {
         top = top.child(date).child(
             Button::new("Preview")
-                .variant(ButtonVariant::Ghost)
+                .variant(ButtonVariant::Neutral)
                 .on_press(|s: &mut State| s.repreview_opening())
                 .build(k)
                 .key("opening-preview"),
