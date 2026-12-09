@@ -19,7 +19,7 @@ mod report;
 mod settings;
 
 pub use agency::{AgencyInput, ListedPolicy, PolicyInput, carry_summary};
-pub use attendance::{Day, DayRow, Mark};
+pub use attendance::{Day, DayRow, Mark, default_type, resolve_type};
 pub use auth::{MIN_PASSWORD_LEN, Profile, Session};
 pub use balance::LeaveBalance;
 pub use calendar::{DayKind, days_in_month, is_weekly_off, next_month, nth_in_month, today};

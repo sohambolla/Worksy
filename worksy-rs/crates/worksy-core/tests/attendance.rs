@@ -249,3 +249,102 @@ fn deleting_a_missing_record_is_refused() {
         "Attendance record not found"
     );
 }
+
+/// #74: a mark with no type gets Present = Office and On site = Client site; others none.
+#[test]
+fn present_and_on_site_get_their_default_type() {
+    let (_t, db) = fixture();
+    let date = d("2026-11-11");
+    let kinds = |marks: &[Mark]| -> Vec<_> {
+        db.mark_attendance(date, marks, "admin")
+            .unwrap()
+            .into_iter()
+            .map(|r| r.attendance_type)
+            .collect()
+    };
+    assert_eq!(
+        kinds(&[mark(3, S::Present), mark(4, S::OnSite)]),
+        [
+            Some(AttendanceType::Office),
+            Some(AttendanceType::ClientSite)
+        ]
+    );
+    // Every other status gets no type.
+    for status in [
+        S::Absent,
+        S::PaidLeave,
+        S::HalfDay,
+        S::HalfDayPl,
+        S::HalfDayCo,
+        S::CompOff,
+        S::Holiday,
+        S::WeeklyOff,
+    ] {
+        db.mark_attendance(d("2026-11-12"), &[mark(5, status)], "admin")
+            .map(|saved| assert_eq!(saved[0].attendance_type, None, "{status:?}"))
+            .unwrap_or_else(|e| panic!("{status:?}: {e}"));
+        let id = db
+            .attendance_by_date(d("2026-11-12"))
+            .unwrap()
+            .rows
+            .into_iter()
+            .find(|r| r.employee_id == 5)
+            .and_then(|r| r.record)
+            .unwrap()
+            .id;
+        db.delete_attendance(id, "admin").unwrap();
+    }
+}
+
+/// #74: an explicit type wins over the default.
+#[test]
+fn an_explicit_type_is_kept() {
+    let (_t, db) = fixture();
+    let saved = db
+        .mark_attendance(
+            d("2026-11-11"),
+            &[Mark {
+                attendance_type: Some(AttendanceType::WorkFromHome),
+                ..mark(3, S::Present)
+            }],
+            "admin",
+        )
+        .unwrap();
+    assert_eq!(saved[0].attendance_type, Some(AttendanceType::WorkFromHome));
+}
+
+/// #74: P to OS (and back) moves a type that is still the old default; a chosen type stays.
+#[test]
+fn switching_present_and_on_site_moves_only_the_default_type() {
+    let (_t, db) = fixture();
+    let date = d("2026-11-11");
+    let remark = |employee_id, status, kind| {
+        db.mark_attendance(
+            date,
+            &[Mark {
+                attendance_type: kind,
+                ..mark(employee_id, status)
+            }],
+            "admin",
+        )
+        .unwrap()[0]
+            .attendance_type
+    };
+    // The default follows the status, as a quick key carrying the record's type does.
+    let office = remark(3, S::Present, None);
+    assert_eq!(office, Some(AttendanceType::Office));
+    let client = remark(3, S::OnSite, office);
+    assert_eq!(client, Some(AttendanceType::ClientSite));
+    assert_eq!(remark(3, S::Present, client), Some(AttendanceType::Office));
+    // A type the user chose stays.
+    let wfh = remark(4, S::Present, Some(AttendanceType::WorkFromHome));
+    assert_eq!(
+        remark(4, S::OnSite, wfh),
+        Some(AttendanceType::WorkFromHome)
+    );
+    let field = remark(4, S::OnSite, Some(AttendanceType::FieldWork));
+    assert_eq!(
+        remark(4, S::Present, field),
+        Some(AttendanceType::FieldWork)
+    );
+}
