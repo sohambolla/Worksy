@@ -8,8 +8,9 @@ use std::rc::Rc;
 use chrono::{Datelike, NaiveDate};
 use rune::{Align, El, ScrollSpec, TextEdit, Tx, col, el, row, text};
 use rune_kit::{
-    Button, ButtonVariant, Cell, ControlSize, Dialog, Kit, Placement, Popover, SegmentedControl,
-    Table, TableColumn, TableState, TableStyle, TextInput, Toast as KitToast, ToastRegion,
+    Button, ButtonVariant, Cell, ControlSize, Dialog, Keybind, KeybindMetrics, Kit, Placement,
+    Popover, SegmentedControl, Table, TableColumn, TableState, TableStyle, TextInput,
+    Toast as KitToast, ToastRegion,
 };
 use worksy_core::models::Date;
 
@@ -142,6 +143,7 @@ pub struct FormModal {
     popups: Vec<El>,
     actions: Vec<El>,
     save: Option<(String, Save)>,
+    hints: &'static [Hint],
     cancel: fn(&mut State),
 }
 
@@ -158,6 +160,7 @@ impl FormModal {
             popups: Vec::new(),
             actions: Vec::new(),
             save: None,
+            hints: &[],
             cancel,
         }
     }
@@ -200,6 +203,12 @@ impl FormModal {
     /// A button between Cancel and Save.
     pub fn action(mut self, button: El) -> FormModal {
         self.actions.push(button);
+        self
+    }
+
+    /// A [`key_hints`] line under the buttons.
+    pub fn hints(mut self, hints: &'static [Hint]) -> FormModal {
+        self.hints = hints;
         self
     }
 
@@ -261,7 +270,7 @@ impl FormModal {
             .gap(12.0)
             .children(self.body)
             .children(crate::ui::error_line(s, k));
-        let body = col()
+        let mut body = col()
             .key("form-body")
             .w_full()
             .shrink()
@@ -270,6 +279,15 @@ impl FormModal {
             .gap(12.0)
             .child(fields)
             .child(buttons);
+        if !self.hints.is_empty() {
+            let room = dialog_room(s, self.width);
+            body = body.child(col().w_full().px(DIALOG_MARGIN).child(key_hints(
+                k,
+                "form-keys",
+                self.hints,
+                room,
+            )));
+        }
         let scrim = layer.len();
         let mut dialog = Dialog::new(self.key, self.title);
         if let Some(d) = self.description {
@@ -308,6 +326,52 @@ pub fn search(
         .on_change(move |s: &mut State, _: &mut Tx| on_change(s))
         .build(k)
         .key(key)
+}
+
+/// A key hint: its keycaps and what they do, as `(&["Enter"], "open")`.
+pub type Hint = (&'static [&'static str], &'static str);
+
+/// The room round a dialog's panel (rune-kit's `Dialog` layer padding) and inside its body.
+const DIALOG_MARGIN: f32 = 16.0;
+/// The room between a hint's keycaps and its label, and between hints.
+const HINT_GAP: f32 = 4.0;
+const HINTS_GAP: f32 = 12.0;
+/// The gap rune-kit's `Keybind` leaves between keycaps.
+const KEYCAP_GAP: f32 = 2.0;
+
+/// The width inside a `w`-point dialog's body padding at the current window size.
+pub fn dialog_room(s: &State, w: f32) -> f32 {
+    dialog_width(s, w).min(s.window.get()[0] - 2.0 * DIALOG_MARGIN) - 2.0 * DIALOG_MARGIN
+}
+
+/// A dialog's key hints on one compact line (#75): keycaps and a small muted label each, most
+/// important first. Hints past `room` points are dropped from the end, so the line never
+/// wraps or overflows at any zoom.
+pub fn key_hints(k: &Kit, key: &str, hints: &[Hint], room: f32) -> El {
+    let m = k.metrics.keybind.unwrap_or_else(|| KeybindMetrics::kit(k));
+    let font = k.ty.caption();
+    let width = |t: &str, f| rune::text::measure(t, &[], f, None).0;
+    let mut line = row().key(key).w_full().gap(HINTS_GAP).items_center();
+    let mut used = -HINTS_GAP;
+    for (i, &(keys, label)) in hints.iter().enumerate() {
+        let caps: f32 = keys
+            .iter()
+            .map(|c| (width(c, m.label) + 2.0 * m.padding_x).max(m.height) + KEYCAP_GAP)
+            .sum();
+        used += HINTS_GAP + caps - KEYCAP_GAP + HINT_GAP + width(label, font);
+        if used > room {
+            break;
+        }
+        line = line.child(
+            row()
+                .key(format!("hint-{i}"))
+                .gap(HINT_GAP)
+                .items_center()
+                .child(Keybind::new(keys).keep_case().build(k))
+                .child(text(label).font(font).color(k.c.text_muted)),
+        );
+    }
+    line
 }
 
 /// The year switcher: last year, `year` and next, as a segmented control. Picking one calls
@@ -443,6 +507,14 @@ const MAX_ROWS: usize = 12;
 const FILL_MIN_ROWS: usize = 3;
 const ROW_HEIGHT: f32 = 32.0;
 const HEADER_HEIGHT: f32 = 32.0;
+/// The rows, up to a full table's, a table `h` points tall shows (at least one).
+pub fn rows_fitting(h: f32) -> usize {
+    (((h - HEADER_HEIGHT - 2.0 * LINE) / ROW_HEIGHT)
+        .floor()
+        .max(1.0) as usize)
+        .min(MAX_ROWS)
+}
+
 /// A table cell's padding on each side (rune-kit's default).
 pub const CELL_PAD: f32 = 10.0;
 
@@ -471,6 +543,7 @@ pub struct DataTable {
     header_height: f32,
     empty: String,
     fill: bool,
+    max_rows: usize,
 }
 
 impl DataTable {
@@ -496,6 +569,7 @@ impl DataTable {
             header_height: HEADER_HEIGHT,
             empty: String::new(),
             fill: false,
+            max_rows: MAX_ROWS,
         }
     }
 
@@ -570,6 +644,12 @@ impl DataTable {
     /// A taller header row, for titles on two lines.
     pub fn header_height(mut self, h: f32) -> DataTable {
         self.header_height = h.max(HEADER_HEIGHT);
+        self
+    }
+
+    /// Fewer rows than [`MAX_ROWS`] before it scrolls, for a dialog on a short window.
+    pub fn max_rows(mut self, n: usize) -> DataTable {
+        self.max_rows = n.clamp(1, MAX_ROWS);
         self
     }
 
@@ -683,7 +763,7 @@ impl DataTable {
                 });
             room.clamp(rows_h(len.min(FILL_MIN_ROWS)), rows_h(len))
         } else {
-            rows_h(len.min(MAX_ROWS))
+            rows_h(len.min(self.max_rows))
         };
         // A heavier rule under the header than the kit's hairline, drawn over it.
         let header_rule = el()
