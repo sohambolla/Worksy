@@ -2261,6 +2261,49 @@ mod tests {
         assert!(read(&mut rt, |s| !s.attendance.calendar.open));
     }
 
+    /// #74: p on an unmarked row shows Type = Office in the day view; o moves it to Client
+    /// site; in the edit form, choosing Present pre-selects Office.
+    #[test]
+    fn quick_mark_present_shows_type_office() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut rt = runtime(attendance_state(tmp.path(), "2026-12-03"));
+        let id = read(&mut rt, |s| s.attendance.list[0].employee_id);
+        assert_eq!(read(&mut rt, |s| status_of(s, id)), None, "unmarked");
+        let row_texts = |rt: &mut Runtime<State>| -> Vec<String> {
+            let row = format!("/rows/att-{id}/");
+            rt.elements()
+                .iter()
+                .filter(|e| e.path.contains(&row))
+                .filter_map(|e| e.text.clone())
+                .collect()
+        };
+        press(&mut rt, "p");
+        let texts = row_texts(&mut rt);
+        assert!(texts.iter().any(|t| t == "Office"), "{texts:?}");
+        press(&mut rt, "o");
+        let texts = row_texts(&mut rt);
+        assert!(texts.iter().any(|t| t == "Client site"), "{texts:?}");
+
+        // The form shows On site with Client site; choosing Present pre-selects Office.
+        press(&mut rt, "e");
+        press(&mut rt, "Esc");
+        assert_eq!(
+            read(&mut rt, |s| s.attendance.kind),
+            Some(AttendanceType::ClientSite)
+        );
+        click(&mut rt, "attendance-status-trigger", 0.1);
+        rt.settle_all();
+        click(
+            &mut rt,
+            "attendance-status-scroll-area/scroll/rows/option0",
+            0.2,
+        );
+        rt.update(|s, _| {
+            assert_eq!(s.attendance.status, AttendanceStatus::Present);
+            assert_eq!(s.attendance.kind, Some(AttendanceType::Office));
+        });
+    }
+
     /// The day view driven by the keyboard: move days, quick-mark, edit, history, delete.
     #[test]
     fn attendance_keys_mark_edit_history_delete_and_move_days() {

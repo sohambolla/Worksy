@@ -43,6 +43,33 @@ pub struct Day {
     pub rows: Vec<DayRow>,
 }
 
+/// The type a mark with no type gets (#74): Present is Office, On site is Client site, any other
+/// status none.
+pub fn default_type(status: AttendanceStatus) -> Option<AttendanceType> {
+    match status {
+        AttendanceStatus::Present => Some(AttendanceType::Office),
+        AttendanceStatus::OnSite => Some(AttendanceType::ClientSite),
+        _ => None,
+    }
+}
+
+/// The type to save for a mark of `status` given `kind`, on a day whose status was `before`
+/// (#74). No type takes `status`'s default. A type that is still `before`'s default follows the
+/// status to its new default (Present to On site and back); any other type is kept.
+pub fn resolve_type(
+    status: AttendanceStatus,
+    before: Option<AttendanceStatus>,
+    kind: Option<AttendanceType>,
+) -> Option<AttendanceType> {
+    let Some(k) = kind else {
+        return default_type(status);
+    };
+    match before {
+        Some(b) if b != status && default_type(b) == Some(k) => default_type(status).or(kind),
+        _ => kind,
+    }
+}
+
 fn refused<T>(msg: impl Into<String>) -> Result<T> {
     Err(Error::Refused(msg.into()))
 }
@@ -103,12 +130,17 @@ impl Db {
                 .map(str::trim)
                 .filter(|r| !r.is_empty());
             let existing = self.record_on(m.employee_id, date)?;
+            let kind = resolve_type(
+                m.status,
+                existing.as_ref().map(|r| r.status),
+                m.attendance_type,
+            );
             let id = match &existing {
                 Some(r) => {
                     tx.execute(
                         "UPDATE attendance_records SET status = ?1, attendance_type = ?2, \
                          marked_by = ?3, remarks = ?4, updated_at = datetime('now') WHERE id = ?5",
-                        params![m.status, m.attendance_type, marked_by, remarks, r.id],
+                        params![m.status, kind, marked_by, remarks, r.id],
                     )?;
                     r.id
                 }
@@ -117,14 +149,7 @@ impl Db {
                         "INSERT INTO attendance_records \
                          (employee_id, date, status, attendance_type, marked_by, remarks) \
                          VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-                        params![
-                            m.employee_id,
-                            date,
-                            m.status,
-                            m.attendance_type,
-                            marked_by,
-                            remarks
-                        ],
+                        params![m.employee_id, date, m.status, kind, marked_by, remarks],
                     )?;
                     tx.last_insert_rowid()
                 }

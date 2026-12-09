@@ -220,7 +220,8 @@ impl State {
         };
         let rec = r.record.as_ref();
         let status = rec.map_or(AttendanceStatus::Present, |r| r.status);
-        let kind = rec.and_then(|r| r.attendance_type);
+        // Shows the type a save gives: no type takes the status's default (#74).
+        let kind = worksy_core::resolve_type(status, None, rec.and_then(|r| r.attendance_type));
         let remarks = rec.and_then(|r| r.remarks.clone()).unwrap_or_default();
         let p = &mut self.attendance;
         p.cursor.select(&p.list, |r| r.employee_id == employee_id);
@@ -284,7 +285,8 @@ impl State {
         }
     }
 
-    /// Marks the selected row `status`, keeping its type and remarks.
+    /// Marks the selected row `status`, keeping its type and remarks; core fills in or moves
+    /// the default type (#74).
     pub fn quick_mark(&mut self, status: AttendanceStatus) {
         let Some(r) = self.attendance.cursor.pick(&self.attendance.list) else {
             return;
@@ -467,7 +469,10 @@ fn form_modal(s: &State, k: &Kit, employee_id: i64, layer: &mut Vec<El>) {
         .on_close(|s: &mut State| s.attendance.picker = None)
         .on_choose(|s: &mut State, v: &str, _: &mut Tx| {
             if let Some(&st) = STATUSES.iter().find(|&&x| status_label(x) == v) {
-                s.attendance.status = st;
+                let p = &mut s.attendance;
+                // Present and On site pre-select their default type (#74).
+                p.kind = worksy_core::resolve_type(st, Some(p.status), p.kind);
+                p.status = st;
             }
             s.attendance.picker = None;
         })
