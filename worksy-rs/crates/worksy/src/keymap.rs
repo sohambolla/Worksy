@@ -95,6 +95,10 @@ pub enum Cmd {
     Export,
     /// Pick or unpick the selected row.
     Toggle,
+    /// Tick every row that can be ticked.
+    TickAll,
+    /// Preview copying the previous working day's marks (#72).
+    CopyDay,
     /// The attendance export's next format (#69).
     NextFormat,
     /// Move to the next panel of a page with several lists.
@@ -440,6 +444,24 @@ const ATTENDANCE: &[Binding] = &[
         Screen,
         Mark(AttendanceStatus::WeeklyOff),
     ),
+    bind(
+        &["Y"],
+        "Copy the previous working day's marks",
+        Screen,
+        CopyDay,
+    ),
+];
+
+/// The copy preview (#72): move, tick, tick all, copy or cancel.
+const COPY: &[Binding] = &[
+    bind(&["j"], "Next copy row", Dialog, Down),
+    bind(&["k"], "Previous copy row", Dialog, Up),
+    bind(&["g", "g"], "First copy row", Dialog, First),
+    bind(&["G"], "Last copy row", Dialog, Last),
+    bind(&["x"], "Tick or untick the selected row", Dialog, Toggle),
+    bind(&["a"], "Tick every row that can be copied", Dialog, TickAll),
+    bind(&["y"], "Copy the ticked marks", Dialog, Confirm),
+    bind(&["Esc"], "Cancel the copy", Dialog, Escape),
 ];
 
 /// The monthly grid: Enter opens the selected day in the day view. The grid is a report, so
@@ -571,6 +593,8 @@ pub fn active(s: &State) -> Vec<&'static Binding> {
         IMPORT.iter().chain(ZOOM).collect()
     } else if s.leave.opening.is_some() {
         OPENING.iter().chain(ZOOM).collect()
+    } else if s.attendance.copy.is_some() {
+        COPY.iter().chain(ZOOM).collect()
     } else if s.export.what.is_some() {
         EXPORT.iter().chain(ZOOM).collect()
     } else if s.exports.ask.is_some() {
@@ -784,6 +808,8 @@ fn run(s: &mut State, cmd: Cmd, tx: &mut Tx) {
                 s.finish_employee_import();
             } else if s.leave.opening.is_some() {
                 s.finish_opening_import();
+            } else if s.attendance.copy.is_some() {
+                s.finish_copy_day();
             } else if s.export.what.is_some() {
                 s.start_export(tx);
             } else if s.exports.ask.is_some() {
@@ -900,6 +926,7 @@ pub fn overlay(s: &State, k: &Kit, layer: &mut Vec<El>) {
             let import: &[Binding] = match s.route {
                 Route::Shell(Section::Employees) => IMPORT,
                 Route::Shell(Section::Leave) => OPENING,
+                Route::Shell(Section::Attendance) => COPY,
                 _ => &[],
             };
             let export = match s.route {
@@ -1015,6 +1042,7 @@ pub(crate) mod tests {
         EMPLOYEES,
         IMPORT,
         OPENING,
+        COPY,
         PICKER,
         HOLIDAYS,
         FLAGS,

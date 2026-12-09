@@ -2456,6 +2456,174 @@ mod tests {
         assert_eq!(date(&mut rt), worksy_core::today().to_string());
     }
 
+    /// Mon 30 Nov with its marks cleared, today pinned after it: it copies from Fri 27 Nov
+    /// (#72). Employee 5 keeps an Absent mark on the Monday.
+    fn copy_state(dir: &std::path::Path) -> State {
+        let mut s = attendance_state(dir, "2026-11-30");
+        let db = s.db();
+        db.set_today(Some("2026-12-03".parse().unwrap()));
+        db.conn()
+            .execute(
+                "DELETE FROM attendance_records WHERE date = '2026-11-30'",
+                [],
+            )
+            .unwrap();
+        let m = worksy_core::Mark {
+            employee_id: 5,
+            status: AttendanceStatus::Absent,
+            attendance_type: None,
+            remarks: None,
+        };
+        db.mark_attendance("2026-11-30".parse().unwrap(), &[m], "admin")
+            .unwrap();
+        s.show_day("2026-11-30".parse().unwrap());
+        s
+    }
+
+    #[test]
+    fn copy_day_preview_snapshot() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut s = copy_state(tmp.path());
+        s.open_copy_day();
+        let c = s.attendance.copy.as_ref().expect("the preview opens");
+        assert_eq!(c.preview.source.to_string(), "2026-11-27");
+        assert_eq!(c.preview.rows.len(), 19);
+        assert!(
+            c.preview
+                .rows
+                .iter()
+                .any(|r| r.skip == Some(worksy_core::CopySkip::AlreadyMarked)),
+            "employee 5 is listed greyed out"
+        );
+        assert_snapshot("attendance_copy_day", s);
+    }
+
+    /// #72: Shift+Y previews, j moves, x unticks, y copies; the toast says how many, and the
+    /// marks show in the day view with their history rows.
+    #[test]
+    fn copy_day_by_keyboard() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut rt = runtime(copy_state(tmp.path()));
+        assert!(rt.find("copy-day").is_some(), "the day bar has the button");
+        press(&mut rt, "Y");
+        let (ticked, second) = read(&mut rt, |s| {
+            let c = s.attendance.copy.as_ref().expect("Y opens the preview");
+            (
+                c.ticked.iter().filter(|&&t| t).count(),
+                c.preview.rows[1].clone(),
+            )
+        });
+        assert!(rt.find("copy-day-dialog").is_some());
+        assert!(second.ticked(), "{second:?}");
+        press(&mut rt, "j");
+        press(&mut rt, "x");
+        rt.update(|s, _| {
+            let c = s.attendance.copy.as_ref().unwrap();
+            assert_eq!(c.cursor.row, 1);
+            assert!(!c.ticked[1], "x unticks the selected row");
+        });
+        press(&mut rt, "y");
+        assert!(read(&mut rt, |s| s.attendance.copy.is_none()));
+        assert_eq!(
+            toast_text(&mut rt).as_deref(),
+            Some(format!("Copied {} marks from Fri 27 Nov", ticked - 1).as_str())
+        );
+        rt.update(|s, _| {
+            assert_eq!(
+                status_of(s, second.employee_id),
+                None,
+                "unticked, not copied"
+            );
+            assert_eq!(status_of(s, 5), Some(AttendanceStatus::Absent), "kept");
+            let copied: Vec<_> = s
+                .attendance
+                .list
+                .iter()
+                .filter(|r| r.employee_id != 5 && r.record.is_some())
+                .collect();
+            assert_eq!(copied.len(), ticked - 1);
+            for r in copied {
+                let h = s
+                    .db()
+                    .attendance_history(r.employee_id, s.attendance.date)
+                    .unwrap();
+                let last = h.last().unwrap();
+                assert_eq!(last.action, worksy_core::models::HistoryAction::Marked);
+                assert_eq!(last.changed_by.as_deref(), Some("admin"));
+            }
+        });
+        // The marks show in the day view's rows.
+        let id = read(&mut rt, |s| {
+            s.attendance
+                .list
+                .iter()
+                .find(|r| r.employee_id != 5 && r.record.is_some())
+                .unwrap()
+                .employee_id
+        });
+        let row = format!("/rows/att-{id}/");
+        let texts: Vec<String> = rt
+            .elements()
+            .iter()
+            .filter(|e| e.path.contains(&row))
+            .filter_map(|e| e.text.clone())
+            .collect();
+        assert!(
+            texts.iter().any(|t| t == "Present" || t == "On site"),
+            "{texts:?}"
+        );
+
+        // Esc cancels; a weekly off can't take a copy.
+        press(&mut rt, "Y");
+        press(&mut rt, "Esc");
+        assert!(read(&mut rt, |s| s.attendance.copy.is_none()));
+        press(&mut rt, "H");
+        assert_eq!(
+            read(&mut rt, |s| s.attendance.date.to_string()),
+            "2026-11-29"
+        );
+        press(&mut rt, "Y");
+        assert!(read(&mut rt, |s| s.attendance.copy.is_none()));
+        assert_eq!(toast_text(&mut rt).as_deref(), Some("Not on a weekly off"));
+    }
+
+    /// #72: the agency filter limits the day view and the copy; a tick per agency's rows.
+    #[test]
+    fn copy_day_follows_the_agency_filter() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut rt = runtime(copy_state(tmp.path()));
+        rt.update(|s, _| s.filter_attendance(Some(3)));
+        assert_eq!(read(&mut rt, |s| s.attendance.list.len()), 2);
+        press(&mut rt, "Y");
+        assert_eq!(
+            read(&mut rt, |s| s
+                .attendance
+                .copy
+                .as_ref()
+                .unwrap()
+                .preview
+                .rows
+                .len()),
+            2
+        );
+        // a ticks all, y copies both.
+        press(&mut rt, "a");
+        press(&mut rt, "y");
+        assert_eq!(
+            toast_text(&mut rt).as_deref(),
+            Some("Copied 2 marks from Fri 27 Nov")
+        );
+        rt.update(|s, _| s.filter_attendance(None));
+        let marked = read(&mut rt, |s| {
+            s.attendance
+                .list
+                .iter()
+                .filter(|r| r.record.is_some())
+                .count()
+        });
+        assert_eq!(marked, 3, "agency 3's two, and employee 5");
+    }
+
     /// The record of `employee_id` on the shown day: (status, loss of pay).
     fn lop_of(s: &State, employee_id: i64) -> Option<(AttendanceStatus, f64)> {
         let r = s
