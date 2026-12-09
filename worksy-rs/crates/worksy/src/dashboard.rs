@@ -10,7 +10,7 @@ use crate::keymap::{Cmd, Cursor};
 use crate::search::Jump;
 use crate::theme::Tone;
 use crate::ui::{State, heading};
-use crate::widgets::{DataTable, Toast, chip, panel, row_button_tx};
+use crate::widgets::{DAYS, DataTable, Toast, chip, panel, row_button_tx};
 
 /// The panels j/k/Enter work in, in page order; `f` moves between them.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -215,7 +215,7 @@ fn counts(s: &State, k: &Kit) -> El {
         },
     )
     .column("status", "Status", 0.0, Align::Start)
-    .column("n", "Employees", 110.0, Align::End)
+    .fit("n", "Employees", ["0000"], Align::End)
     .cells({
         let k = k.clone();
         move |s, i, col| {
@@ -267,9 +267,9 @@ fn open_flags(s: &State, k: &Kit) -> El {
         |s, i| format!("open-flag-{}", dash(s).open_flags[i].flag.id),
     )
     .column("employee", "Employee", 0.0, Align::Start)
-    .column("date", "Date", 100.0, Align::End)
+    .date("date", "Date")
     .column("reason", "Reason", 0.0, Align::Start)
-    .column("status", "Status", 110.0, Align::Start)
+    .fit("status", "Status", ["Open", "Under review"], Align::Start)
     .cells(|s, i, col| {
         let l = &dash(s).open_flags[i];
         match col {
@@ -301,8 +301,13 @@ fn low(s: &State, k: &Kit) -> El {
     )
     .column("name", "Employee", 0.0, Align::Start)
     .column("agency", "Agency", 0.0, Align::Start)
-    .column("pl", "Paid leave", 100.0, Align::End)
-    .column("co", "Comp off", 100.0, Align::End)
+    .fit(
+        "pl",
+        "Paid leave",
+        [DAYS[0], DAYS[1], "No policy"],
+        Align::End,
+    )
+    .fit("co", "Comp off", DAYS, Align::End)
     .cells(|s, i, col| {
         let l = &dash(s).low[i];
         match col {

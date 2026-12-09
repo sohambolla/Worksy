@@ -4,7 +4,6 @@
 //! core's `monthly_report`.
 
 use chrono::{Datelike, NaiveDate};
-use rune::TextStyle;
 use rune::{Align, El, TextEdit, Tx, col, el};
 use rune_kit::{Button, ButtonVariant, Cell, Kit, Select, TableState, TableStyle};
 use worksy_core::models::{Agency, Date};
@@ -15,7 +14,9 @@ use crate::keymap::{Cmd, Cursor};
 use crate::leave::days;
 use crate::theme::{Tone, tokens};
 use crate::ui::{Section, State, heading, muted};
-use crate::widgets::{CELL_PAD, DataTable, DatePicker, Toast, chip, date_picker, panel, search};
+use crate::widgets::{
+    DataTable, DatePicker, Toast, WEEKDAYS, chip, date_picker, fit, panel, search, text_width,
+};
 
 /// The filter option for every agency.
 const ALL: &str = "All agencies";
@@ -261,20 +262,9 @@ fn column_fill(s: &State, k: &Kit, day: usize) -> Option<rune::Color> {
     }
 }
 
-/// `text`'s width in `font`, in points at 100%.
-fn width(text: &str, font: TextStyle) -> f32 {
-    rune::text::measure(text, &[], font, None).0
-}
-
 /// Day `day`'s header: the weekday's three letters above the date ("Thu" over "3").
 pub fn day_title(date: Date) -> String {
     format!("{}\n{}", date.0.format("%a"), date.0.day())
-}
-
-/// A column wide enough for `widest` (its header and cells) plus the cell padding, rounded up
-/// so a zoomed layout never cuts it by a fraction of a point.
-fn fit(widest: f32) -> f32 {
-    (widest + 2.0 * CELL_PAD + 2.0).ceil()
 }
 
 fn grid(s: &State, k: &Kit) -> El {
@@ -283,14 +273,9 @@ fn grid(s: &State, k: &Kit) -> El {
     let body = k.ty.body;
     let widest = |title: &str, cells: &mut dyn Iterator<Item = &str>| {
         cells
-            .map(|c| width(c, body))
-            .fold(width(title, header), f32::max)
+            .map(|c| text_width(c, body))
+            .fold(text_width(title, header), f32::max)
     };
-    // Each line of a day header, and the longest code (HDPL, HDCO).
-    let day_w = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
-        .map(|d| fit(widest(d, &mut ["30", "HDPL", "HDCO"].into_iter())))
-        .into_iter()
-        .fold(0.0, f32::max);
     let name_w = fit(widest("Name", &mut p.rows.iter().map(|r| r.name.as_str()))).min(NAME_CAP);
     let agency_w = fit(widest(
         "Agency",
@@ -311,11 +296,12 @@ fn grid(s: &State, k: &Kit) -> El {
     .low();
     for day in 0..p.calendar.len() {
         let title = day_title(p.date(day));
-        table = table.column(&format!("d{}", day + 1), &title, day_w, Align::Center);
+        // Each line of a day header, and the longest code (HDPL, HDCO): every day as wide.
+        let widest = WEEKDAYS.into_iter().chain(["30", "HDPL", "HDCO"]);
+        table = table.fit(&format!("d{}", day + 1), &title, widest, Align::Center);
     }
     for (id, title) in TOTALS {
-        let w = fit(widest(title, &mut ["000.5"].into_iter()));
-        table = table.column(id, title, w, Align::End);
+        table = table.fit(id, title, ["000.5"], Align::End);
     }
     let kit = k.clone();
     table
