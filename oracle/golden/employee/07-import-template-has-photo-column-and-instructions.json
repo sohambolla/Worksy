@@ -3,6 +3,8 @@
   "area": "employee",
   "source": "backend/src/employee/employee.service.spec.ts › EmployeeService employee import photos includes profile-photo instructions in the downloadable employee template",
   "description": "The employee import template has an Employees header row with the photo column and an Instructions sheet.",
+  "superseded_by": "#69",
+  "superseded_reason": "The template gains four optional payroll columns (Emp ID, Department, Designation, Project Code) after the photo column, and an instruction line about them after the required columns",
   "origin": "captured",
   "as_of": "2026-12-02",
   "setup": {

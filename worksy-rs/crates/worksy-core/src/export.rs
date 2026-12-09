@@ -1,5 +1,6 @@
-//! The attendance export (#20): the monthly report as an .xlsx, one row per employee in the
-//! scope, the day's short code coloured by status, then the nine pay columns.
+//! The exports (#20, #21). The attendance grid (#20, `Grid (internal)` since #69): the monthly
+//! report as an .xlsx, one row per employee in the scope, the day's short code coloured by
+//! status, then the nine pay columns. The default payroll layout is in `payroll.rs`.
 
 use std::collections::HashMap;
 
@@ -148,15 +149,27 @@ fn workbook(report: &MonthReport) -> Result<Vec<u8>> {
 }
 
 impl Db {
-    /// The monthly report for `month` of `year` and `scope` as a workbook, named
+    /// The monthly report for `month` of `year` and `scope` as the internal grid, named
     /// `attendance_<yyyy-mm>_<scope>.xlsx`.
-    pub fn attendance_export(&self, year: i32, month: u32, scope: &Scope) -> Result<Export> {
+    pub fn attendance_grid_export(&self, year: i32, month: u32, scope: &Scope) -> Result<Export> {
         let report = self.monthly_report(year, month, scope)?;
-        let who = self.scope_slug(scope)?;
         Ok(Export {
-            file_name: format!("attendance_{year}-{month:02}_{who}.xlsx"),
+            file_name: self.attendance_file_name(year, month, scope)?,
             xlsx: workbook(&report)?,
         })
+    }
+
+    /// `attendance_<yyyy-mm>_<scope>.xlsx`, for either layout.
+    pub(crate) fn attendance_file_name(
+        &self,
+        year: i32,
+        month: u32,
+        scope: &Scope,
+    ) -> Result<String> {
+        Ok(format!(
+            "attendance_{year}-{month:02}_{}.xlsx",
+            self.scope_slug(scope)?
+        ))
     }
 }
 
@@ -280,6 +293,10 @@ impl Db {
                         .into(),
                     e.date_of_joining.to_string().into(),
                     if e.active { "Active" } else { "Inactive" }.into(),
+                    e.employee_code.unwrap_or_default().into(),
+                    e.department.unwrap_or_default().into(),
+                    e.designation.unwrap_or_default().into(),
+                    e.project_code.unwrap_or_default().into(),
                 ]
             })
             .collect();
@@ -418,7 +435,8 @@ impl Db {
 }
 
 /// `backend/src/export/export.service.ts`'s columns and widths.
-pub const EMPLOYEE_COLUMNS: [(&str, f64); 8] = [
+/// The payroll details (#69) come after them.
+pub const EMPLOYEE_COLUMNS: [(&str, f64); 12] = [
     ("ID", 6.0),
     ("Full Name", 25.0),
     ("Email", 25.0),
@@ -427,6 +445,10 @@ pub const EMPLOYEE_COLUMNS: [(&str, f64); 8] = [
     ("Agency Number", 15.0),
     ("Date of Joining", 15.0),
     ("Status", 10.0),
+    ("Emp ID", 14.0),
+    ("Department", 18.0),
+    ("Designation", 18.0),
+    ("Project Code", 14.0),
 ];
 
 /// The old leave report's columns, with Lapsed (#24) before the balance and the comp-off

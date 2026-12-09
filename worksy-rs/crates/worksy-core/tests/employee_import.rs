@@ -96,11 +96,22 @@ fn the_repo_template_parses_unchanged_and_imports_nothing() {
     assert_eq!(counts(&db), before);
 }
 
+/// The repo template is the old app's; #69 adds the payroll details after its columns and
+/// a line about them after the required columns.
 #[test]
-fn the_written_template_matches_the_repo_template_and_parses_back() {
+fn the_written_template_is_the_repo_template_plus_the_payroll_details_and_parses_back() {
     let written = worksy_core::employee_import_template().unwrap();
-    let repo = std::fs::read(TEMPLATE).unwrap();
-    assert_eq!(sheets(&written), sheets(&repo));
+    let mut repo = sheets(&std::fs::read(TEMPLATE).unwrap());
+    repo[0].1[0].extend(["Emp ID", "Department", "Designation", "Project Code"].map(String::from));
+    repo[1].1.insert(
+        3,
+        vec![
+            "Optional: Emp ID, Department, Designation and Project Code, shown in the payroll \
+             attendance export."
+                .into(),
+        ],
+    );
+    assert_eq!(sheets(&written), repo);
     let header = &sheets(&written)[0].1[0];
     assert_eq!(header[6], "Profile Photo URL or Inserted Image (Optional)");
 
@@ -390,4 +401,73 @@ fn template_bytes_do_not_depend_on_the_clock() {
     let first = worksy_core::employee_import_template().unwrap();
     std::thread::sleep(std::time::Duration::from_millis(1100));
     assert_eq!(worksy_core::employee_import_template().unwrap(), first);
+}
+
+#[test]
+fn the_payroll_details_import_when_given_and_stay_null_when_blank() {
+    let tmp = tempfile::tempdir().unwrap();
+    let db = fixture_db(tmp.path());
+    let xlsx = book(
+        &[
+            &[
+                "Full Name",
+                "Email",
+                "Phone",
+                "Agency Name",
+                "Date of Joining",
+                "Emp ID",
+                "Department",
+                "Designation",
+                "Project Code",
+            ],
+            &[
+                "Asha Rao",
+                "asha.details@example.com",
+                "9876543210",
+                "Payroll Agency",
+                "2026-01-05",
+                "88001234",
+                " TLS ",
+                "SDE1",
+                "",
+            ],
+            &[
+                "Bina Das",
+                "bina.details@example.com",
+                "9876543211",
+                "Payroll Agency",
+                "2026-01-05",
+            ],
+        ],
+        |_| {},
+    );
+    let report = db.import_employees(&xlsx).unwrap();
+    assert_eq!(report.created(), 2, "{:?}", report.errors());
+    let by_email = |email: &str| {
+        db.all::<Employee>()
+            .unwrap()
+            .into_iter()
+            .find(|e| e.email == email)
+            .unwrap()
+    };
+    let asha = by_email("asha.details@example.com");
+    assert_eq!(
+        (
+            asha.employee_code.as_deref(),
+            asha.department.as_deref(),
+            asha.designation.as_deref(),
+            asha.project_code.as_deref()
+        ),
+        (Some("88001234"), Some("TLS"), Some("SDE1"), None)
+    );
+    let bina = by_email("bina.details@example.com");
+    assert_eq!(
+        (
+            bina.employee_code,
+            bina.department,
+            bina.designation,
+            bina.project_code
+        ),
+        (None, None, None, None)
+    );
 }

@@ -33,6 +33,12 @@ pub struct EmployeeInput {
     pub date_of_joining: String,
     /// Blank for none, a `data:image/{jpeg,png,webp};base64,` URL or an HTTPS URL.
     pub profile_photo: String,
+    /// The payroll export's details (#69), blank for none: Emp ID, department, designation
+    /// and project code.
+    pub employee_code: String,
+    pub department: String,
+    pub designation: String,
+    pub project_code: String,
 }
 
 /// A field the input fails on, with the old DTO's message.
@@ -105,6 +111,17 @@ impl EmployeeInput {
             );
         }
         errors
+    }
+
+    /// The optional details, trimmed, blank as `None`: code, department, designation, project.
+    fn details(&self) -> [Option<&str>; 4] {
+        [
+            &self.employee_code,
+            &self.department,
+            &self.designation,
+            &self.project_code,
+        ]
+        .map(|s| Some(s.trim()).filter(|s| !s.is_empty()))
     }
 
     /// Refuses with the first failing field's message.
@@ -343,16 +360,22 @@ impl Db {
         let username = self.free_username(&input.full_name)?;
         let agency_id = self.employee_agency(input)?;
         let photo = check_photo(&input.profile_photo)?;
+        let [code, department, designation, project] = input.details();
         self.conn().execute(
-            "INSERT INTO employees (full_name, email, phone, agency_id, date_of_joining, profile_photo) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            "INSERT INTO employees (full_name, email, phone, agency_id, date_of_joining, profile_photo, \
+             employee_code, department, designation, project_code) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
             params![
                 input.full_name.trim(),
                 email,
                 input.phone.trim(),
                 agency_id,
                 input.date_of_joining.trim(),
-                photo
+                photo,
+                code,
+                department,
+                designation,
+                project
             ],
         )?;
         let id = self.conn().last_insert_rowid();
@@ -376,9 +399,11 @@ impl Db {
         let photo = check_photo(&input.profile_photo)?;
         let tx = self.conn().unchecked_transaction()?;
         let agency_id = self.employee_agency(input)?;
+        let [code, department, designation, project] = input.details();
         tx.execute(
             "UPDATE employees SET full_name = ?1, email = ?2, phone = ?3, agency_id = ?4, \
-             date_of_joining = ?5, profile_photo = ?6, updated_at = datetime('now') WHERE id = ?7",
+             date_of_joining = ?5, profile_photo = ?6, employee_code = ?7, department = ?8, \
+             designation = ?9, project_code = ?10, updated_at = datetime('now') WHERE id = ?11",
             params![
                 input.full_name.trim(),
                 email,
@@ -386,6 +411,10 @@ impl Db {
                 agency_id,
                 input.date_of_joining.trim(),
                 photo,
+                code,
+                department,
+                designation,
+                project,
                 id
             ],
         )?;

@@ -18,6 +18,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0004_loss_of_pay.sql"),
     include_str!("../migrations/0005_comp_off_ledger.sql"),
     include_str!("../migrations/0006_month_carry_forward.sql"),
+    include_str!("../migrations/0007_employee_details.sql"),
 ];
 
 /// Schema version this build writes.

@@ -55,6 +55,11 @@ pub struct Page {
     pub email: TextEdit,
     pub phone: TextEdit,
     pub joined: TextEdit,
+    /// The payroll details (#69), all optional.
+    pub code: TextEdit,
+    pub department: TextEdit,
+    pub designation: TextEdit,
+    pub project: TextEdit,
     pub form_agency: Option<i64>,
     /// The photo to save: blank, a data URL or an HTTPS URL.
     pub photo: String,
@@ -120,6 +125,13 @@ impl State {
             || worksy_core::today().to_string(),
             |e| e.date_of_joining.to_string(),
         ));
+        let detail = |f: fn(&worksy_core::models::Employee) -> &Option<String>| {
+            TextEdit::new(e.and_then(|e| f(e).as_deref()).unwrap_or(""))
+        };
+        p.code = detail(|e| &e.employee_code);
+        p.department = detail(|e| &e.department);
+        p.designation = detail(|e| &e.designation);
+        p.project = detail(|e| &e.project_code);
         // A new employee goes to the filtered agency, else the first one.
         p.form_agency = e
             .map(|e| e.agency_id)
@@ -156,6 +168,10 @@ impl State {
             agency_id: p.form_agency,
             date_of_joining: p.joined.text.clone(),
             profile_photo: p.photo.clone(),
+            employee_code: p.code.text.clone(),
+            department: p.department.text.clone(),
+            designation: p.designation.text.clone(),
+            project_code: p.project.text.clone(),
             ..EmployeeInput::default()
         };
         let saved = match id {
@@ -591,6 +607,30 @@ fn form_modal(s: &State, k: &Kit, id: Option<i64>, layer: &mut Vec<El>) {
             "Date of joining (YYYY-MM-DD)",
             &p.joined,
             |s| &mut s.employees.joined,
+        ),
+        input(k, "employee-code", "Emp ID (optional)", &p.code, |s| {
+            &mut s.employees.code
+        }),
+        input(
+            k,
+            "employee-department",
+            "Department (optional)",
+            &p.department,
+            |s| &mut s.employees.department,
+        ),
+        input(
+            k,
+            "employee-designation",
+            "Designation (optional)",
+            &p.designation,
+            |s| &mut s.employees.designation,
+        ),
+        input(
+            k,
+            "employee-project",
+            "Project code (optional)",
+            &p.project,
+            |s| &mut s.employees.project,
         ),
         photo_row(s, k),
     ];
