@@ -456,6 +456,11 @@ pub const DAYS: [&str; 2] = ["-000.25", "+000.25"];
 /// A weekday's three letters, as the Day columns show them.
 pub const WEEKDAYS: [&str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 
+/// The most a [`DataTable::fit`] column takes. Its texts are short formats; one fitted to row
+/// data (phones, codes, an unchecked import row) never grows past this on a long value, which
+/// then cuts off with an ellipsis and shows whole on hover.
+const FIT_CAP: f32 = 240.0;
+
 /// `text`'s width in `font`, in points at 100% (zoom scales the window, not the points). Of
 /// text on several lines, its widest line.
 pub fn text_width(text: &str, font: TextStyle) -> f32 {
@@ -687,7 +692,7 @@ impl DataTable {
                 .iter()
                 .flat_map(|t| faces.map(|f| text_width(t, f)))
                 .fold(text_width(c.column.title(), header), f32::max);
-            table = table.column(c.column.width(fit(w)));
+            table = table.column(c.column.width(fit(w).min(FIT_CAP)));
         }
         if let Some((w, _)) = &self.actions {
             table = table.column(
