@@ -960,6 +960,7 @@ pub fn overlay(s: &State, k: &Kit, layer: &mut Vec<El>) {
                         .child(muted(k, "label", b.label)),
                 );
             }
+            let at = layer.len();
             Dialog::new("help", "Keyboard shortcuts")
                 .width(crate::widgets::dialog_width(s, 480.0))
                 .fit()
@@ -976,6 +977,7 @@ pub fn overlay(s: &State, k: &Kit, layer: &mut Vec<El>) {
                         .child(list),
                 )
                 .build(k, layer);
+            crate::widgets::dialog_motion(s, layer, at);
         }
     }
 }

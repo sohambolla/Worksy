@@ -236,6 +236,7 @@ pub fn overlay(s: &State, k: &Kit, layer: &mut Vec<El>) {
             "search-keys",
             "Enter opens the selected result. Ctrl+N / Ctrl+P move; Esc leaves the field, then j / k move.",
         ));
+    let at = layer.len();
     Dialog::new("search", "Search")
         .width(crate::widgets::dialog_width(s, 560.0))
         .fit()
@@ -243,4 +244,5 @@ pub fn overlay(s: &State, k: &Kit, layer: &mut Vec<El>) {
         .on_close(|s: &mut State| s.overlay = None)
         .child(body)
         .build(k, layer);
+    crate::widgets::dialog_motion(s, layer, at);
 }

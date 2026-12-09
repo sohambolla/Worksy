@@ -183,7 +183,9 @@ mod tests {
     /// [`assert_snapshot`] of a `size` window. Returns the runtime for more checks.
     fn assert_snapshot_at(name: &str, state: State, size: (f32, f32)) -> Runtime<State> {
         let mut rt = runtime_at(state, size);
+        // Lands the entrances (#65) on the next frame.
         rt.settle_all();
+        rt.frame(0.0);
         let tree: String = rt
             .elements()
             .iter()
@@ -1220,8 +1222,14 @@ mod tests {
     /// Presses the key `name` names in the keymap (`j`, `G`, `Esc`, `Ctrl+K`) and draws a
     /// frame 50 ms later.
     fn press(rt: &mut Runtime<State>, name: &str) {
+        rt.key(key_event(name));
+        rt.frame(0.05);
+    }
+
+    /// The key event for a key's name in `press`.
+    fn key_event(name: &str) -> rune::KeyEvent {
         use rune::{Key, KeyEvent, Mods};
-        let ev = match name {
+        match name {
             "Esc" => KeyEvent::from(Key::Escape),
             "Enter" => KeyEvent::from(Key::Enter),
             "←" => KeyEvent::from(Key::Left),
@@ -1253,9 +1261,7 @@ mod tests {
                     ..Mods::default()
                 },
             },
-        };
-        rt.key(ev);
-        rt.frame(0.05);
+        }
     }
 
     fn signed_in(dir: &std::path::Path, section: Section) -> State {
@@ -1767,7 +1773,9 @@ mod tests {
             let (w, h) = (1280.0 * scale, 800.0 * scale);
             let mut rt = runtime(s);
             press(&mut rt, "?");
+            // Past the dialog's entrance (#65).
             rt.settle_all();
+            rt.frame(0.0);
             let rect = |rt: &Runtime<State>, key: &str| rt.presented(key).unwrap().0;
             let inside =
                 |r: [f32; 4], o: [f32; 4]| r[1] >= o[1] - 0.5 && r[1] + r[3] <= o[1] + o[3] + 0.5;
@@ -1997,12 +2005,14 @@ mod tests {
             let id = read(rt, |s| s.holidays.list[i].id);
             format!("holiday-{id}")
         };
-        // The fill once its transition has run.
+        // The row's look once its motion has run: the selection's highlight (#65) over the row.
         let fill = |rt: &mut Runtime<State>, key: &str, t: f64| {
             rt.frame(t);
-            rt.elements()
-                .iter()
-                .find(|e| e.key.as_deref() == Some(key))
+            let els = rt.elements();
+            let mark = format!("/{key}/selection");
+            els.iter()
+                .find(|e| e.path.ends_with(&mark))
+                .or_else(|| els.iter().find(|e| e.key.as_deref() == Some(key)))
                 .map(|e| e.fill)
         };
 
@@ -4127,5 +4137,197 @@ mod tests {
                 assert!(in_view(&rt), "{screen}: last row out of view at {size:?}");
             }
         }
+    }
+
+    /// The actions the motion tests run (#65): sections, rows, a form, the help, a confirm,
+    /// the search and a toast.
+    const MOTION_KEYS: [&str; 20] = [
+        "J", "K", "j", "j", "G", "n", "Esc", "Esc", "e", "Esc", "Esc", "?", "Esc", "d", "d", "Esc",
+        "Ctrl+k", "Esc", "Ctrl+=", "Ctrl+0",
+    ];
+
+    /// Every element's place, fill, opacity and scale, and whether it is leaving.
+    type Pose = Vec<(String, [f32; 4], [f32; 4], f32, f32, bool)>;
+
+    fn pose(rt: &Runtime<State>) -> Pose {
+        rt.elements()
+            .iter()
+            .map(|e| {
+                let c = e.fill;
+                (
+                    e.path.clone(),
+                    e.rect,
+                    [c.r, c.g, c.b, c.a],
+                    e.opacity,
+                    e.scale,
+                    e.exiting,
+                )
+            })
+            .collect()
+    }
+
+    /// The same elements, each within half a point and 1% of the other's look.
+    fn poses_match(a: &Pose, b: &Pose) -> Result<(), String> {
+        if a.len() != b.len() {
+            return Err(format!("{} elements, then {}", a.len(), b.len()));
+        }
+        let near = |p: &[f32], q: &[f32], d: f32| p.iter().zip(q).all(|(p, q)| (p - q).abs() <= d);
+        for (x, y) in a.iter().zip(b) {
+            if x.0 != y.0
+                || !near(&x.1, &y.1, 0.5)
+                || !near(&x.2, &y.2, 0.01)
+                || !near(&[x.3, x.4], &[y.3, y.4], 0.01)
+                || x.5 != y.5
+            {
+                return Err(format!("{x:?}\nthen {y:?}"));
+            }
+        }
+        Ok(())
+    }
+
+    /// Reduce Motion (#65): after any action every element is already where it lands, and
+    /// nothing is leaving. The toast closes at once too.
+    #[test]
+    fn reduced_motion_runs_no_animation() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut rt = runtime(agencies_state(tmp.path()));
+        rt.set_system_reduced_motion(true);
+        rt.settle_all();
+        rt.frame(0.0);
+        let still = |rt: &mut Runtime<State>, what: &str| {
+            let a = pose(rt);
+            rt.frame(0.05);
+            if let Err(e) = poses_match(&a, &pose(rt)) {
+                panic!("after {what} something still moves:\n{e}");
+            }
+            assert!(a.iter().all(|e| !e.5), "after {what} something is leaving");
+        };
+        for name in MOTION_KEYS {
+            rt.key(key_event(name));
+            rt.frame(0.0);
+            still(&mut rt, name);
+        }
+        assert!(rt.find("toast").is_some());
+        rt.frame(5.0);
+        still(&mut rt, "the toast's timeout");
+        assert!(rt.find("toast").is_none());
+    }
+
+    /// Without Reduce Motion things move (#65), and 200 ms after any action everything is
+    /// where it lands, so no key waits on an animation.
+    #[test]
+    fn motion_lands_within_200_ms() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut rt = runtime(agencies_state(tmp.path()));
+        rt.settle_all();
+        rt.frame(0.0);
+        let mut moved = Vec::new();
+        for name in MOTION_KEYS {
+            rt.key(key_event(name));
+            rt.frame(0.0);
+            rt.frame(0.05);
+            let shown = |key: &str| element(&rt, key);
+            match name {
+                "J" => moved.push(shown("leave-scroll").opacity < 1.0),
+                "n" => moved.push(shown("agency-form-dialog").opacity < 1.0),
+                "Ctrl+=" => moved.push(shown("toast").opacity < 1.0),
+                "j" => {
+                    let mark = rt
+                        .elements()
+                        .into_iter()
+                        .find(|e| e.key.as_deref() == Some("selection"))
+                        .expect("the selected row's highlight");
+                    moved.push(mark.rect[1] < mark.target[1]);
+                }
+                _ => {}
+            }
+            rt.frame(theme::motion::MAX - 0.05);
+            let a = pose(&rt);
+            rt.settle_all();
+            rt.frame(0.0);
+            if let Err(e) = poses_match(&a, &pose(&rt)) {
+                panic!("{name} still moves at 200 ms:\n{e}");
+            }
+        }
+        assert_eq!(
+            moved, [true; 5],
+            "the page, the row twice, the form and the toast move"
+        );
+        // The toast fades out when it times out, and is gone by 200 ms.
+        while read(&mut rt, |s| s.toast.is_some()) {
+            rt.frame(0.01);
+        }
+        let toast = |rt: &Runtime<State>| {
+            rt.elements()
+                .into_iter()
+                .find(|e| e.key.as_deref() == Some("toast"))
+        };
+        assert!(toast(&rt).is_some_and(|e| e.exiting && e.opacity > 0.0));
+        rt.frame(theme::motion::MAX);
+        assert!(toast(&rt).is_none());
+    }
+
+    /// Holding j moves the selection, and its sliding highlight (#65), without falling behind.
+    #[test]
+    fn held_j_keeps_up() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut rt = runtime(holiday_state(tmp.path()));
+        let start = std::time::Instant::now();
+        for _ in 0..24 {
+            press(&mut rt, "j");
+        }
+        let per_key = start.elapsed() / 24;
+        assert_eq!(read(&mut rt, |s| s.holidays.cursor.row), 24);
+        eprintln!("j: {per_key:?} per key");
+        assert!(
+            per_key < std::time::Duration::from_millis(250),
+            "{per_key:?} per key"
+        );
+    }
+
+    /// Renders the main transitions (#65) as PNG frames at 60 fps into `$FRAMES`, for a GIF:
+    /// `ffmpeg -framerate 60 -i $FRAMES/%04d.png motion.gif`.
+    #[test]
+    #[ignore = "needs a GPU; writes PNGs"]
+    fn motion_frames() {
+        use rune::render::{Gpu, OFFSCREEN_FORMAT, Offscreen, Renderer, write_png};
+        let out = PathBuf::from(std::env::var_os("FRAMES").expect("FRAMES=<folder>"));
+        std::fs::create_dir_all(&out).unwrap();
+        let tmp = tempfile::tempdir().unwrap();
+        let mut rt = runtime(agencies_state(tmp.path()));
+        rt.settle_all();
+        let gpu = Gpu::headless();
+        let mut renderer = Renderer::new(&gpu.device, OFFSCREEN_FORMAT);
+        let (w, h) = ui::WINDOW;
+        let target = Offscreen::new(&gpu.device, w as u32, h as u32);
+        let mut n = 0;
+        let mut film = |rt: &mut Runtime<State>, seconds: f64| {
+            for _ in 0..(seconds * 60.0) as usize {
+                rt.frame(1.0 / 60.0);
+                renderer.render_runtime_to_offscreen(&gpu.device, &gpu.queue, &target, rt);
+                let file = out.join(format!("{n:04}.png"));
+                write_png(&file, w as u32, h as u32, &target.read(&gpu.device)).unwrap();
+                n += 1;
+            }
+        };
+        film(&mut rt, 0.4);
+        for (key, hold) in [
+            ("j", 0.25),
+            ("j", 0.25),
+            ("j", 0.25),
+            ("k", 0.4),
+            ("J", 0.5),
+            ("K", 0.5),
+            ("e", 0.6),
+            ("Esc", 0.15),
+            ("Esc", 0.5),
+            ("Ctrl+=", 0.6),
+            ("Ctrl+0", 0.6),
+        ] {
+            rt.key(key_event(key));
+            film(&mut rt, hold);
+        }
+        rt.frame(3.8);
+        film(&mut rt, 0.6);
     }
 }

@@ -6,14 +6,14 @@ use std::borrow::Cow;
 use std::rc::Rc;
 
 use chrono::{Datelike, NaiveDate};
-use rune::{Align, El, ScrollSpec, TextEdit, Tx, col, el, row, text};
+use rune::{Align, Anim, El, ScrollSpec, Sequence, TextEdit, Transition, Tx, col, el, row, text};
 use rune_kit::{
     Button, ButtonVariant, Cell, ControlSize, Dialog, Kit, Placement, Popover, SegmentedControl,
     Table, TableColumn, TableState, TableStyle, TextInput, Toast as KitToast, ToastRegion,
 };
 use worksy_core::models::Date;
 
-use crate::theme::{HEADER_RULE, LINE, NONE, PANEL_RADIUS, Tone, tokens};
+use crate::theme::{HEADER_RULE, LINE, NONE, PANEL_RADIUS, Tone, motion, tokens};
 use crate::ui::{Action, State};
 
 /// Seconds a toast stays up.
@@ -57,6 +57,8 @@ pub fn poll_toast(toast: &mut Option<Toast>, now: f64, tx: &mut Tx) -> bool {
         }
         Some(until) if now >= until => {
             *toast = None;
+            // A timer's commit lands at once; this one fades the toast out (#65).
+            tx.animated();
             true
         }
         Some(_) => false,
@@ -70,7 +72,13 @@ pub fn toast(s: &State, k: &Kit, layer: &mut Vec<El>) {
         .description(t.text.clone())
         .on_close(|s: &mut State| s.toast = None)
         .build(k);
-    layer.push(ToastRegion::new().toast(built).build(k));
+    // The region comes and goes with its one toast, so it carries the motion.
+    layer.push(overlay(
+        s,
+        ToastRegion::new().toast(built).build(k),
+        motion::slide_in(),
+        Transition::offset(0.0, 8.0).combined(Transition::opacity()),
+    ));
 }
 
 /// A question before a destructive action. Confirming runs `action`.
@@ -85,6 +93,7 @@ pub struct Confirm {
 
 pub fn confirm(s: &State, k: &Kit, layer: &mut Vec<El>) {
     let Some(c) = &s.confirm else { return };
+    let at = layer.len();
     let action = c.action.clone();
     let buttons = row()
         .key("confirm-actions")
@@ -119,6 +128,57 @@ pub fn confirm(s: &State, k: &Kit, layer: &mut Vec<El>) {
         .on_close(|s: &mut State| s.confirm = None)
         .child(buttons)
         .build(k, layer);
+    dialog_motion(s, layer, at);
+}
+
+/// The spring for layout and colour changes: none under Reduce Motion (#65).
+pub fn spring(s: &State) -> rune::Spring {
+    if s.reduced_motion.get() {
+        rune::Spring::NONE
+    } else {
+        motion::MOVE
+    }
+}
+
+/// `el` playing `entrance` as it mounts (#65). Under Reduce Motion it is there at once.
+pub fn entrance(s: &State, el: El, entrance: Sequence) -> El {
+    if s.reduced_motion.get() {
+        el
+    } else {
+        el.sequence(entrance)
+    }
+}
+
+/// An overlay that plays `entrance` as it opens and leaves through `exit` (#65). What it holds
+/// mounts with it, whole. Under Reduce Motion it comes and goes at once.
+pub fn overlay(s: &State, el: El, entrance: Sequence, exit: Transition) -> El {
+    if s.reduced_motion.get() {
+        return el;
+    }
+    el.sequence(entrance)
+        .animated_changes()
+        .instant_entrances()
+        .transition(exit)
+        .transition_motion(Anim::INSTANT, motion::exit())
+}
+
+/// Motion for the dialog a rune-kit `Dialog` pushed onto `layer` from index `at` (its scrim,
+/// then its centred panel): the backdrop fades in and the panel springs up; both fade out on
+/// close.
+pub fn dialog_motion(s: &State, layer: &mut [El], at: usize) {
+    if let Some(e) = layer.get_mut(at) {
+        let scrim = std::mem::replace(e, el());
+        *e = overlay(s, scrim, motion::fade(), Transition::opacity());
+    }
+    if let Some(e) = layer.get_mut(at + 1) {
+        let panel = std::mem::replace(e, el());
+        *e = overlay(
+            s,
+            panel,
+            motion::pop(),
+            Transition::scale(0.97).combined(Transition::opacity()),
+        );
+    }
 }
 
 /// What a [`FormModal`]'s Save runs.
@@ -286,6 +346,7 @@ impl FormModal {
         if let Some(e) = layer.get_mut(scrim) {
             *e = std::mem::replace(e, el()).backdrop_blur(BACKDROP_BLUR);
         }
+        dialog_motion(s, layer, scrim);
         layer.extend(self.popups);
     }
 }
@@ -630,6 +691,7 @@ impl DataTable {
         let kit = Rc::new(k.clone());
         let (cells, actions) = (self.cells, self.actions.map(|(_, f)| f));
         let (bg, stripe, divider, pick) = (t.row, t.stripe, t.divider, t.selected);
+        let slide = format!("{}-selection", self.key);
         let table = table
             .cell(move |s: &State, i, col| match (&actions, col) {
                 (Some(f), "actions") => Cell::el(
@@ -643,14 +705,26 @@ impl DataTable {
                     .as_ref()
                     .map_or_else(|| Cell::text(""), |f| f(s, i, col)),
             })
-            .row(move |_: &State, i, r| {
-                let r = r.fill(if selected == Some(i) {
-                    pick
-                } else if i % 2 == 1 {
-                    stripe
-                } else {
-                    bg
-                });
+            .row(move |s: &State, i, r| {
+                let mut r = r.fill(if i % 2 == 1 { stripe } else { bg });
+                if selected == Some(i) {
+                    // One highlight that slides from row to row as the selection moves (#65),
+                    // under the cells.
+                    let mut mark = el()
+                        .key("selection")
+                        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+                        .fill(pick)
+                        .paint_order(-1)
+                        .a11y_hidden();
+                    if !s.reduced_motion.get() {
+                        mark = mark
+                            .matched(slide.clone())
+                            .matched_in_place()
+                            .matched_motion(motion::slide())
+                            .animated_changes();
+                    }
+                    r = r.child(mark);
+                }
                 if i + 1 == len {
                     return r;
                 }

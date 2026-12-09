@@ -542,6 +542,7 @@ pub fn dialog(s: &State, k: &Kit, layer: &mut Vec<El>) {
             .build(k)
             .key("export-confirm"),
         );
+    let at = layer.len();
     Dialog::new("export", title)
         .description(description)
         .width(crate::widgets::dialog_width(s, 640.0))
@@ -551,6 +552,7 @@ pub fn dialog(s: &State, k: &Kit, layer: &mut Vec<El>) {
         .on_close(|s: &mut State| s.close_export())
         .child(body.child(buttons))
         .build(k, layer);
+    crate::widgets::dialog_motion(s, layer, at);
 }
 
 /// The Exports page (#55): one row per export. Attendance and leave ask for their month or
@@ -744,6 +746,7 @@ pub fn period_dialog(s: &State, k: &Kit, layer: &mut Vec<El>) {
                         .key("period-confirm"),
                 ),
         );
+    let at = layer.len();
     Dialog::new("export-period", what.text().0)
         .description(format!("Pick the {unit} to export, then who."))
         .width(crate::widgets::dialog_width(s, 480.0))
@@ -753,4 +756,5 @@ pub fn period_dialog(s: &State, k: &Kit, layer: &mut Vec<El>) {
         .on_close(|s: &mut State| s.exports.ask = None)
         .child(body)
         .build(k, layer);
+    crate::widgets::dialog_motion(s, layer, at);
 }
