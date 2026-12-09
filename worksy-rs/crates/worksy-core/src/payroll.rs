@@ -217,12 +217,13 @@ pub fn sheet_names<'a>(names: impl IntoIterator<Item = &'a str>) -> Vec<String> 
                 .chars()
                 .filter(|c| !"[]:*?/\\".contains(*c) && !c.is_control())
                 .collect();
-            let clean = clean.trim().trim_matches('\'').trim();
+            let edge = |c: char| c == '\'' || c.is_whitespace();
+            let clean = clean.trim_matches(edge);
             let base = if clean.is_empty() { "Employee" } else { clean };
             let fit = |suffix: &str| -> String {
-                let room = 31 - suffix.chars().count();
+                let room = 31usize.saturating_sub(suffix.chars().count());
                 let head: String = base.chars().take(room).collect();
-                format!("{}{suffix}", head.trim_end().trim_end_matches('\''))
+                format!("{}{suffix}", head.trim_end_matches(edge))
             };
             let mut n = 1;
             let mut name = fit("");
@@ -449,6 +450,8 @@ mod tests {
             long,
             long,
             "'Quoted'",
+            "' 'Nested' '",
+            "x ' ",
             "Summary",
             "[]",
         ]);
@@ -461,6 +464,8 @@ mod tests {
                 "A Very Long Employee Name That ",
                 "A Very Long Employee Name T (2)",
                 "Quoted",
+                "Nested",
+                "x",
                 "Summary (2)",
                 "Employee",
             ]

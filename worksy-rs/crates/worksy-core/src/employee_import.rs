@@ -580,6 +580,8 @@ fn parse(bytes: &[u8]) -> Result<Vec<Parsed>> {
             Some("Date of Joining is invalid or missing.".into())
         } else if !id_text.is_empty() && input.agency_id.is_none() {
             Some("Agency ID must be a positive whole number.".into())
+        } else if let Some((_, message)) = input.detail_too_long() {
+            Some(format!("{message}."))
         } else {
             seen_emails.insert(input.email.clone());
             None

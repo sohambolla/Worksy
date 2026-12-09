@@ -448,4 +448,17 @@ fn the_payroll_details_are_saved_trimmed_and_cleared_when_blank() {
         details(&e),
         (some("88001234"), some("Ops"), some("SDE1"), None)
     );
+
+    // A detail past the cap is refused before anything is written.
+    with.designation = "x".repeat(worksy_core::DETAIL_MAX_CHARS + 1);
+    assert_eq!(
+        refusal(db.update_employee(e.id, &with)),
+        format!(
+            "Designation must be at most {} characters",
+            worksy_core::DETAIL_MAX_CHARS
+        )
+    );
+    let stored = db.all::<worksy_core::models::Employee>().unwrap();
+    let stored = stored.iter().find(|x| x.id == e.id).unwrap();
+    assert_eq!(stored.designation.as_deref(), Some("SDE1"));
 }

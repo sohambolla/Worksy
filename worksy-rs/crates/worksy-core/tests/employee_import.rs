@@ -438,11 +438,23 @@ fn the_payroll_details_import_when_given_and_stay_null_when_blank() {
                 "Payroll Agency",
                 "2026-01-05",
             ],
+            &[
+                "Long Code",
+                "long.code@example.com",
+                "9876543212",
+                "Payroll Agency",
+                "2026-01-05",
+                &"8".repeat(101),
+            ],
         ],
         |_| {},
     );
     let report = db.import_employees(&xlsx).unwrap();
     assert_eq!(report.created(), 2, "{:?}", report.errors());
+    assert_eq!(
+        report.errors(),
+        [(4, "Emp ID must be at most 100 characters.")]
+    );
     let by_email = |email: &str| {
         db.all::<Employee>()
             .unwrap()

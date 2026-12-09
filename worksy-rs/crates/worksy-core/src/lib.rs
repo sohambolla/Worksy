@@ -32,8 +32,8 @@ pub use db::{
     start, start_empty,
 };
 pub use employee::{
-    CreatedEmployee, EmployeeInput, FieldError, ListedEmployee, PHOTO_MAX_BYTES, check_photo,
-    photo_bytes, photo_from_file,
+    CreatedEmployee, DETAIL_MAX_CHARS, EmployeeInput, FieldError, ListedEmployee, PHOTO_MAX_BYTES,
+    check_photo, photo_bytes, photo_from_file,
 };
 pub use employee_import::{ImportReport, ImportRow, employee_import_template};
 pub use export::{

@@ -18,6 +18,9 @@ const PHOTO_MAX_CHARS: usize = 140_000;
 const PHOTO_TOO_BIG: &str = "Profile images must be smaller than 100 KB.";
 const PHOTO_KIND: &str = "Profile photos must be JPEG, PNG or WebP images.";
 
+/// Longest Emp ID, department, designation or project code (#69), in characters.
+pub const DETAIL_MAX_CHARS: usize = 100;
+
 /// What the employee form (and the old create/update DTOs) carry.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct EmployeeInput {
@@ -110,7 +113,33 @@ impl EmployeeInput {
                 "date_of_joining must be a real date written YYYY-MM-DD",
             );
         }
+        if let Some((field, message)) = self.detail_too_long() {
+            fail(field, &message);
+        }
         errors
+    }
+
+    /// The optional details' fields, labels and values.
+    pub(crate) fn detail_fields(&self) -> [(&'static str, &'static str, &str); 4] {
+        [
+            ("employee_code", "Emp ID", &self.employee_code),
+            ("department", "Department", &self.department),
+            ("designation", "Designation", &self.designation),
+            ("project_code", "Project Code", &self.project_code),
+        ]
+    }
+
+    /// The first optional detail over [`DETAIL_MAX_CHARS`]: its field and message.
+    pub(crate) fn detail_too_long(&self) -> Option<(&'static str, String)> {
+        self.detail_fields()
+            .into_iter()
+            .find(|(_, _, v)| v.trim().chars().count() > DETAIL_MAX_CHARS)
+            .map(|(field, label, _)| {
+                (
+                    field,
+                    format!("{label} must be at most {DETAIL_MAX_CHARS} characters"),
+                )
+            })
     }
 
     /// The optional details, trimmed, blank as `None`: code, department, designation, project.
