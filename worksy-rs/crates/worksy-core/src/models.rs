@@ -1,6 +1,6 @@
 //! Rows of the 9 baseline tables, `holidays` (migration 2), `attendance_type` (migration 3),
 //! `loss_of_pay` (migration 4), `ledger_kind` (migration 5), the month carry-forward rules
-//! (migration 6) and the employee details (migration 7),
+//! (migration 6), the employee details (migration 7) and the last sign-in (migration 8),
 //! typed so that reading a row and writing it back stores exactly what TypeORM stored (see
 //! `oracle/README.md`, TypeORM sqlite storage formats).
 
@@ -211,6 +211,7 @@ table!(User = "users" {
     active: bool,
     created_at: DateTime,
     updated_at: DateTime,
+    last_login_at: Option<DateTime>,
 });
 
 table!(Agency = "agencies" {
