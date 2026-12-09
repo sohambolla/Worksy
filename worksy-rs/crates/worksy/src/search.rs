@@ -16,6 +16,8 @@ pub enum Jump {
     Screen(Section),
     Employee(i64),
     Agency(i64),
+    /// Today's attendance day view.
+    Today,
     /// Today's attendance form for the employee.
     Mark(i64),
     /// The flag's review form.
@@ -141,6 +143,12 @@ impl State {
                 if p.cursor.select(&p.agencies, |a| a.id == id) {
                     tx.scroll_into_view_in("agency-table", format!("agency-{id}"));
                 }
+            }
+            Jump::Today => {
+                self.attendance.date = self.db().today();
+                self.attendance.query.clear();
+                self.attendance.cursor = Cursor::default();
+                self.go(Section::Attendance);
             }
             Jump::Mark(id) => {
                 self.attendance.date = self.db().today();

@@ -12,6 +12,7 @@ use worksy_core::models::AttendanceStatus;
 use worksy_core::models::FlagStatus;
 
 use crate::export::What;
+use crate::search::Jump;
 use crate::ui::{Import, Route, Section, State, muted};
 
 /// Seconds the first key of a sequence (the `g` of `gg`) waits for the next one.
@@ -99,6 +100,8 @@ pub enum Cmd {
     NextFormat,
     /// Move to the next panel of a page with several lists.
     NextPanel,
+    /// Go to a screen, as a dashboard tile or button does (#56).
+    Go(Jump),
     ZoomIn,
     ZoomOut,
     ZoomReset,
@@ -515,11 +518,55 @@ const COMP_OFFS: &[Binding] = &[
     ),
 ];
 
-/// The dashboard: j/k in the focused panel, `f` to the next panel, Enter to deal with the row.
+/// The dashboard: j/k in the focused panel, `f` to the next panel, Enter to deal with the row;
+/// a key for each header button, tile and card (#56).
 const DASHBOARD: &[Binding] = &[
     bind(&["Enter"], "Open the selected row's screen", List, Open),
     bind(&["e"], "Open the selected row's screen", List, Open),
     bind(&["f"], "Next panel", Screen, NextPanel),
+    bind(&["m"], "Mark today's attendance", Screen, Go(Jump::Today)),
+    bind(
+        &["c"],
+        "Holidays & weekly offs",
+        Screen,
+        Go(Jump::Screen(Section::Calendar)),
+    ),
+    bind(
+        &["1"],
+        "Employees (total employees)",
+        Screen,
+        Go(Jump::Screen(Section::Employees)),
+    ),
+    bind(
+        &["2"],
+        "Agencies (active agencies)",
+        Screen,
+        Go(Jump::Screen(Section::Agencies)),
+    ),
+    bind(
+        &["3"],
+        "Today's attendance (attendance %)",
+        Screen,
+        Go(Jump::Today),
+    ),
+    bind(
+        &["4"],
+        "Flags (open flags)",
+        Screen,
+        Go(Jump::Screen(Section::Flags)),
+    ),
+    bind(
+        &["l"],
+        "Leave balances",
+        Screen,
+        Go(Jump::Screen(Section::Leave)),
+    ),
+    bind(
+        &["x"],
+        "Exports",
+        Screen,
+        Go(Jump::Screen(Section::Exports)),
+    ),
 ];
 
 /// The current screen's own keys, past the global ones.

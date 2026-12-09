@@ -3664,6 +3664,110 @@ mod tests {
         assert_snapshot("dashboard", s);
     }
 
+    /// The fixture's dashboard with today pinned to `date`.
+    fn dashboard_on(dir: &std::path::Path, date: &str) -> State {
+        let mut s = agencies_state(dir);
+        s.db().set_today(Some(date.parse().unwrap()));
+        s.go(Section::Dashboard);
+        s
+    }
+
+    /// #56: nothing marked yet (a Thursday), everyone marked, and a Sunday. The partly marked
+    /// day is [`dashboard_snapshot`].
+    #[test]
+    fn dashboard_day_snapshots() {
+        for (name, date) in [
+            ("dashboard_nothing_marked", "2026-12-03"),
+            ("dashboard_fully_marked", "2026-12-01"),
+            ("dashboard_weekly_off", "2026-12-06"),
+        ] {
+            let tmp = tempfile::tempdir().unwrap();
+            let s = dashboard_on(tmp.path(), date);
+            let d = s.dashboard.data.clone().unwrap();
+            let rt = assert_snapshot_at(name, s, ui::WINDOW);
+            let text = |key: &str| {
+                rt.elements()
+                    .iter()
+                    .find(|e| e.path.ends_with(key) && e.role == "text")
+                    .and_then(|e| e.text.clone())
+            };
+            match date {
+                "2026-12-03" => {
+                    assert!(d.by_status.is_empty());
+                    assert_eq!(
+                        text("overview-note").as_deref(),
+                        Some("19 employees not marked yet")
+                    );
+                    assert!(rt.find("mark-now").is_some());
+                    assert!(rt.find("status-bar").is_none(), "nothing to break down");
+                    assert_eq!(d.attendance_percent(), Some(0.0));
+                }
+                "2026-12-01" => {
+                    assert!(d.unmarked.is_empty());
+                    assert!(rt.find("mark-now").is_none());
+                    assert!(rt.find("status-bar").is_some());
+                    // Every group is in the legend, empty ones too.
+                    assert!(rt.find("legend-Holiday").is_some());
+                }
+                _ => {
+                    assert_eq!(
+                        text("overview-note").as_deref(),
+                        Some("Today is a weekly off.")
+                    );
+                    assert_eq!(d.attendance_percent(), None);
+                    assert!(rt.find("mark-now").is_none());
+                }
+            }
+        }
+    }
+
+    /// #56: every header button, tile and card goes to its screen by key and by click; the
+    /// attendance ones to today's day view.
+    #[test]
+    fn dashboard_tiles_and_buttons_by_keyboard() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut rt = runtime(dashboard_state(tmp.path()));
+        let today: worksy_core::models::Date = "2026-12-02".parse().unwrap();
+        let mut t = 0.1;
+        let mut check = |rt: &mut Runtime<State>, what: &str, want: Section| {
+            rt.update(|s, _| {
+                assert_eq!(s.route, Route::Shell(want), "{what}");
+                if want == Section::Attendance {
+                    assert_eq!(s.attendance.date, today, "{what}");
+                    assert_eq!(s.attendance.form, None, "{what}");
+                }
+                // Back for the next one, the day view on another date.
+                s.attendance.date = "2026-11-11".parse().unwrap();
+                s.go(Section::Dashboard);
+            });
+            t += 0.1;
+            rt.frame(t);
+        };
+        let to = [
+            ("m", "mark-attendance", Section::Attendance),
+            ("c", "open-calendar", Section::Calendar),
+            ("1", "tile-employees", Section::Employees),
+            ("2", "tile-agencies", Section::Agencies),
+            ("3", "tile-attendance", Section::Attendance),
+            ("4", "tile-flags", Section::Flags),
+            ("l", "card-leave", Section::Leave),
+            ("x", "card-exports", Section::Exports),
+        ];
+        for (key, _, want) in to {
+            press(&mut rt, key);
+            check(&mut rt, key, want);
+        }
+        for (_, el, want) in to
+            .into_iter()
+            .chain([("", "mark-now", Section::Attendance)])
+        {
+            rt.update(|_, tx| tx.scroll_into_view_in("dashboard-scroll", el));
+            rt.settle_all();
+            click(&mut rt, el, 0.1);
+            check(&mut rt, el, want);
+        }
+    }
+
     #[test]
     fn search_overlay_snapshot() {
         let tmp = tempfile::tempdir().unwrap();
