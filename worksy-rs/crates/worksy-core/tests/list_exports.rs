@@ -80,7 +80,11 @@ fn employee_export_has_the_old_columns_per_scope() {
     // An inactive employee is in the master data, as the old export had it.
     let gone = db.employees("", None).unwrap().pop().unwrap().employee;
     db.conn()
-        .execute("UPDATE employees SET active = 0 WHERE id = ?1", [gone.id])
+        .execute(
+            "UPDATE employees SET active = 0, employee_code = '88001234', department = 'TLS', \
+             designation = 'SDE1' WHERE id = ?1",
+            [gone.id],
+        )
         .unwrap();
 
     let e = db.employee_export(&Scope::All).unwrap();
@@ -98,6 +102,14 @@ fn employee_export_has_the_old_columns_per_scope() {
     assert_eq!(row[3], gone.phone);
     assert_eq!(row[6], gone.date_of_joining.to_string());
     assert_eq!(row[7], "Inactive");
+    // The payroll details (#69), blank when not set.
+    assert_eq!(row[8..12], ["88001234", "TLS", "SDE1", ""]);
+    assert!(
+        rows[1..]
+            .iter()
+            .filter(|r| r[0] != gone.id.to_string())
+            .all(|r| r[8..12] == ["", "", "", ""])
+    );
     let agency = db
         .all::<worksy_core::models::Agency>()
         .unwrap()

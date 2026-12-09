@@ -17,8 +17,9 @@ use rust_xlsxwriter::{Color, DocProperties, ExcelDateTime, Format, Workbook, Xls
 use crate::db::{Db, Error, Result};
 use crate::employee::{EmployeeInput, PHOTO_MAX_BYTES, password_hash};
 
-/// The template's Employees columns and their widths.
-const COLUMNS: [(&str, f64); 7] = [
+/// The template's Employees columns and their widths. The payroll details (#69) come last, so
+/// the old columns keep their places.
+const COLUMNS: [(&str, f64); 11] = [
     ("Full Name", 28.0),
     ("Email", 32.0),
     ("Phone", 18.0),
@@ -26,12 +27,17 @@ const COLUMNS: [(&str, f64); 7] = [
     ("Agency Number", 18.0),
     ("Date of Joining", 20.0),
     ("Profile Photo URL or Inserted Image (Optional)", 48.0),
+    ("Emp ID", 16.0),
+    ("Department", 18.0),
+    ("Designation", 18.0),
+    ("Project Code", 16.0),
 ];
 
-const INSTRUCTIONS: [&str; 9] = [
+const INSTRUCTIONS: [&str; 10] = [
     "Employee import instructions",
     "Complete one employee per row on the Employees sheet. Keep the header row unchanged.",
     "Required: Full Name, Email, Phone, Agency Name, Date of Joining.",
+    "Optional: Emp ID, Department, Designation and Project Code, shown in the payroll attendance export.",
     "Phone must contain exactly 10 digits. It will also be the employee temporary password.",
     "Use an existing agency name or enter a new one; a new agency will be created automatically.",
     "Date of Joining accepts Excel dates, YYYY-MM-DD, or DD/MM/YYYY.",
@@ -41,7 +47,7 @@ const INSTRUCTIONS: [&str; 9] = [
 ];
 
 /// The header names each field goes by, after [`header_key`].
-const ALIASES: [(&str, &[&str]); 8] = [
+const ALIASES: [(&str, &[&str]); 12] = [
     (
         "full_name",
         &["fullname", "employeename", "empname", "name"],
@@ -79,6 +85,13 @@ const ALIASES: [(&str, &[&str]); 8] = [
             "profilephoto",
         ],
     ),
+    (
+        "employee_code",
+        &["empid", "employeecode", "empcode", "employeeid"],
+    ),
+    ("department", &["department", "dept"]),
+    ("designation", &["designation"]),
+    ("project_code", &["projectcode", "project"]),
 ];
 
 /// One non-blank workbook row: what was read from it and what happened to it.
@@ -524,6 +537,10 @@ fn parse(bytes: &[u8]) -> Result<Vec<Parsed>> {
             } else {
                 photo_text.clone()
             },
+            employee_code: text("employee_code"),
+            department: text("department"),
+            designation: text("designation"),
+            project_code: text("project_code"),
         };
         let id_text = text("agency_id");
         let blank = [
@@ -534,6 +551,10 @@ fn parse(bytes: &[u8]) -> Result<Vec<Parsed>> {
             &id_text,
             &input.date_of_joining,
             &input.profile_photo,
+            &input.employee_code,
+            &input.department,
+            &input.designation,
+            &input.project_code,
         ]
         .iter()
         .all(|s| s.is_empty())
@@ -559,6 +580,8 @@ fn parse(bytes: &[u8]) -> Result<Vec<Parsed>> {
             Some("Date of Joining is invalid or missing.".into())
         } else if !id_text.is_empty() && input.agency_id.is_none() {
             Some("Agency ID must be a positive whole number.".into())
+        } else if let Some((_, message)) = input.detail_too_long() {
+            Some(format!("{message}."))
         } else {
             seen_emails.insert(input.email.clone());
             None

@@ -763,6 +763,51 @@ mod tests {
         assert_snapshot("employee_edit", s);
     }
 
+    /// Enter opens the selected employee; the payroll details (#69) are typed into their
+    /// fields, Enter saves them, and the form shows them again when reopened.
+    #[test]
+    fn employee_details_by_keyboard() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut rt = runtime(employees_state(tmp.path()));
+        press(&mut rt, "Enter");
+        let id = read(&mut rt, |s| s.employees.form.flatten()).expect("Enter edits");
+        for (field, keys) in [
+            ("employee-code", "88"),
+            ("employee-department", "TLS"),
+            ("employee-designation", "SDE"),
+        ] {
+            rt.update(|_, tx| tx.focus(field, true));
+            rt.frame(0.05);
+            for k in keys.chars() {
+                press(&mut rt, &k.to_string());
+            }
+        }
+        press(&mut rt, "Enter");
+        rt.update(|s, _| {
+            assert_eq!(s.form_error, None);
+            assert_eq!(s.employees.form, None, "saved");
+            let e = s.db().all::<worksy_core::models::Employee>().unwrap();
+            let e = e.iter().find(|e| e.id == id).unwrap();
+            assert_eq!(
+                (
+                    e.employee_code.as_deref(),
+                    e.department.as_deref(),
+                    e.designation.as_deref(),
+                    e.project_code.as_deref()
+                ),
+                (Some("88"), Some("TLS"), Some("SDE"), None)
+            );
+        });
+        press(&mut rt, "Enter");
+        assert_eq!(
+            read(&mut rt, |s| (
+                s.employees.code.text.clone(),
+                s.employees.project.text.clone()
+            )),
+            ("88".to_string(), String::new())
+        );
+    }
+
     #[test]
     fn new_employee_form_snapshot() {
         let tmp = tempfile::tempdir().unwrap();
@@ -3439,8 +3484,36 @@ mod tests {
         assert_eq!(read(&mut rt, |s| s.export.what), None, "saving closes it");
         assert!(toast_text(&mut rt).unwrap().starts_with("Exported to"));
 
-        // Esc cancels.
+        // f switches to the internal grid (#69): one sheet, one row per employee.
         press(&mut rt, "x");
+        assert_eq!(
+            read(&mut rt, |s| s.export.layout),
+            export::Layout::Payroll,
+            "payroll is the default"
+        );
+        press(&mut rt, "f");
+        assert_eq!(read(&mut rt, |s| s.export.layout), export::Layout::Grid);
+        press(&mut rt, "y");
+        let grid = tmp.path().join("grid.xlsx");
+        rt.resolve_file_dialog(Some(grid.clone())).unwrap();
+        rt.frame(0.2);
+        {
+            use calamine::Reader;
+            let xlsx = std::fs::read(&grid).unwrap();
+            let wb = calamine::Xlsx::new(std::io::Cursor::new(xlsx)).unwrap();
+            assert_eq!(wb.sheet_names(), ["Attendance 2026-11"]);
+        }
+        // The next export starts on payroll again; f only changes attendance.
+        press(&mut rt, "x");
+        assert_eq!(read(&mut rt, |s| s.export.layout), export::Layout::Payroll);
+        press(&mut rt, "Esc");
+        rt.update(|s, _| s.open_export(export::What::Employees));
+        rt.frame(0.3);
+        press(&mut rt, "f");
+        assert_eq!(read(&mut rt, |s| s.export.layout), export::Layout::Payroll);
+        assert!(rt.find("export-layout").is_none());
+
+        // Esc cancels.
         press(&mut rt, "Esc");
         assert_eq!(read(&mut rt, |s| s.export.what), None);
     }

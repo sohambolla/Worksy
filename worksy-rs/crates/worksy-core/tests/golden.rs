@@ -355,6 +355,7 @@ fn employee_input(v: &Value) -> worksy_core::EmployeeInput {
         agency_number: s("agency_number"),
         date_of_joining: s("date_of_joining"),
         profile_photo: s("profile_photo"),
+        ..Default::default()
     }
 }
 
@@ -485,7 +486,25 @@ fn workbook_json(xlsx: &[u8]) -> Value {
     serde_json::json!({ "sheets": sheets })
 }
 
-/// `employee/01`-`10` replayed through the facade. None is superseded.
+/// The old template as #69 extends it: the four payroll details after the old header, and
+/// a line about them after the required columns.
+fn template_since_69(old: &Value) -> Value {
+    let mut new = old.clone();
+    let sheets = new["sheets"].as_array_mut().unwrap();
+    let header = sheets[0]["rows"][0].as_array_mut().unwrap();
+    header.extend(["Emp ID", "Department", "Designation", "Project Code"].map(Value::from));
+    let lines = sheets[1]["rows"].as_array_mut().unwrap();
+    lines.insert(
+        3,
+        serde_json::json!([
+            "Optional: Emp ID, Department, Designation and Project Code, shown in the payroll attendance export."
+        ]),
+    );
+    new
+}
+
+/// `employee/01`-`10` replayed through the facade. `07` is superseded by #69: the template
+/// gains the payroll details, checked as the old template plus them.
 #[test]
 fn employee_cases() {
     let tmp = tempfile::tempdir().unwrap();
@@ -496,7 +515,8 @@ fn employee_cases() {
     assert_eq!(cases.len(), 10);
     let mut replayed = 0;
     for (_, case) in cases {
-        assert!(case.superseded_by.is_none(), "{}", case.name);
+        let since_69 = case.superseded_by.as_deref() == Some("#69");
+        assert!(case.superseded_by.is_none() || since_69, "{}", case.name);
         let db = setup_db(
             &case.setup,
             &tmp.path().join(format!("{}.sqlite", case.name)),
@@ -533,6 +553,9 @@ fn employee_cases() {
                 other => panic!("{}: unexpected call {other}", case.name),
             };
             match &step.expect {
+                Expect::Result(want) if since_69 => {
+                    assert_eq!(got, Ok(template_since_69(want)), "{}", case.name)
+                }
                 Expect::Result(want) => assert_eq!(got.as_ref(), Ok(want), "{}", case.name),
                 Expect::Error(want) => assert_eq!(got.as_ref(), Err(want), "{}", case.name),
             }

@@ -291,6 +291,8 @@ const CASES: Case[] = [
     area: 'employee', name: '07-import-template-has-photo-column-and-instructions',
     source: `${SPEC.emp} › EmployeeService employee import photos includes profile-photo instructions in the downloadable employee template`,
     description: 'The employee import template has an Employees header row with the photo column and an Instructions sheet.',
+    superseded_by: '#69',
+    superseded_reason: 'The template gains four optional payroll columns (Emp ID, Department, Designation, Project Code) after the photo column, and an instruction line about them after the required columns',
     setup: empty(),
     steps: [{ call: 'employee_import_template', args: {} }],
   },

@@ -95,6 +95,8 @@ pub enum Cmd {
     Export,
     /// Pick or unpick the selected row.
     Toggle,
+    /// The attendance export's next format (#69).
+    NextFormat,
     /// Move to the next panel of a page with several lists.
     NextPanel,
     ZoomIn,
@@ -469,6 +471,7 @@ const EXPORT: &[Binding] = &[
     bind(&["G"], "Last row", Dialog, Last),
     bind(&["x"], "Pick or unpick the selected row", Dialog, Toggle),
     bind(&["s"], "Next scope", Dialog, NextFilter),
+    bind(&["f"], "Next format (attendance)", Dialog, NextFormat),
     bind(&["/"], "Search the list", Dialog, Filter),
     bind(&["y"], "Export", Dialog, Confirm),
     bind(&["Esc"], "Cancel the export", Dialog, Escape),

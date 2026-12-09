@@ -1,6 +1,6 @@
 //! Rows of the 9 baseline tables, `holidays` (migration 2), `attendance_type` (migration 3),
-//! `loss_of_pay` (migration 4), `ledger_kind` (migration 5) and the month carry-forward rules
-//! (migration 6),
+//! `loss_of_pay` (migration 4), `ledger_kind` (migration 5), the month carry-forward rules
+//! (migration 6) and the employee details (migration 7),
 //! typed so that reading a row and writing it back stores exactly what TypeORM stored (see
 //! `oracle/README.md`, TypeORM sqlite storage formats).
 
@@ -256,6 +256,11 @@ table!(Employee = "employees" {
     active: bool,
     created_at: DateTime,
     updated_at: DateTime,
+    // The payroll export's details (migration 7), all optional.
+    employee_code: Option<String>,
+    department: Option<String>,
+    designation: Option<String>,
+    project_code: Option<String>,
 });
 
 table!(AttendanceRecord = "attendance_records" {

@@ -44,6 +44,7 @@ assert the new behaviour instead). The tag is on the case, or on one step when o
 | `seed/01`–`03` | US 7 | Seed is `admin/admin` + forced change when no admin exists; no production mode |
 | `calendar/01`–`03` | US 78 | Sunday and 2nd/4th Saturday become Weekly Off, not Holiday |
 | `fixture/*` step 2, `attendance/09` step 3 | #15 | Replayed as the monthly report: PAID_LEAVE leaves Present (US 71), unmarked working days are Absent (US 72, US 77) and unmarked Sundays and 2nd/4th Saturdays are Weekly Off (US 78) |
+| `employee/07` | #69 | The template gains four optional payroll columns (Emp ID, Department, Designation, Project Code) after the photo column, and an instruction line about them |
 
 ## JSON shape
 

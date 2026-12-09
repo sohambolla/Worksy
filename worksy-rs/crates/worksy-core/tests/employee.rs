@@ -416,3 +416,49 @@ fn photo_text_is_checked_as_the_old_backend_did() {
         );
     }
 }
+
+#[test]
+fn the_payroll_details_are_saved_trimmed_and_cleared_when_blank() {
+    let tmp = tempfile::tempdir().unwrap();
+    let db = fixture_db(tmp.path());
+    let agency = db.agencies("").unwrap()[0].id;
+    let mut with = input("Detail Person", "detail.person@example.com", agency);
+    with.employee_code = " 88001234 ".into();
+    with.department = "TLS".into();
+    with.designation = "SDE1".into();
+    with.project_code = "P-7".into();
+    let e = db.create_employee(&with).unwrap().employee;
+    let details = |e: &worksy_core::models::Employee| {
+        (
+            e.employee_code.clone(),
+            e.department.clone(),
+            e.designation.clone(),
+            e.project_code.clone(),
+        )
+    };
+    let some = |s: &str| Some(s.to_string());
+    assert_eq!(
+        details(&e),
+        (some("88001234"), some("TLS"), some("SDE1"), some("P-7"))
+    );
+    with.department = "Ops".into();
+    with.project_code = "  ".into();
+    let e = db.update_employee(e.id, &with).unwrap();
+    assert_eq!(
+        details(&e),
+        (some("88001234"), some("Ops"), some("SDE1"), None)
+    );
+
+    // A detail past the cap is refused before anything is written.
+    with.designation = "x".repeat(worksy_core::DETAIL_MAX_CHARS + 1);
+    assert_eq!(
+        refusal(db.update_employee(e.id, &with)),
+        format!(
+            "Designation must be at most {} characters",
+            worksy_core::DETAIL_MAX_CHARS
+        )
+    );
+    let stored = db.all::<worksy_core::models::Employee>().unwrap();
+    let stored = stored.iter().find(|x| x.id == e.id).unwrap();
+    assert_eq!(stored.designation.as_deref(), Some("SDE1"));
+}

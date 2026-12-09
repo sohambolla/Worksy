@@ -38,6 +38,34 @@ impl Kind {
     }
 }
 
+/// The attendance export's layout (#69).
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum Layout {
+    /// The third parties' payroll layout: a Summary sheet, then a sheet per employee.
+    #[default]
+    Payroll,
+    /// The monthly grid, one row per employee (#20).
+    Grid,
+}
+
+impl Layout {
+    pub const ALL: [Layout; 2] = [Layout::Payroll, Layout::Grid];
+
+    fn label(self) -> &'static str {
+        match self {
+            Layout::Payroll => "Payroll",
+            Layout::Grid => "Grid (internal)",
+        }
+    }
+
+    fn next(self) -> Layout {
+        match self {
+            Layout::Payroll => Layout::Grid,
+            Layout::Grid => Layout::Payroll,
+        }
+    }
+}
+
 /// An agency or employee to pick: its id, name and a detail (an employee's agency).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Choice {
@@ -129,8 +157,9 @@ impl What {
                     chrono::NaiveDate::from_ymd_opt(year, month, 1)
                         .map_or_else(String::new, |d| d.format("%B %Y").to_string())
                 ),
-                "One row per employee: the day's code, then Total Days to Payable Days. The \
-                 file name has the month and the scope.",
+                "Payroll: a Summary sheet, then one sheet per employee with their details, \
+                 the month's summary and a row per day. Grid (internal): one row per employee \
+                 with the day codes. The file name has the month and the scope.",
             ),
             What::Employees => (
                 "Export employees".into(),
@@ -161,6 +190,8 @@ pub struct Page {
     /// What is being exported; `None` while the dialog is closed.
     pub what: Option<What>,
     pub picker: ScopePicker,
+    /// The attendance export's layout.
+    pub layout: Layout,
     /// Unmarked working days in the picked scope, counted Absent.
     pub unmarked: usize,
     pub error: Option<String>,
@@ -244,6 +275,13 @@ impl State {
         self.count_unmarked();
     }
 
+    /// Only the attendance export has layouts.
+    fn set_export_layout(&mut self, layout: Layout) {
+        if matches!(self.export.what, Some(What::Attendance(..))) {
+            self.export.layout = layout;
+        }
+    }
+
     fn toggle_export(&mut self, id: i64) {
         self.export.picker.toggle(id);
         self.export.error = None;
@@ -264,7 +302,10 @@ impl State {
         };
         let db = self.db();
         let built = match what {
-            What::Attendance(year, month) => db.attendance_export(year, month, &scope),
+            What::Attendance(year, month) => match self.export.layout {
+                Layout::Payroll => db.attendance_export(year, month, &scope),
+                Layout::Grid => db.attendance_grid_export(year, month, &scope),
+            },
             What::Employees => db.employee_export(&scope),
             What::Leave(year) => db.leave_export(year, &scope),
             What::CompOff => db.comp_off_export(&scope),
@@ -327,6 +368,7 @@ impl State {
                 self.set_export_kind(Kind::ALL[(i + 1) % Kind::ALL.len()]);
             }
             Cmd::Filter if p.kind != Kind::All => tx.focus("export-search", true),
+            Cmd::NextFormat => self.set_export_layout(self.export.layout.next()),
             _ => {}
         }
     }
@@ -449,8 +491,20 @@ pub fn dialog(s: &State, k: &Kit, layer: &mut Vec<El>) {
         .w_full()
         .px(16.0)
         .pb(16.0)
-        .gap(12.0)
-        .child(picker(s, k));
+        .gap(12.0);
+    if let What::Attendance(..) = what {
+        let labels = Layout::ALL.map(Layout::label);
+        let at = Layout::ALL.iter().position(|&l| l == p.layout);
+        body = body.child(
+            SegmentedControl::new(&labels, at)
+                .label("Format")
+                .fit()
+                .on_pick(|s: &mut State, i: usize, _: &mut Tx| s.set_export_layout(Layout::ALL[i]))
+                .build(k)
+                .key("export-layout"),
+        );
+    }
+    body = body.child(picker(s, k));
     if p.unmarked > 0 {
         body = body.child(line(
             "export-unmarked",
@@ -513,7 +567,7 @@ pub struct Hub {
 const ITEMS: [(&str, &str); 5] = [
     (
         "Attendance (monthly)",
-        "One month's day codes and pay totals, one row per employee.",
+        "One month's attendance and pay totals, in the payroll layout or the internal grid.",
     ),
     (
         "Employees",

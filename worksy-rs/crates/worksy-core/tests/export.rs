@@ -1,4 +1,4 @@
-//! The attendance export (#20) through the core facade, on a temporary copy of
+//! The attendance grid export (#20, `Grid (internal)` since #69) through the core facade, on a temporary copy of
 //! `oracle/fixture.sqlite`: the workbook is read back with calamine and compared cell by cell
 //! with a golden file, with the monthly report, and per scope.
 
@@ -49,7 +49,7 @@ fn sheet(xlsx: &[u8]) -> (String, Vec<Vec<String>>) {
 }
 
 fn export(db: &Db, scope: &Scope) -> (String, Vec<Vec<String>>) {
-    let e = db.attendance_export(2026, 11, scope).unwrap();
+    let e = db.attendance_grid_export(2026, 11, scope).unwrap();
     let (_, rows) = sheet(&e.xlsx);
     (e.file_name, rows)
 }
@@ -79,7 +79,7 @@ fn pay(r: &ReportRow) -> Vec<String> {
 #[test]
 fn every_cell_matches_the_golden_file() {
     let (_t, db) = fixture();
-    let e = db.attendance_export(2026, 11, &Scope::All).unwrap();
+    let e = db.attendance_grid_export(2026, 11, &Scope::All).unwrap();
     assert_eq!(e.file_name, "attendance_2026-11_all.xlsx");
     let (name, rows) = sheet(&e.xlsx);
     let got: String = std::iter::once(name)
@@ -101,7 +101,7 @@ fn header_is_the_name_columns_the_days_and_the_pay_columns() {
     want.extend(PAY_COLUMNS.map(String::from));
     assert_eq!(rows[0], want);
     // February has 28 days.
-    let feb = db.attendance_export(2026, 2, &Scope::All).unwrap();
+    let feb = db.attendance_grid_export(2026, 2, &Scope::All).unwrap();
     assert_eq!(sheet(&feb.xlsx).1[0].len(), 3 + 28 + 9);
 }
 
