@@ -1,5 +1,5 @@
 kit-root role=group key=Some("kit-root") text=None rect=[0.0, 0.0, 1280.0, 800.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/root role=group key=Some("root") text=None rect=[0.0, 0.0, 1280.0, 800.0] fill=Color { r: 1.0, g: 1.0, b: 0.99999994, a: 1.0 }
+kit-root/root role=group key=Some("root") text=None rect=[0.0, 0.0, 1280.0, 800.0] fill=Color { r: 0.012983031, g: 0.012983031, b: 0.027320892, a: 1.0 }
 kit-root/root/center role=group key=Some("center") text=None rect=[0.0, 0.0, 1280.0, 800.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
 kit-root/root/center/refused role=group key=Some("refused") text=None rect=[460.0, 299.0, 360.0, 202.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
 kit-root/root/center/refused/title role=text key=Some("title") text=Some("Worksy cannot open its database") rect=[460.0, 299.0, 360.0, 28.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }

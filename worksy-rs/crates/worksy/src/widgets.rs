@@ -6,13 +6,14 @@ use std::borrow::Cow;
 use std::rc::Rc;
 
 use chrono::{Datelike, NaiveDate};
-use rune::{Align, Color, El, ScrollSpec, Shadow, TextEdit, Tx, col, el, row, text};
+use rune::{Align, El, ScrollSpec, TextEdit, Tx, col, el, row, text};
 use rune_kit::{
-    Button, ButtonVariant, Cell, Dialog, FieldMetrics, Kit, Placement, Popover, SegmentedControl,
+    Button, ButtonVariant, Cell, ControlSize, Dialog, Kit, Placement, Popover, SegmentedControl,
     Table, TableColumn, TableState, TableStyle, TextInput, Toast as KitToast, ToastRegion,
 };
 use worksy_core::models::Date;
 
+use crate::theme::{HEADER_RULE, LINE, NONE, PANEL_RADIUS, Tone, tokens};
 use crate::ui::{Action, State};
 
 /// Seconds a toast stays up.
@@ -236,6 +237,7 @@ impl FormModal {
         if let Some((label, save)) = self.save {
             let save = Button::new(label)
                 .variant(ButtonVariant::Contrast)
+                .control_size(ControlSize::Large)
                 .on_press_tx(save)
                 .build(k)
                 .key("form-save");
@@ -286,53 +288,6 @@ impl FormModal {
         }
         layer.extend(self.popups);
     }
-}
-
-/// The app's own theme tokens on top of the kit's: table and panel edges and the selected row.
-#[derive(Debug, Clone, Copy)]
-pub struct Tokens {
-    /// Panel, table and field edges.
-    pub border: Color,
-    /// The rule between table rows.
-    pub divider: Color,
-    pub header_bg: Color,
-    pub selected: Color,
-    /// A weekly-off or holiday column in a day grid.
-    pub off_day: Color,
-    /// Today's column in a day grid.
-    pub today: Color,
-}
-
-pub fn tokens(k: &Kit) -> Tokens {
-    let ink = |light: f32, dark: f32| k.alpha(k.c.text_base, if k.dark { dark } else { light });
-    Tokens {
-        border: ink(0.16, 0.18),
-        divider: ink(0.08, 0.09),
-        header_bg: ink(0.035, 0.05),
-        selected: k.alpha(k.c.text_accent, if k.dark { 0.24 } else { 0.14 }),
-        off_day: ink(0.06, 0.08),
-        today: k.alpha(k.c.warning.fg, if k.dark { 0.16 } else { 0.12 }),
-    }
-}
-
-/// The neutral kit with visible controls: fields and selects get a 1 point edge and a 2 point
-/// focus ring, and checkbox edges use the border token so they show in both themes.
-pub fn kit(dark: bool) -> Kit {
-    let mut k = Kit::neutral(dark);
-    let t = tokens(&k);
-    k.c.border_weak = t.border;
-    let edge = Shadow {
-        spread: 1.0,
-        color: t.border,
-        ..Shadow::default()
-    };
-    k.elevation = k.elevation.clone().with_input(vec![edge]);
-    k.metrics.field = Some(FieldMetrics {
-        focus_width: 2.0,
-        focus_offset: 0.0,
-        ..FieldMetrics::kit(&k)
-    });
-    k
 }
 
 /// A search field: the field style plus a search icon.
@@ -403,8 +358,12 @@ pub fn dialog_width(s: &State, w: f32) -> f32 {
     }
 }
 
-/// A screen's body under its sidebar: scrolls, and is at least as tall as its viewport so the
-/// screen's grown main [`panel`] and its [`DataTable::fill`] table take the height left.
+/// The room a page keeps round itself inside its scroll container (and the page's padding gives
+/// up), so the clip doesn't cut raised panels' shadows.
+pub const DEPTH_ROOM: f32 = 16.0;
+
+/// A screen's body under its sidebar: scrolls once its main [`DataTable::fill`] table is down
+/// to its few rows.
 pub fn screen(s: &State, key: &str, page: El) -> El {
     col()
         .key(key)
@@ -412,11 +371,15 @@ pub fn screen(s: &State, key: &str, page: El) -> El {
         .h_full()
         .min_h(0.0)
         .scroll(ScrollSpec::default())
-        .child(page.min_h(s.page_h.get()))
+        .padding(DEPTH_ROOM)
+        .child(page.min_h((s.page_h.get() - 2.0 * DEPTH_ROOM).max(0.0)))
 }
 
-/// A titled section of a page: the title, its row count, an optional toolbar on the right, and
-/// a thin border that keeps it apart from the next panel.
+/// A panel's padding.
+const PANEL_PAD: f32 = 16.0;
+
+/// A titled section of a page, raised off it: the title, its row count and an optional toolbar
+/// on the right, over its body.
 pub fn panel(
     k: &Kit,
     key: &str,
@@ -446,13 +409,18 @@ pub fn panel(
                 .color(k.c.text_muted),
         );
     }
-    col()
+    let t = tokens(k);
+    let mut panel = col()
         .key(key)
         .w_full()
         .gap(12.0)
-        .padding(16.0)
-        .radius(8.0)
-        .border(1.0, tokens(k).border)
+        .padding(PANEL_PAD)
+        .radius(PANEL_RADIUS)
+        .fill(t.page);
+    for sh in t.raised() {
+        panel = panel.box_shadow(sh);
+    }
+    panel
         .child(
             head.child(el().grow(1.0)).child(
                 // On a narrow tile the tools wrap under the title, then onto more lines.
@@ -562,8 +530,9 @@ impl DataTable {
         self
     }
 
-    /// The screen's main list: fills the height its parent leaves (a grown [`panel`] in a
-    /// [`screen`]) instead of stopping at a fixed row count, and scrolls under its header.
+    /// The screen's main list, the last thing in its [`panel`] at the bottom of a [`screen`]:
+    /// as tall as its rows when they fit, else down to the window's bottom (the panel ends just
+    /// under it either way), and it scrolls under its header. No fixed row count.
     pub fn fill(mut self) -> DataTable {
         self.fill = true;
         self
@@ -632,8 +601,9 @@ impl DataTable {
             font: k.ty.body,
             // `Cell::mono` keeps the body face, with tabular digits so numbers line up.
             mono: k.ty.body.features("'tnum' 1"),
+            header_text: k.c.text_base,
             rule: t.border,
-            selected: Color::TRANSPARENT,
+            selected: NONE,
             ..TableStyle::from_kit(k)
         });
         for (c, _) in self.columns.into_iter().filter(shown) {
@@ -659,7 +629,7 @@ impl DataTable {
         }
         let kit = Rc::new(k.clone());
         let (cells, actions) = (self.cells, self.actions.map(|(_, f)| f));
-        let (bg, divider, pick) = (k.c.bg_base, t.divider, t.selected);
+        let (bg, stripe, divider, pick) = (t.row, t.stripe, t.divider, t.selected);
         let table = table
             .cell(move |s: &State, i, col| match (&actions, col) {
                 (Some(f), "actions") => Cell::el(
@@ -674,38 +644,60 @@ impl DataTable {
                     .map_or_else(|| Cell::text(""), |f| f(s, i, col)),
             })
             .row(move |_: &State, i, r| {
-                let r = r.fill(if selected == Some(i) { pick } else { bg });
+                let r = r.fill(if selected == Some(i) {
+                    pick
+                } else if i % 2 == 1 {
+                    stripe
+                } else {
+                    bg
+                });
                 if i + 1 == len {
                     return r;
                 }
                 r.child(
                     el().key("divider")
                         .pin(Some(0.0), None, Some(0.0), Some(0.0))
-                        .h(1.0)
+                        .h(LINE)
                         .fill(divider)
                         .a11y_hidden(),
                 )
             })
             .build(s, k)
             .fill(t.header_bg);
-        let rows_h = |n: usize| self.header_height + n as f32 * ROW_HEIGHT;
+        let rows_h = |n: usize| self.header_height + n as f32 * ROW_HEIGHT + 2.0 * LINE;
         let mut out = col()
-            .key(self.key)
+            .key(self.key.clone())
             .w_full()
-            .padding(1.0)
-            .radius(6.0)
-            .clip_rounded(6.0)
-            .border(1.0, t.border);
-        out = if self.fill && len > 0 {
-            // Grows into the space left, down to a few rows and up to every row (+ the 1 point
-            // padding each side), so a short list leaves no empty table under its last row.
-            out.grow(1.0)
-                .min_h(rows_h(len.min(FILL_MIN_ROWS)) + 2.0)
-                .max_h(rows_h(len) + 2.0)
-                .child(table.grow(1.0).min_h(0.0))
+            .padding(LINE)
+            .radius(10.0)
+            .clip_rounded(10.0)
+            .border(LINE, t.border);
+        let h = if self.fill && len > 0 {
+            // Down to the page's bottom, under the panel's padding, as the last layout placed
+            // it (layout reads settle in the same commit); never past every row, never under a
+            // few. Past those the page scrolls.
+            let room = rune::memo::layout("page-body")
+                .zip(rune::memo::layout(&self.key))
+                .map_or(f32::MAX, |(body, me)| {
+                    body[1] + body[3] - DEPTH_ROOM - me[1] - PANEL_PAD
+                });
+            room.clamp(rows_h(len.min(FILL_MIN_ROWS)), rows_h(len))
         } else {
-            out.child(table.h(rows_h(len.min(MAX_ROWS))))
+            rows_h(len.min(MAX_ROWS))
         };
+        // A heavier rule under the header than the kit's hairline, drawn over it.
+        let header_rule = el()
+            .key("header-rule")
+            .pin(
+                Some(0.0),
+                Some(LINE + self.header_height - HEADER_RULE),
+                Some(0.0),
+                None,
+            )
+            .h(HEADER_RULE)
+            .fill(t.header_rule)
+            .a11y_hidden();
+        out = out.child(table.h(h - 2.0 * LINE)).child(header_rule);
         if len == 0 {
             out = out.child(
                 text(self.empty)
@@ -721,6 +713,20 @@ impl DataTable {
         }
         out
     }
+}
+
+/// A status chip: `label` on its status's colour, as the day view, the grid and the dashboard
+/// show a status.
+pub fn chip(k: &Kit, tone: Tone, label: impl Into<String>) -> El {
+    let (fill, ink) = tokens(k).chip(tone);
+    row()
+        .key("chip")
+        .h(22.0)
+        .px(6.0)
+        .radius(11.0)
+        .center()
+        .fill(fill)
+        .child(text(label.into()).font(k.ty.body_medium).color(ink))
 }
 
 /// A ghost button for a table's actions column.

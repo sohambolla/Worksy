@@ -1,5 +1,5 @@
-//! Per-user app settings: `$XDG_CONFIG_HOME/worksy/settings.toml`, never the database. Only the
-//! UI zoom so far.
+//! Per-user app settings: `$XDG_CONFIG_HOME/worksy/settings.toml`, never the database: the UI
+//! zoom and the colour theme.
 
 use std::path::{Path, PathBuf};
 
@@ -10,15 +10,51 @@ pub const ZOOM_MIN: u16 = 50;
 pub const ZOOM_MAX: u16 = 300;
 pub const ZOOM_STEP: u16 = 10;
 
+/// A Catppuccin flavour. The app's `theme` module holds its colours.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub enum Theme {
+    #[default]
+    Mocha,
+    Macchiato,
+    Frappe,
+    Latte,
+}
+
+impl Theme {
+    pub const ALL: [Theme; 4] = [Theme::Mocha, Theme::Macchiato, Theme::Frappe, Theme::Latte];
+
+    /// The name settings.toml uses.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Theme::Mocha => "mocha",
+            Theme::Macchiato => "macchiato",
+            Theme::Frappe => "frappe",
+            Theme::Latte => "latte",
+        }
+    }
+
+    /// A settings.toml name; anything else is Mocha.
+    pub fn parse(name: &str) -> Theme {
+        Theme::ALL
+            .into_iter()
+            .find(|t| t.as_str() == name)
+            .unwrap_or_default()
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Settings {
     /// UI zoom in percent: `ZOOM_MIN..=ZOOM_MAX`, a multiple of `ZOOM_STEP`.
     pub zoom: u16,
+    pub theme: Theme,
 }
 
 impl Default for Settings {
     fn default() -> Settings {
-        Settings { zoom: 100 }
+        Settings {
+            zoom: 100,
+            theme: Theme::Mocha,
+        }
     }
 }
 
@@ -40,10 +76,15 @@ impl Settings {
             let Some((key, value)) = line.split_once('=') else {
                 continue;
             };
-            if key.trim() == "zoom"
-                && let Ok(pct) = value.trim().parse::<i64>()
-            {
-                s.zoom = snap_zoom(pct);
+            let value = value.trim();
+            match key.trim() {
+                "zoom" => {
+                    if let Ok(pct) = value.parse::<i64>() {
+                        s.zoom = snap_zoom(pct);
+                    }
+                }
+                "theme" => s.theme = Theme::parse(value.trim_matches('"')),
+                _ => {}
             }
         }
         s
@@ -57,8 +98,10 @@ impl Settings {
         std::fs::write(
             path,
             format!(
-                "# Worksy settings. UI zoom in percent, {ZOOM_MIN} to {ZOOM_MAX}.\nzoom = {}\n",
-                self.zoom
+                "# Worksy settings. UI zoom in percent, {ZOOM_MIN} to {ZOOM_MAX}; theme is mocha,\n\
+                 # macchiato, frappe or latte.\nzoom = {}\ntheme = \"{}\"\n",
+                self.zoom,
+                self.theme.as_str()
             ),
         )?;
         Ok(())
@@ -111,5 +154,20 @@ mod tests {
             p("/home/a/.config/worksy/settings.toml")
         );
         assert_eq!(resolve_settings_file(None, None), None);
+    }
+
+    #[test]
+    fn theme_round_trips_and_falls_back_to_mocha() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.toml");
+        for theme in Theme::ALL {
+            let s = Settings { zoom: 120, theme };
+            s.save(&path).unwrap();
+            assert_eq!(Settings::load(&path), s);
+        }
+        std::fs::write(&path, "zoom = 90\ntheme = \"solarized\"\n").unwrap();
+        assert_eq!(Settings::load(&path).theme, Theme::Mocha);
+        std::fs::write(&path, "theme = frappe\n").unwrap();
+        assert_eq!(Settings::load(&path).theme, Theme::Frappe);
     }
 }

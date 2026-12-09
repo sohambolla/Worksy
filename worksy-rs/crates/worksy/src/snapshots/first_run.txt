@@ -1,14 +1,14 @@
 kit-root role=group key=Some("kit-root") text=None rect=[0.0, 0.0, 1280.0, 800.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/root role=group key=Some("root") text=None rect=[0.0, 0.0, 1280.0, 800.0] fill=Color { r: 1.0, g: 1.0, b: 0.99999994, a: 1.0 }
+kit-root/root role=group key=Some("root") text=None rect=[0.0, 0.0, 1280.0, 800.0] fill=Color { r: 0.012983031, g: 0.012983031, b: 0.027320892, a: 1.0 }
 kit-root/root/center role=group key=Some("center") text=None rect=[0.0, 0.0, 1280.0, 800.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/root/center/first-run role=group key=Some("first-run") text=None rect=[460.0, 228.5, 360.0, 343.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/root/center/first-run/title role=text key=Some("title") text=Some("Welcome to Worksy") rect=[460.0, 228.5, 360.0, 28.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/root/center/first-run/where role=text key=Some("where") text=Some("There is no database in /home/admin/.local/share/worksy yet.") rect=[460.0, 272.5, 360.0, 42.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/root/center/first-run/import-how role=text key=Some("import-how") text=Some("Copy your Windows Worksy folder to this machine and pick it. Its worksy.sqlite is copied and checked; the original is never changed.") rect=[460.0, 330.5, 360.0, 63.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/root/center/first-run/import-folder role=button key=Some("import-folder") text=None rect=[460.0, 409.5, 360.0, 24.0] fill=Color { r: 0.010531854, g: 0.011433982, b: 0.013429251, a: 1.0 }
+kit-root/root/center/first-run role=group key=Some("first-run") text=None rect=[460.0, 226.5, 360.0, 347.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/root/center/first-run/title role=text key=Some("title") text=Some("Welcome to Worksy") rect=[460.0, 226.5, 360.0, 28.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/root/center/first-run/where role=text key=Some("where") text=Some("There is no database in /home/admin/.local/share/worksy yet.") rect=[460.0, 270.5, 360.0, 42.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/root/center/first-run/import-how role=text key=Some("import-how") text=Some("Copy your Windows Worksy folder to this machine and pick it. Its worksy.sqlite is copied and checked; the original is never changed.") rect=[460.0, 328.5, 360.0, 63.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/root/center/first-run/import-folder role=button key=Some("import-folder") text=None rect=[460.0, 407.5, 360.0, 28.0] fill=Color { r: 0.19461781, g: 0.36130688, b: 0.9301109, a: 1.0 }
 kit-root/root/center/first-run/import-folder/label role=text key=Some("label") text=Some("Import Windows folder…") rect=[563.7031, 411.5, 152.60938, 20.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/root/center/first-run/import-file role=button key=Some("import-file") text=None rect=[460.0, 449.5, 360.0, 24.0] fill=Color { r: 1.0, g: 1.0, b: 0.99999994, a: 1.0 }
-kit-root/root/center/first-run/import-file/label role=text key=Some("label") text=Some("Import a worksy.sqlite file…") rect=[554.1406, 451.5, 171.73438, 20.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/root/center/first-run/empty-how role=text key=Some("empty-how") text=Some("No Windows data? Start with an empty database and the admin account admin / admin.") rect=[460.0, 489.5, 360.0, 42.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/root/center/first-run/start-empty role=button key=Some("start-empty") text=None rect=[460.0, 547.5, 360.0, 24.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/root/center/first-run/start-empty/label role=text key=Some("label") text=Some("Start empty") rect=[603.6094, 549.5, 72.796875, 20.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/root/center/first-run/import-file role=button key=Some("import-file") text=None rect=[460.0, 451.5, 360.0, 24.0] fill=Color { r: 0.012983031, g: 0.012983031, b: 0.027320892, a: 1.0 }
+kit-root/root/center/first-run/import-file/label role=text key=Some("label") text=Some("Import a worksy.sqlite file…") rect=[554.1406, 453.5, 171.73438, 20.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/root/center/first-run/empty-how role=text key=Some("empty-how") text=Some("No Windows data? Start with an empty database and the admin account admin / admin.") rect=[460.0, 491.5, 360.0, 42.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/root/center/first-run/start-empty role=button key=Some("start-empty") text=None rect=[460.0, 549.5, 360.0, 24.0] fill=Color { r: 0.012983031, g: 0.012983031, b: 0.027320892, a: 1.0 }
+kit-root/root/center/first-run/start-empty/label role=text key=Some("label") text=Some("Start empty") rect=[603.6094, 551.5, 72.796875, 20.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }

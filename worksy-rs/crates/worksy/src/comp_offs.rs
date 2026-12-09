@@ -393,6 +393,6 @@ pub fn page(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
                 crate::export::button(k, "comp-off-export", |_| crate::export::What::CompOff),
             ],
             balance_table(s, k),
-        ).grow(1.0));
+        ));
     crate::widgets::screen(s, "comp-offs-scroll", page)
 }

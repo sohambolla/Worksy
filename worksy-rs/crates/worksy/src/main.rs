@@ -46,6 +46,7 @@ mod leave;
 mod monthly;
 mod opening;
 mod search;
+mod theme;
 mod ui;
 mod vulkan;
 mod widgets;
@@ -1946,7 +1947,7 @@ mod tests {
     fn table_selection_follows_keys_and_clicks() {
         let tmp = tempfile::tempdir().unwrap();
         let mut rt = runtime(holiday_state(tmp.path()));
-        let selected = Some(widgets::tokens(&widgets::kit(false)).selected);
+        let selected = Some(theme::tokens_of(worksy_core::Theme::Mocha).selected);
         let row = |rt: &mut Runtime<State>, i: usize| {
             let id = read(rt, |s| s.holidays.list[i].id);
             format!("holiday-{id}")
@@ -2062,6 +2063,53 @@ mod tests {
         click(&mut rt, "zoom-reset", 0.4);
         assert_eq!(zoom(&mut rt), 100);
         assert_eq!(toast_text(&mut rt).as_deref(), Some("Zoom 100%"));
+    }
+
+    /// #57: Profile's picker switches the flavour live, saves it, and a restart keeps it.
+    #[test]
+    fn profile_theme_picker_applies_saves_and_restores() {
+        use worksy_core::Theme;
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("settings.toml");
+        let s = signed_in(tmp.path(), Section::Profile).with_settings(Some(file.clone()));
+        let mut rt = runtime(s);
+        let page = |rt: &Runtime<State>| element(rt, "root").fill;
+        assert_eq!(
+            page(&rt),
+            theme::palette(Theme::Mocha).base,
+            "Mocha by default"
+        );
+        for (i, flavour) in [Theme::Latte, Theme::Frappe, Theme::Macchiato]
+            .into_iter()
+            .enumerate()
+        {
+            let t = (i + 1) as f64;
+            click(&mut rt, &format!("theme-{}", flavour.as_str()), t);
+            // Past the colours' transition.
+            rt.frame(t + 0.9);
+            assert_eq!(read(&mut rt, |s| s.settings.theme), flavour);
+            assert_eq!(page(&rt), theme::palette(flavour).base, "{flavour:?} live");
+            // The chosen flavour sits pressed in; the others stand raised in the page colour.
+            let pressed = theme::kit(flavour).c.pressed;
+            for other in Theme::ALL {
+                let fill = element(&rt, &format!("theme-{}", other.as_str())).fill;
+                let want = if other == flavour {
+                    pressed
+                } else {
+                    theme::palette(flavour).base
+                };
+                assert_eq!(fill, want, "{other:?} with {flavour:?} chosen");
+            }
+        }
+        assert!(
+            std::fs::read_to_string(&file)
+                .unwrap()
+                .contains("theme = \"macchiato\"")
+        );
+        let restored = State::new(PathBuf::new(), None).with_settings(Some(file));
+        assert_eq!(restored.settings.theme, Theme::Macchiato);
+        let rt = runtime(restored);
+        assert_eq!(page(&rt), theme::palette(Theme::Macchiato).base);
     }
 
     /// At 300% on a 1280×800 window (427×267 view points) every screen still lays out, and
@@ -3069,7 +3117,7 @@ mod tests {
     /// agency (when shown) shows whole: each text's laid-out width is its full measured width.
     #[test]
     fn monthly_grid_headers_and_names_fit_their_columns() {
-        let k = widgets::kit(false);
+        let k = theme::kit(worksy_core::Theme::Mocha);
         let header = rune_kit::TableStyle::from_kit(&k).header_font;
         for zoom in [100u16, 200] {
             let tmp = tempfile::tempdir().unwrap();
@@ -3109,25 +3157,23 @@ mod tests {
                 }
             }
             assert_eq!(days, 30, "every day header checked at {zoom}%");
-            // At 200% the window is 640 points: narrow, so the low-priority Agency is hidden.
-            let columns = if zoom == 100 { 2 } else { 1 };
-            assert!(
-                names >= columns * 12,
-                "names and agencies checked at {zoom}%"
-            );
+            // At 200% the window is 640 × 400 points: narrow, so the low-priority Agency is
+            // hidden, and short, so the table is down to its few rows.
+            let least = if zoom == 100 { 2 * 12 } else { 3 };
+            assert!(names >= least, "names and agencies checked at {zoom}%");
         }
     }
 
     /// Today's column and the weekly-off and holiday columns are shaded, apart from working
-    /// days and from each other in both themes.
+    /// days and from each other in every flavour.
     #[test]
     fn monthly_grid_shades_today_and_days_off() {
-        for dark in [false, true] {
-            let t = widgets::tokens(&widgets::kit(dark));
-            let shades = [t.today, t.off_day, t.selected, rune::Color::TRANSPARENT];
+        for flavour in worksy_core::Theme::ALL {
+            let t = theme::tokens_of(flavour);
+            let shades = [t.today, t.off_day, t.selected, theme::NONE];
             for (i, a) in shades.iter().enumerate() {
                 for b in &shades[i + 1..] {
-                    assert_ne!(a, b, "dark {dark}");
+                    assert_ne!(a, b, "{flavour:?}");
                 }
             }
         }
@@ -3148,7 +3194,7 @@ mod tests {
         let id = s.monthly.rows[1].employee_id;
         let mut rt = runtime(s);
         rt.settle_all();
-        let t = widgets::tokens(&widgets::kit(false));
+        let t = theme::tokens_of(worksy_core::Theme::Mocha);
         let fill = |day: usize| {
             let key = format!("/emp-{id}/d{}/cell", day + 1);
             let e = rt.elements().into_iter().find(|e| e.path.ends_with(&key));
@@ -3156,7 +3202,7 @@ mod tests {
         };
         assert_eq!(fill(17), t.today);
         assert_eq!(fill(off), t.off_day);
-        assert_eq!(fill(working), rune::Color::TRANSPARENT);
+        assert_eq!(fill(working), theme::NONE);
     }
 
     #[test]
@@ -3678,13 +3724,59 @@ mod tests {
                 .find(|e| e.path.ends_with(&at))
                 .map(|e| e.fill)
         };
-        assert_eq!(cell(&rt, future), Some(Some(String::new())));
+        assert_eq!(cell(&rt, future), None, "no chip");
         // No unmarked highlight; a weekly off or holiday keeps its column's shade.
-        let t = widgets::tokens(&widgets::kit(false));
+        let t = theme::tokens_of(worksy_core::Theme::Mocha);
         let f = fill(&rt, future).unwrap();
         assert!(f.a == 0.0 || f == t.off_day, "not highlighted: {f:?}");
         // A past day shows its code.
-        assert_ne!(cell(&rt, past), Some(Some(String::new())));
+        assert!(matches!(cell(&rt, past), Some(Some(code)) if !code.is_empty()));
+    }
+
+    /// #57: PNGs of every screen in every flavour at 100% and 200% zoom, for the PR, in
+    /// `$SHOTS`: `SHOTS=/tmp/shots cargo test -p worksy screenshots -- --ignored`. Needs a GPU.
+    #[test]
+    #[ignore]
+    fn screenshots() {
+        use rune::render::{Gpu, OFFSCREEN_FORMAT, Offscreen, Renderer, write_png};
+        use worksy_core::Theme;
+        let out = PathBuf::from(std::env::var_os("SHOTS").expect("SHOTS=<folder>"));
+        std::fs::create_dir_all(&out).unwrap();
+        type Make = fn(&std::path::Path) -> State;
+        let screens: [(&str, Make); 12] = [
+            ("login", fresh_state),
+            ("dashboard", dashboard_state),
+            ("attendance", |d| attendance_state(d, "2026-11-11")),
+            ("monthly", monthly_state),
+            ("employees", employees_state),
+            ("agencies", agencies_state),
+            ("leave", leave_state),
+            ("comp-offs", comp_off_state),
+            ("holidays", holiday_state),
+            ("flags", flags_state),
+            ("exports", exports_state),
+            ("profile", |d| signed_in(d, Section::Profile)),
+        ];
+        let gpu = Gpu::headless();
+        let mut renderer = Renderer::new(&gpu.device, OFFSCREEN_FORMAT);
+        let (w, h) = ui::WINDOW;
+        let target = Offscreen::new(&gpu.device, w as u32, h as u32);
+        for flavour in Theme::ALL {
+            for zoom in [100u16, 200] {
+                for (name, make) in screens {
+                    let tmp = tempfile::tempdir().unwrap();
+                    let mut s = make(tmp.path());
+                    s.settings.theme = flavour;
+                    s.settings.zoom = zoom;
+                    let mut rt = runtime(s);
+                    rt.settle_all();
+                    rt.frame(5.0);
+                    renderer.render_runtime_to_offscreen(&gpu.device, &gpu.queue, &target, &mut rt);
+                    let file = out.join(format!("{}-{zoom}-{name}.png", flavour.as_str()));
+                    write_png(&file, w as u32, h as u32, &target.read(&gpu.device)).unwrap();
+                }
+            }
+        }
     }
 
     /// Window sizes tiling WMs give (#62): full HD, a half and a third tile, and a short strip.
@@ -3771,12 +3863,20 @@ mod tests {
             })
             .unwrap()
             .rect;
-        // + the table's 1 point padding each side.
-        let full = content[3] + 2.0;
+        // + the table's line-wide padding each side.
+        let full = content[3] + 2.0 * theme::LINE;
+        // The panel always ends just under its table.
+        assert!(
+            (t[1] + t[3] - (p[1] + p[3] - PAD)).abs() < 1.0,
+            "{what}: {panel} {p:?} runs on past {table} {t:?}"
+        );
         if full > t[3] + 0.5 {
+            // Rows hidden: the panel reaches the page's bottom, or past it when the table is
+            // down to its few rows and the page scrolls.
+            let body = element(rt, "page-body").rect;
             assert!(
-                (t[1] + t[3] - (p[1] + p[3] - PAD)).abs() < 1.0,
-                "{what}: rows hidden but {table} {t:?} stops above {panel}'s bottom {p:?}"
+                p[1] + p[3] > body[1] + body[3] - widgets::DEPTH_ROOM - 1.0,
+                "{what}: rows hidden but {panel} {p:?} stops above the page's bottom {body:?}"
             );
         } else {
             assert!(

@@ -5,16 +5,17 @@
 
 use chrono::{Datelike, NaiveDate};
 use rune::TextStyle;
-use rune::{Align, El, TextEdit, Tx, col, el, text};
+use rune::{Align, El, TextEdit, Tx, col, el};
 use rune_kit::{Button, ButtonVariant, Cell, Kit, Select, TableState, TableStyle};
 use worksy_core::models::{Agency, Date};
 use worksy_core::{DayKind, ReportDay, ReportRow, Scope};
 
-use crate::attendance::status_color;
+use crate::attendance::status_tone;
 use crate::keymap::{Cmd, Cursor};
 use crate::leave::days;
+use crate::theme::{Tone, tokens};
 use crate::ui::{Section, State, heading, muted};
-use crate::widgets::{CELL_PAD, DataTable, DatePicker, Toast, date_picker, panel, search, tokens};
+use crate::widgets::{CELL_PAD, DataTable, DatePicker, Toast, chip, date_picker, panel, search};
 
 /// The filter option for every agency.
 const ALL: &str = "All agencies";
@@ -215,47 +216,32 @@ impl State {
     }
 }
 
-/// What a day cell shows: its code, colour and, for an unmarked working day, a highlight.
+/// What a day cell shows: its code as a status chip, over the column's shade.
 fn day_cell(s: &State, k: &Kit, i: usize, day: usize) -> Cell {
     let p = &s.monthly;
     let selected = p.cursor.row == i && p.cursor.col == day;
-    let (code, color, fill) = match &p.rows[i].days[day] {
+    let code = match &p.rows[i].days[day] {
         // Not employed, or not happened yet: blank.
-        ReportDay::NotEmployed | ReportDay::Future => ("", None, None),
-        ReportDay::Record(r) => (
-            r.status.short_code(),
-            status_color(k, r.status, r.loss_of_pay),
-            None,
-        ),
-        ReportDay::Calendar(DayKind::Holiday(_)) => (
-            "HO",
-            status_color(k, worksy_core::models::AttendanceStatus::Holiday, 0.0),
-            None,
-        ),
-        ReportDay::Calendar(_) => (
-            "WO",
-            status_color(k, worksy_core::models::AttendanceStatus::WeeklyOff, 0.0),
-            None,
-        ),
-        ReportDay::Unmarked => ("–", Some(k.c.danger.fg), Some(k.c.danger.bg)),
+        ReportDay::NotEmployed | ReportDay::Future => None,
+        ReportDay::Record(r) => Some((r.status.short_code(), status_tone(r.status, r.loss_of_pay))),
+        ReportDay::Calendar(DayKind::Holiday(_)) => Some(("HO", Tone::Holiday)),
+        ReportDay::Calendar(_) => Some(("WO", Tone::WeeklyOff)),
+        ReportDay::Unmarked => Some(("–", Tone::Unmarked)),
     };
-    let t = tokens(k);
     let fill = if selected {
-        Some(t.selected)
+        Some(tokens(k).selected)
     } else {
-        fill.or_else(|| column_fill(s, k, day))
+        column_fill(s, k, day)
     };
     // Pinned to the grid cell's edges, past its padding, so a column's shade has no gaps.
     let mut cell = el()
         .key("cell")
         .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
         .center()
-        .child(
-            text(code)
-                .font(k.ty.body)
-                .color(color.unwrap_or(k.c.text_base)),
-        )
         .on_press(move |s: &mut State| s.open_grid_day(i, day));
+    if let Some((code, tone)) = code {
+        cell = cell.child(chip(k, tone, code));
+    }
     if let Some(f) = fill {
         cell = cell.fill(f);
     }
@@ -364,9 +350,9 @@ fn grid(s: &State, k: &Kit) -> El {
 /// Previous/next month, the month picker and This month.
 fn month_bar(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
     let p = &s.monthly;
-    let ghost = |label: &str, key: &str, f: fn(&mut State)| {
+    let tool = |label: &str, key: &str, f: fn(&mut State)| {
         Button::new(label)
-            .variant(ButtonVariant::Ghost)
+            .variant(ButtonVariant::Neutral)
             .on_press(f)
             .build(k)
             .key(key)
@@ -375,7 +361,7 @@ fn month_bar(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         .key("month-bar")
         .gap(8.0)
         .items_center()
-        .child(ghost("‹ Previous month", "prev-month", |s| {
+        .child(tool("‹ Previous month", "prev-month", |s| {
             s.step_month(-1)
         }))
         .child(date_picker(
@@ -387,8 +373,8 @@ fn month_bar(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
             |s| &mut s.monthly.calendar_picker,
             |s, d| s.show_month(d.year(), d.0.month()),
         ))
-        .child(ghost("Next month ›", "next-month", |s| s.step_month(1)))
-        .child(ghost("This month", "this-month", |s| {
+        .child(tool("Next month ›", "next-month", |s| s.step_month(1)))
+        .child(tool("This month", "this-month", |s| {
             let today = worksy_core::today();
             s.show_month(today.year(), today.0.month());
         }))
@@ -460,6 +446,6 @@ pub fn page(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
             Some(p.rows.len()),
             tools,
             grid(s, k),
-        ).grow(1.0));
+        ));
     crate::widgets::screen(s, "monthly-scroll", page)
 }

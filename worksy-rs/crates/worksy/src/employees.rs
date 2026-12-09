@@ -7,7 +7,9 @@ use rune::{
     Align, El, FileDialogOptions, FileDialogResult, Image, SurfaceFit, TextEdit, Tx, col, el, row,
     text,
 };
-use rune_kit::{Button, ButtonVariant, Cell, Field, Kit, Select, TableState, TextInput};
+use rune_kit::{
+    Button, ButtonVariant, Cell, ControlSize, Field, Kit, Select, TableState, TextInput,
+};
 use worksy_core::models::Agency;
 use worksy_core::{EmployeeInput, ImportReport, ImportRow, ListedEmployee};
 
@@ -461,7 +463,7 @@ pub fn page(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         ),
         filter,
         Button::new("Template")
-            .variant(ButtonVariant::Ghost)
+            .variant(ButtonVariant::Neutral)
             .on_press_tx(|_: &mut State, tx: &mut Tx| save_template(tx))
             .build(k)
             .key("import-template"),
@@ -472,6 +474,7 @@ pub fn page(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         crate::export::button(k, "employee-export", |_| crate::export::What::Employees),
         Button::new("Add employee")
             .variant(ButtonVariant::Contrast)
+            .control_size(ControlSize::Large)
             .on_press_tx(|s: &mut State, tx: &mut Tx| {
                 s.open_employee_form(None);
                 tx.focus("employee-name", true);
@@ -500,17 +503,14 @@ pub fn page(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         form_modal(s, k, id, layer);
     }
     import_dialog(s, k, layer);
-    page = page.child(
-        panel(
-            k,
-            "employee-panel",
-            "Employees",
-            Some(p.list.len()),
-            tools,
-            table(s, k),
-        )
-        .grow(1.0),
-    );
+    page = page.child(panel(
+        k,
+        "employee-panel",
+        "Employees",
+        Some(p.list.len()),
+        tools,
+        table(s, k),
+    ));
     crate::widgets::screen(s, "employees-scroll", page)
 }
 
@@ -529,7 +529,7 @@ fn photo_row(s: &State, k: &Kit) -> El {
     // the modal's edge.
     let mut line = row().key("photo").w_full().gap(8.0).items_center().child(
         Button::new("Choose photo…")
-            .variant(ButtonVariant::Ghost)
+            .variant(ButtonVariant::Neutral)
             .on_press_tx(|_: &mut State, tx: &mut Tx| pick_photo(tx))
             .build(k)
             .key("choose-photo"),
@@ -537,7 +537,7 @@ fn photo_row(s: &State, k: &Kit) -> El {
     if !p.photo.is_empty() {
         line = line.child(
             Button::new("Remove photo")
-                .variant(ButtonVariant::Ghost)
+                .variant(ButtonVariant::Neutral)
                 .on_press(|s: &mut State| s.set_photo(String::new()))
                 .build(k)
                 .key("remove-photo"),
