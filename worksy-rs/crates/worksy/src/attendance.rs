@@ -62,7 +62,6 @@ pub struct Copying {
     /// One per preview row.
     pub ticked: Vec<bool>,
     pub cursor: Cursor,
-    pub table: TableState,
 }
 
 impl Copying {
@@ -184,6 +183,7 @@ pub struct Page {
     pub history_table: TableState,
     /// The open copy preview.
     pub copy: Option<Copying>,
+    pub copy_table: TableState,
     /// Why the shown day can't take a copy; `None` when it can.
     pub copy_blocked: Option<String>,
 }
@@ -212,6 +212,7 @@ impl Default for Page {
             table: TableState::default(),
             history_table: TableState::default(),
             copy: None,
+            copy_table: TableState::default(),
             copy_blocked: None,
         }
     }
@@ -289,8 +290,8 @@ impl State {
                     preview,
                     ticked,
                     cursor: Cursor::default(),
-                    table: TableState::default(),
                 });
+                self.attendance.copy_table = TableState::default();
             }
             Err(e) => self.toast = Some(Toast::error(e.to_string())),
         }
@@ -856,11 +857,11 @@ fn copy_modal(s: &State, k: &Kit, layer: &mut Vec<El>) {
     let table = DataTable::new(
         "copy-table",
         (
-            |s| &s.attendance.copy.as_ref().expect("open").table,
-            |s| &mut s.attendance.copy.as_mut().expect("open").table,
+            |s| &s.attendance.copy_table,
+            |s| &mut s.attendance.copy_table,
         ),
         |s| copy_rows(s).len(),
-        |s, i| format!("copy-{}", copy_rows(s)[i].employee_id),
+        |s, i| format!("copy-{}", copy_rows(s).get(i).map_or(0, |r| r.employee_id)),
     )
     .column("pick", "", 44.0, Align::Center)
     .column("name", "Name", 0.0, Align::Start)
@@ -875,7 +876,9 @@ fn copy_modal(s: &State, k: &Kit, layer: &mut Vec<El>) {
         let Some(c) = &s.attendance.copy else {
             return Cell::text("");
         };
-        let r = &c.preview.rows[i];
+        let Some(r) = c.preview.rows.get(i) else {
+            return Cell::text("");
+        };
         let cell = match (col, r.skip) {
             ("pick", Some(_)) => return Cell::text(""),
             ("pick", None) => {
