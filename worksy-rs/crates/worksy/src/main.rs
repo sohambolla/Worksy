@@ -4207,6 +4207,11 @@ mod tests {
         assert!(!read(&mut rt, |s| s.form_open()), "saved and closed");
         assert_eq!(toast_text(&mut rt).as_deref(), Some("Password changed"));
         read(&mut rt, |s| s.db().login("admin", "s3cret").unwrap());
+        let shown = read(&mut rt, |s| s.profile.account.as_ref().unwrap().updated_at);
+        let stored = read(&mut rt, |s| {
+            s.db().all::<worksy_core::models::User>().unwrap()[0].updated_at
+        });
+        assert_eq!(shown, stored, "the page shows the new change time");
 
         // Appearance: the next flavour, saved.
         press(&mut rt, "j");

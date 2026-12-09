@@ -415,6 +415,10 @@ impl State {
     pub fn change_own_password(&mut self) {
         if self.change_password(self.current_password.text.clone()) {
             self.profile.password = false;
+            // "Password changed" moves to now.
+            if let Some(Ok(p)) = self.session.as_ref().map(|s| self.db().profile(s)) {
+                self.profile.account = Some(p);
+            }
         }
     }
 
