@@ -12,7 +12,9 @@ use worksy_core::models::AttendanceStatus;
 use worksy_core::models::FlagStatus;
 
 use crate::export::What;
+use crate::search::Jump;
 use crate::ui::{Import, Route, Section, State, muted};
+use crate::widgets::Hint;
 
 /// Seconds the first key of a sequence (the `g` of `gg`) waits for the next one.
 pub const SEQUENCE_SECONDS: f64 = 1.0;
@@ -95,16 +97,25 @@ pub enum Cmd {
     Export,
     /// Pick or unpick the selected row.
     Toggle,
+    /// Tick every row that can be ticked.
+    TickAll,
+    /// Preview copying the previous working day's marks (#72).
+    CopyDay,
     /// The attendance export's next format (#69).
     NextFormat,
     /// Move to the next panel of a page with several lists.
     NextPanel,
+    /// Go to a screen, as a dashboard tile or button does (#56).
+    Go(Jump),
     ZoomIn,
     ZoomOut,
     ZoomReset,
     /// Scroll half a view down or up (vim's Ctrl+D / Ctrl+U).
     HalfPageDown,
     HalfPageUp,
+    /// Move the selection a table's height down or up (PageDown / PageUp).
+    PageDown,
+    PageUp,
     /// Show or hide the sidebar overlay on a narrow window.
     ToggleNav,
     /// Scroll the selected row back into view (after a resize). No key runs it.
@@ -112,7 +123,7 @@ pub enum Cmd {
 }
 
 /// One shortcut. `keys` is a sequence of key names: a typed character (`j`, `G` is Shift+G,
-/// `?`), `Esc`, `Enter`, `←`, `→`, or `Ctrl+K`.
+/// `?`), `Esc`, `Enter`, `←`, `→`, `↑`, `↓`, `PgUp`, `PgDn`, or `Ctrl+K`.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Binding {
     pub keys: &'static [&'static str],
@@ -203,8 +214,13 @@ pub const DIALOG: &[Binding] = &[
     bind(&["Esc"], "Cancel", Dialog, Escape),
 ];
 
-/// The Ctrl+K search: Ctrl+N/P move while typing; j/k and the rest once Esc leaves the field.
+/// The Ctrl+K search: the arrows, PgUp/PgDn and Ctrl+N/P move while typing ([`TYPING`]);
+/// j/k and the rest once Esc leaves the field.
 pub const SEARCH: &[Binding] = &[
+    bind(&["↓"], "Next result", Dialog, Down),
+    bind(&["↑"], "Previous result", Dialog, Up),
+    bind(&["PgDn"], "A page of results down", Dialog, PageDown),
+    bind(&["PgUp"], "A page of results up", Dialog, PageUp),
     bind(&["Ctrl+N"], "Next result", Dialog, Down),
     bind(&["Ctrl+P"], "Previous result", Dialog, Up),
     bind(&["j"], "Next result", Dialog, Down),
@@ -219,6 +235,18 @@ pub const SEARCH: &[Binding] = &[
         Dialog,
         Escape,
     ),
+];
+
+/// The keys besides Ctrl chords the search takes from its one-line field (#75). Every other
+/// text field keeps its arrows.
+const TYPING: &[&str] = &["↓", "↑", "PgDn", "PgUp"];
+
+/// The search's hint row, most important first.
+pub const SEARCH_HINTS: &[Hint] = &[
+    (&["↑", "↓"], "select"),
+    (&["Enter"], "open"),
+    (&["Esc"], "close"),
+    (&["PgUp", "PgDn"], "page"),
 ];
 
 /// The help overlay scrolls its list and closes.
@@ -313,6 +341,13 @@ const EMPLOYEES: &[Binding] = &[
         ImportTemplate,
     ),
 ];
+/// The import dialogs' hint row (employees and opening balances).
+pub const IMPORT_HINTS: &[Hint] = &[
+    (&["j", "k"], "move"),
+    (&["y"], "import"),
+    (&["Esc"], "cancel"),
+];
+
 /// The employee import dialog: move through its rows, import, or cancel.
 const IMPORT: &[Binding] = &[
     bind(&["j"], "Next import row", Dialog, Down),
@@ -440,6 +475,24 @@ const ATTENDANCE: &[Binding] = &[
         Screen,
         Mark(AttendanceStatus::WeeklyOff),
     ),
+    bind(
+        &["Y"],
+        "Copy the previous working day's marks",
+        Screen,
+        CopyDay,
+    ),
+];
+
+/// The copy preview (#72): move, tick, tick all, copy or cancel.
+const COPY: &[Binding] = &[
+    bind(&["j"], "Next copy row", Dialog, Down),
+    bind(&["k"], "Previous copy row", Dialog, Up),
+    bind(&["g", "g"], "First copy row", Dialog, First),
+    bind(&["G"], "Last copy row", Dialog, Last),
+    bind(&["x"], "Tick or untick the selected row", Dialog, Toggle),
+    bind(&["a"], "Tick every row that can be copied", Dialog, TickAll),
+    bind(&["y"], "Copy the ticked marks", Dialog, Confirm),
+    bind(&["Esc"], "Cancel the copy", Dialog, Escape),
 ];
 
 /// The monthly grid: Enter opens the selected day in the day view. The grid is a report, so
@@ -475,6 +528,16 @@ const EXPORT: &[Binding] = &[
     bind(&["/"], "Search the list", Dialog, Filter),
     bind(&["y"], "Export", Dialog, Confirm),
     bind(&["Esc"], "Cancel the export", Dialog, Escape),
+];
+
+/// The export dialog's hint row.
+pub const EXPORT_HINTS: &[Hint] = &[
+    (&["y"], "export"),
+    (&["Esc"], "cancel"),
+    (&["j", "k"], "move"),
+    (&["x"], "pick"),
+    (&["s"], "scope"),
+    (&["/"], "search"),
 ];
 
 /// The Exports page (#55): j/k (from [`MOVES`]) pick an export, Enter or x starts it.
@@ -515,11 +578,55 @@ const COMP_OFFS: &[Binding] = &[
     ),
 ];
 
-/// The dashboard: j/k in the focused panel, `f` to the next panel, Enter to deal with the row.
+/// The dashboard: j/k in the focused panel, `f` to the next panel, Enter to deal with the row;
+/// a key for each header button, tile and card (#56).
 const DASHBOARD: &[Binding] = &[
     bind(&["Enter"], "Open the selected row's screen", List, Open),
     bind(&["e"], "Open the selected row's screen", List, Open),
     bind(&["f"], "Next panel", Screen, NextPanel),
+    bind(&["m"], "Mark today's attendance", Screen, Go(Jump::Today)),
+    bind(
+        &["c"],
+        "Holidays & weekly offs",
+        Screen,
+        Go(Jump::Screen(Section::Calendar)),
+    ),
+    bind(
+        &["1"],
+        "Employees (total employees)",
+        Screen,
+        Go(Jump::Screen(Section::Employees)),
+    ),
+    bind(
+        &["2"],
+        "Agencies (active agencies)",
+        Screen,
+        Go(Jump::Screen(Section::Agencies)),
+    ),
+    bind(
+        &["3"],
+        "Today's attendance (attendance %)",
+        Screen,
+        Go(Jump::Today),
+    ),
+    bind(
+        &["4"],
+        "Flags (open flags)",
+        Screen,
+        Go(Jump::Screen(Section::Flags)),
+    ),
+    bind(
+        &["l"],
+        "Leave balances",
+        Screen,
+        Go(Jump::Screen(Section::Leave)),
+    ),
+    bind(
+        &["x"],
+        "Exports",
+        Screen,
+        Go(Jump::Screen(Section::Exports)),
+    ),
 ];
 
 /// The profile page (#64): j/k pick a card, Enter runs its action.
@@ -578,6 +685,8 @@ pub fn active(s: &State) -> Vec<&'static Binding> {
         IMPORT.iter().chain(ZOOM).collect()
     } else if s.leave.opening.is_some() {
         OPENING.iter().chain(ZOOM).collect()
+    } else if s.attendance.copy.is_some() {
+        COPY.iter().chain(ZOOM).collect()
     } else if s.export.what.is_some() {
         EXPORT.iter().chain(ZOOM).collect()
     } else if s.exports.ask.is_some() {
@@ -662,6 +771,10 @@ fn key_name(ev: &KeyEvent) -> Option<String> {
         Key::Escape => Some("Esc".into()),
         Key::Left if m == Default::default() => Some("←".into()),
         Key::Right if m == Default::default() => Some("→".into()),
+        Key::Up if m == Default::default() => Some("↑".into()),
+        Key::Down if m == Default::default() => Some("↓".into()),
+        Key::PageUp if m == Default::default() => Some("PgUp".into()),
+        Key::PageDown if m == Default::default() => Some("PgDn".into()),
         Key::Enter if m == Default::default() => Some("Enter".into()),
         Key::Enter if m.ctrl && !m.alt && !m.logo => Some("Ctrl+Enter".into()),
         _ => None,
@@ -686,7 +799,8 @@ pub fn on_key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
             }
             return true;
         }
-        if !name.starts_with("Ctrl+") {
+        let typing = s.overlay == Some(Overlay::Search) && TYPING.contains(&name.as_str());
+        if !name.starts_with("Ctrl+") && !typing {
             return false;
         }
     }
@@ -791,6 +905,8 @@ fn run(s: &mut State, cmd: Cmd, tx: &mut Tx) {
                 s.finish_employee_import();
             } else if s.leave.opening.is_some() {
                 s.finish_opening_import();
+            } else if s.attendance.copy.is_some() {
+                s.finish_copy_day();
             } else if s.export.what.is_some() {
                 s.start_export(tx);
             } else if s.exports.ask.is_some() {
@@ -909,6 +1025,7 @@ pub fn overlay(s: &State, k: &Kit, layer: &mut Vec<El>) {
             let import: &[Binding] = match s.route {
                 Route::Shell(Section::Employees) => IMPORT,
                 Route::Shell(Section::Leave) => OPENING,
+                Route::Shell(Section::Attendance) => COPY,
                 _ => &[],
             };
             let export = match s.route {
@@ -1024,6 +1141,7 @@ pub(crate) mod tests {
         EMPLOYEES,
         IMPORT,
         OPENING,
+        COPY,
         PICKER,
         HOLIDAYS,
         FLAGS,
@@ -1061,6 +1179,29 @@ pub(crate) mod tests {
         // A grid is a list with columns.
         let grid: Vec<_> = LIST.iter().chain(GRID).chain(SHELL).chain(GLOBAL).collect();
         assert_no_clash("grid screen", &grid);
+    }
+
+    /// Each hint row names keys its dialog binds.
+    #[test]
+    fn hints_name_bound_keys() {
+        for (hints, table) in [
+            (SEARCH_HINTS, SEARCH),
+            (IMPORT_HINTS, IMPORT),
+            (IMPORT_HINTS, OPENING),
+            (EXPORT_HINTS, EXPORT),
+        ] {
+            for (keys, label) in hints {
+                for key in *keys {
+                    assert!(
+                        table.iter().any(|b| b.keys == [*key]),
+                        "{key} ({label}) isn't bound"
+                    );
+                }
+            }
+        }
+        for key in TYPING {
+            assert!(SEARCH.iter().any(|b| b.keys == [*key]), "{key}");
+        }
     }
 
     #[test]

@@ -6,6 +6,7 @@ use crate::calendar::DayKind;
 use crate::db::Db;
 use crate::db::Result;
 use crate::flag::{FlagCounts, ListedFlag};
+use crate::leave::DayCount;
 use crate::models::{AttendanceStatus, Date, FlagStatus};
 
 /// A balance under this many days is low.
@@ -49,6 +50,41 @@ pub struct Dashboard {
     pub open_flags: Vec<ListedFlag>,
     /// Employees whose paid leave or comp off is low, by name.
     pub low: Vec<LowBalance>,
+    /// Active agencies.
+    pub agencies: usize,
+}
+
+impl Dashboard {
+    /// Today's attendance %: see [`attendance_percent`].
+    pub fn attendance_percent(&self) -> Option<f64> {
+        attendance_percent(&self.day)
+    }
+}
+
+/// The day's attendance %: days worked (Present and On site 1, a half day, HDPL and HDCO 0.5,
+/// as the monthly report's Present counts them) over the employees expected, every active
+/// employee less any marked weekly off or holiday. Unmarked employees are expected and count
+/// as not there yet. `None` on a weekly off or holiday, or with no one expected.
+pub fn attendance_percent(day: &Day) -> Option<f64> {
+    if day.default != DayKind::Working {
+        return None;
+    }
+    let (mut worked, mut expected) = (0.0, 0usize);
+    for r in &day.rows {
+        match &r.record {
+            Some(rec)
+                if matches!(
+                    rec.status,
+                    AttendanceStatus::WeeklyOff | AttendanceStatus::Holiday
+                ) => {}
+            Some(rec) => {
+                worked += DayCount::of(rec).present;
+                expected += 1;
+            }
+            None => expected += 1,
+        }
+    }
+    (expected > 0).then(|| worked * 100.0 / expected as f64)
 }
 
 impl Db {
@@ -98,6 +134,7 @@ impl Db {
             flags: self.flag_counts()?,
             open_flags,
             low,
+            agencies: self.agencies("")?.len(),
             day,
         })
     }

@@ -5,15 +5,17 @@
 
 use std::collections::BTreeSet;
 
-use rune::{Align, El, FileDialogOptions, FileDialogResult, TextEdit, Tx, col, row, text};
+use rune::{
+    Align, El, FileDialogOptions, FileDialogResult, ScrollSpec, TextEdit, Tx, col, row, text,
+};
 use rune_kit::{
     Button, ButtonVariant, Cell, Checkbox, ControlSize, Dialog, Kit, SegmentedControl, TableState,
 };
 use worksy_core::{Export, ReportRow, Scope};
 
-use crate::keymap::{Cmd, Cursor};
+use crate::keymap::{Cmd, Cursor, EXPORT_HINTS};
 use crate::ui::{State, heading, muted};
-use crate::widgets::{DataTable, Toast, panel, row_button, search};
+use crate::widgets::{DataTable, Toast, dialog_room, key_hints, panel, row_button, search};
 
 /// Whose rows an export has.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -469,6 +471,8 @@ pub fn button(k: &Kit, key: &str, what: fn(&State) -> What) -> El {
         .key(key)
 }
 
+const EXPORT_W: f32 = 640.0;
+
 /// The export dialog: the scope, a warning about unmarked days, then Export.
 pub fn dialog(s: &State, k: &Kit, layer: &mut Vec<El>) {
     let p = &s.export;
@@ -486,11 +490,14 @@ pub fn dialog(s: &State, k: &Kit, layer: &mut Vec<El>) {
             .wrap()
             .w_full()
     };
+    // The scope scrolls when the window is short; the buttons and keys stay in view.
     let mut body = col()
         .key("export-body")
         .w_full()
+        .shrink()
+        .min_h(0.0)
+        .scroll(ScrollSpec::default())
         .px(16.0)
-        .pb(16.0)
         .gap(12.0);
     if let What::Attendance(..) = what {
         let labels = Layout::ALL.map(Layout::label);
@@ -521,6 +528,7 @@ pub fn dialog(s: &State, k: &Kit, layer: &mut Vec<El>) {
     let buttons = row()
         .key("export-actions")
         .w_full()
+        .px(16.0)
         .gap(8.0)
         .justify_end()
         .child(
@@ -544,12 +552,28 @@ pub fn dialog(s: &State, k: &Kit, layer: &mut Vec<El>) {
         );
     Dialog::new("export", title)
         .description(description)
-        .width(crate::widgets::dialog_width(s, 640.0))
+        .width(crate::widgets::dialog_width(s, EXPORT_W))
         .fit()
         .open(true)
         .close_button(false)
         .on_close(|s: &mut State| s.close_export())
-        .child(body.child(buttons))
+        .child(
+            col()
+                .key("export-frame")
+                .w_full()
+                .shrink()
+                .min_h(0.0)
+                .pb(16.0)
+                .gap(12.0)
+                .child(body)
+                .child(buttons)
+                .child(col().w_full().px(16.0).child(key_hints(
+                    k,
+                    "export-keys",
+                    EXPORT_HINTS,
+                    dialog_room(s, EXPORT_W),
+                ))),
+        )
         .build(k, layer);
 }
 
