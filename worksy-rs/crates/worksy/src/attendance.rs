@@ -1051,7 +1051,7 @@ fn copy_modal(s: &State, k: &Kit, layer: &mut Vec<El>) {
         format!("Copy {source} to {}", short_day(c.preview.target)),
         State::close_copy_day,
     )
-    .subtitle(format!(
+    .note(format!(
         "{ticked} of {} mark(s){scope} ticked. Present and On site are ticked; tick Half day \
          and Absent by hand. Existing marks and leave are never copied.",
         c.preview.rows.len()

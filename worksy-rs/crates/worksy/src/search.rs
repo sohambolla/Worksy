@@ -2,14 +2,12 @@
 //! dashboard) makes to a screen with a record selected. The matching lives in core.
 
 use rune::{Align, El, TextEdit, Tx, col};
-use rune_kit::{Cell, Dialog, Kit, TableState, TextInput};
+use rune_kit::{Cell, Kit, TableState, TextInput};
 use worksy_core::{HitKind, fuzzy_score};
 
 use crate::keymap::{Cmd, Cursor, Overlay, SEARCH_HINTS};
 use crate::ui::{Section, State};
-use crate::widgets::{
-    DataTable, Toast, dialog_room, dialog_width, key_hints, row_button_tx, rows_fitting,
-};
+use crate::widgets::{DataTable, Toast, dialog_room, key_hints, row_button_tx, rows_fitting};
 
 /// Where a jump lands: a screen, with the record selected and, for the dashboard's rows, its
 /// form or detail open.
@@ -225,7 +223,8 @@ impl State {
 const SEARCH_W: f32 = 560.0;
 /// The search dialog's height less its table's: the layer's margins, the dialog's header, the
 /// field, two gaps, the hint row and the bottom padding. `search_hints_fit_on_one_line` checks it.
-const SEARCH_CHROME: f32 = 2.0 * 16.0 + 50.0 + 28.0 + 2.0 * 12.0 + 16.0 + 16.0;
+const SEARCH_CHROME: f32 =
+    2.0 * 16.0 + crate::widgets::MODAL_HEADER + 28.0 + 2.0 * 12.0 + 16.0 + 16.0;
 
 /// The result rows the dialog shows: a full table's, fewer on a short window so the dialog and
 /// its hint row stay in it (#75). PgUp/PgDn move this many.
@@ -290,13 +289,8 @@ pub fn overlay(s: &State, k: &Kit, layer: &mut Vec<El>) {
             SEARCH_HINTS,
             dialog_room(s, SEARCH_W),
         ));
-    let at = layer.len();
-    Dialog::new("search", "Search")
-        .width(dialog_width(s, SEARCH_W))
-        .fit()
-        .open(true)
-        .on_close(|s: &mut State| s.overlay = None)
-        .child(body)
-        .build(k, layer);
-    crate::widgets::dialog_motion(s, layer, at);
+    crate::widgets::Modal::new("search", "Search", |s| s.overlay = None)
+        .width(SEARCH_W)
+        .close_button()
+        .build(s, k, body, layer);
 }

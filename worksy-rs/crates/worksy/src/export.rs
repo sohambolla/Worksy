@@ -525,7 +525,7 @@ pub fn dialog(s: &State, k: &Kit, layer: &mut Vec<El>) {
         "Export…"
     };
     FormModal::new("export", title, State::close_export)
-        .subtitle(description)
+        .note(description)
         .width(EXPORT_W)
         .split()
         .child(body)

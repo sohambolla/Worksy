@@ -6,7 +6,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use rune::{El, Key, KeyEvent, ScrollSpec, Tx, col, row, text};
-use rune_kit::{Dialog, Kit};
+use rune_kit::Kit;
 use worksy_core::models::AttendanceStatus;
 
 use worksy_core::models::FlagStatus;
@@ -1168,14 +1168,12 @@ pub fn overlay(s: &State, k: &Kit, layer: &mut Vec<El>) {
                         .child(muted(k, "label", b.label)),
                 );
             }
-            let at = layer.len();
-            Dialog::new("help", "Keyboard shortcuts")
-                .width(crate::widgets::dialog_width(s, 480.0))
-                .fit()
-                .open(true)
-                .on_close(close)
-                .child(
-                    // Dialog::fit caps the panel at the window; the list scrolls in what's left.
+            crate::widgets::Modal::new("help", "Keyboard shortcuts", close)
+                .close_button()
+                .build(
+                    s,
+                    k,
+                    // The panel is capped at the window; the list scrolls in what's left.
                     col()
                         .key(HELP_SCROLL)
                         .w_full()
@@ -1183,9 +1181,8 @@ pub fn overlay(s: &State, k: &Kit, layer: &mut Vec<El>) {
                         .min_h(0.0)
                         .scroll(ScrollSpec::default())
                         .child(list),
-                )
-                .build(k, layer);
-            crate::widgets::dialog_motion(s, layer, at);
+                    layer,
+                );
         }
     }
 }
