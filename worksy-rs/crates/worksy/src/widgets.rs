@@ -1376,27 +1376,30 @@ const RULES: [&str; 3] = [
     "– not marked counts as absent",
     "Payable = Total − Absent",
 ];
-/// The help button's diameter, and its room from the window's corner.
-const FAB: f32 = 32.0;
-const FAB_MARGIN: f32 = 24.0;
-
-/// The round `?` help button floating at the bottom right of the day view and the grid, and
-/// the code legend it opens (`i`, #80). Esc or a press outside closes it.
-pub fn legend(s: &State, k: &Kit, layer: &mut Vec<El>) {
+/// The round `?` help button for the day view's and the grid's panel toolbar, and the code
+/// legend it opens below it (`i`, #80). In the toolbar it never covers the table. Esc or a
+/// press outside closes it.
+pub fn legend(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
+    // Round, as tall as the toolbar's other buttons.
+    let d = k
+        .metrics
+        .button
+        .unwrap_or_else(|| rune_kit::ButtonMetrics::kit(k))
+        .get(ControlSize::Regular)
+        .height;
     let button = Button::new("?")
         .help("What the codes mean  i")
         .on_press(|s: &mut State| s.legend = !s.legend)
         .build(k)
         .key("legend-button")
         .label("What the codes mean")
-        .w(FAB)
-        .h(FAB)
+        .w(d)
         .px(0.0)
-        .radius(FAB / 2.0);
+        .radius(d / 2.0);
     let mut popover = Popover::new("legend")
         .title("What the codes mean")
         .trigger(button)
-        .placement(Placement::TopEnd)
+        .placement(Placement::BottomEnd)
         .open(s.legend)
         .on_close(|s: &mut State| s.legend = false);
     if s.legend {
@@ -1426,13 +1429,8 @@ pub fn legend(s: &State, k: &Kit, layer: &mut Vec<El>) {
                 .child(rules),
         );
     }
-    // The button goes under its popover.
     let at = layer.len();
-    layer.push(el());
     let trigger = popover.build(k, layer);
-    popover_motion(s, layer, at + 1);
-    layer[at] = row()
-        .key("legend-fab")
-        .pin(None, None, Some(FAB_MARGIN), Some(FAB_MARGIN))
-        .child(trigger);
+    popover_motion(s, layer, at);
+    trigger
 }

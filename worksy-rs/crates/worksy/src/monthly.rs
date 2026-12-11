@@ -684,6 +684,7 @@ pub fn page(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         ),
         filter,
         export,
+        crate::widgets::legend(s, k, layer),
     ];
     let unmarked: usize = p.rows.iter().map(ReportRow::unmarked).sum();
     let month = p.first().0.format("%B %Y");
@@ -691,7 +692,6 @@ pub fn page(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         0 => format!("{month}"),
         n => format!("{month} · {n} unmarked working day(s), counted absent"),
     };
-    crate::widgets::legend(s, k, layer);
     let page = col()
         .key("monthly")
         .w_full()
