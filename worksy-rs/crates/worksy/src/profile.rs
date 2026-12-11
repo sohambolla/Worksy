@@ -230,8 +230,14 @@ fn value(k: &Kit, t: impl Into<String>) -> El {
     text(t.into()).font(k.ty.body).color(k.c.text_base).wrap()
 }
 
+/// Monospaced text that fills the rest of its row. The mono face is the system's, so its width
+/// differs between machines; filling keeps the layout (and the snapshots) the same everywhere.
 fn mono(k: &Kit, t: impl Into<String>) -> El {
-    text(t.into()).font(k.ty.mono).color(k.c.text_base).wrap()
+    text(t.into())
+        .font(k.ty.mono)
+        .color(k.c.text_base)
+        .wrap()
+        .grow(1.0)
 }
 
 /// A labelled group inside a card.
@@ -454,7 +460,7 @@ fn data(s: &State, k: &Kit) -> El {
                     .w_full()
                     .gap(8.0)
                     .items_center()
-                    .child(mono(k, &i.data_dir).shrink().min_w(0.0))
+                    .child(mono(k, &i.data_dir).grow(1.0).min_w(0.0))
                     .child(button(k, "copy-data-dir", "Copy", |s, tx| {
                         s.copy_data_dir(tx)
                     })),
