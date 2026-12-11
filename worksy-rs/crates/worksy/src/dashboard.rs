@@ -1,16 +1,18 @@
-//! The dashboard: today's attendance by status, who is still unmarked, open flags and low
-//! balances, one panel each. Enter on a row jumps to the screen that deals with it.
+//! The dashboard (#16, reworked in #56): a header with today's date and quick actions, four KPI
+//! tiles, today's attendance overview, cards for leave and exports, then who is still
+//! unmarked, open flags and low balances, one panel each. Enter on a row jumps to the screen
+//! that deals with it; every tile and button has a key too.
 
-use rune::{Align, El, ScrollSpec, Tx, col};
-use rune_kit::{Cell, Kit, TableState};
-use worksy_core::Dashboard;
+use rune::{Align, El, ScrollSpec, Tx, col, el, row, text};
+use rune_kit::{Button, ButtonVariant, Cell, ControlSize, Kit, TableState};
+use worksy_core::models::AttendanceStatus as S;
+use worksy_core::{Dashboard, DayKind};
 
-use crate::attendance::{status_label, status_tone};
 use crate::keymap::{Cmd, Cursor};
 use crate::search::Jump;
-use crate::theme::Tone;
-use crate::ui::{State, heading};
-use crate::widgets::{DataTable, Toast, chip, panel, row_button_tx};
+use crate::theme::{PANEL_RADIUS, Tone, tokens};
+use crate::ui::{Section, State, heading, muted};
+use crate::widgets::{DAYS, DataTable, Toast, panel, row_button_tx};
 
 /// The panels j/k/Enter work in, in page order; `f` moves between them.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -28,7 +30,6 @@ pub struct Page {
     pub data: Option<Dashboard>,
     pub focus: Focus,
     pub cursor: Cursor,
-    pub counts: TableState,
     pub unmarked: TableState,
     pub flags: TableState,
     pub low: TableState,
@@ -91,6 +92,7 @@ impl State {
                     self.jump(j, tx);
                 }
             }
+            Cmd::Go(j) => self.jump(j, tx),
             _ => {}
         }
     }
@@ -149,22 +151,20 @@ fn days(n: f64) -> String {
 }
 
 pub fn page(s: &State, k: &Kit) -> El {
-    let mut page =
-        col()
-            .key("dashboard")
-            .w_full()
-            .gap(16.0)
-            .child(heading(k, "page-title", "Dashboard"));
+    let mut page = col().key("dashboard").w_full().gap(16.0);
     if let Some(d) = &s.dashboard.data {
         page = page
+            .child(header(k, d))
+            .child(tiles(k, d))
             .child(panel(
                 k,
-                "counts-panel",
-                format!("Today · {}", d.day.date.0.format("%A, %-d %B %Y")),
-                Some(d.day.rows.len()),
+                "overview-panel",
+                "Today's attendance overview",
+                None,
                 vec![],
-                counts(s, k),
+                overview(k, d),
             ))
+            .child(cards(k))
             .child(panel(
                 k,
                 panel_key(Focus::Unmarked),
@@ -189,6 +189,8 @@ pub fn page(s: &State, k: &Kit) -> El {
                 vec![],
                 low(s, k),
             ));
+    } else {
+        page = page.child(heading(k, "page-title", "Workforce attendance"));
     }
     col()
         .key("dashboard-scroll")
@@ -200,37 +202,329 @@ pub fn page(s: &State, k: &Kit) -> El {
         .child(page)
 }
 
-/// Records per status, then the unmarked count: the same numbers as the day view.
-fn counts(s: &State, k: &Kit) -> El {
-    fn rows(s: &State) -> usize {
-        dash(s).by_status.len() + 1
+/// The title, the active agencies and today's date, then Calendar and Mark attendance.
+fn header(k: &Kit, d: &Dashboard) -> El {
+    let agencies = match d.agencies {
+        1 => "1 active agency".to_owned(),
+        n => format!("{n} active agencies"),
+    };
+    let button = |label: &str, key: &str, variant, to: Jump| {
+        Button::new(label)
+            .variant(variant)
+            .control_size(ControlSize::Large)
+            .on_press_tx(move |s: &mut State, tx: &mut Tx| s.jump(to, tx))
+            .build(k)
+            .key(key)
+    };
+    row()
+        .key("dashboard-head")
+        .w_full()
+        .flex_wrap()
+        .gap(12.0)
+        .items_center()
+        .child(
+            col()
+                .key("dashboard-title")
+                .gap(2.0)
+                .child(heading(k, "page-title", "Workforce attendance"))
+                .child(
+                    text(format!(
+                        "{agencies} · {}",
+                        d.day.date.0.format("%A, %-d %B %Y")
+                    ))
+                    .key("dashboard-subtitle")
+                    .font(k.ty.body)
+                    .color(k.c.text_muted),
+                ),
+        )
+        .child(el().grow(1.0))
+        .child(button(
+            "Calendar",
+            "open-calendar",
+            ButtonVariant::Neutral,
+            Jump::Screen(Section::Calendar),
+        ))
+        .child(button(
+            "Mark attendance",
+            "mark-attendance",
+            ButtonVariant::Contrast,
+            Jump::Today,
+        ))
+}
+
+/// A raised, pressable card: a tile or a quick-action card. Tab reaches it, Space or Return
+/// presses it, and the keymap has a key for it.
+fn card(k: &Kit, key: &str, to: Jump, body: Vec<El>) -> El {
+    let t = tokens(k);
+    let mut c = col()
+        .key(key)
+        .grow(1.0)
+        .min_w(220.0)
+        .gap(6.0)
+        .padding(16.0)
+        .radius(PANEL_RADIUS)
+        .fill(t.page)
+        .focusable(true)
+        .on_press_tx(move |s: &mut State, tx: &mut Tx| s.jump(to, tx));
+    for sh in t.raised() {
+        c = c.box_shadow(sh);
     }
-    DataTable::new(
-        "count-table",
-        (|s| &s.dashboard.counts, |s| &mut s.dashboard.counts),
-        rows,
-        |s, i| match dash(s).by_status.get(i) {
-            Some((st, _)) => format!("status-{}", st.as_str()),
-            None => "status-unmarked".into(),
-        },
-    )
-    .column("status", "Status", 0.0, Align::Start)
-    .column("n", "Employees", 110.0, Align::End)
-    .cells({
-        let k = k.clone();
-        move |s, i, col| {
-            let d = dash(s);
-            let (label, tone, n) = match d.by_status.get(i) {
-                Some(&(st, n)) => (status_label(st), status_tone(st, 0.0), n),
-                None => ("Unmarked", Tone::Unmarked, d.unmarked.len()),
-            };
-            match col {
-                "status" => Cell::el(chip(&k, tone, label)),
-                _ => Cell::text(n.to_string()).mono(),
-            }
+    c.children(body)
+}
+
+fn tile_value(k: &Kit, v: String) -> El {
+    text(v).key("tile-value").font(
+        rune::TextStyle {
+            size: 28.0,
+            ..k.ty.ui_medium
         }
-    })
-    .build(s, k)
+        .lh(34.0),
+    )
+}
+
+fn tile_label(k: &Kit, label: &str) -> El {
+    text(label.to_owned())
+        .key("tile-label")
+        .font(k.ty.body)
+        .color(k.c.text_muted)
+}
+
+/// Total employees, active agencies, today's attendance % and open flags.
+fn tiles(k: &Kit, d: &Dashboard) -> El {
+    let tile = |key: &str, label: &str, value: String, foot: El, to: Jump| {
+        card(
+            k,
+            key,
+            to,
+            vec![
+                tile_label(k, label),
+                tile_value(k, value).color(k.c.text_base),
+                foot,
+            ],
+        )
+    };
+    let percent = match d.attendance_percent() {
+        Some(p) => format!("{p:.0}%"),
+        None => "No work today".into(),
+    };
+    let marked = groups(d);
+    let breakdown = if marked.iter().all(|g| g.2 == 0) {
+        muted(
+            k,
+            "tile-foot",
+            match d.day.default {
+                DayKind::Working => "Nothing marked yet",
+                _ => "Weekly off or holiday",
+            },
+        )
+    } else {
+        legend(k, &marked, false)
+    };
+    row()
+        .key("tiles")
+        .w_full()
+        .flex_wrap()
+        .gap(16.0)
+        .child(tile(
+            "tile-employees",
+            "Total employees",
+            d.day.rows.len().to_string(),
+            muted(k, "tile-foot", "Active, across every agency"),
+            Jump::Screen(Section::Employees),
+        ))
+        .child(tile(
+            "tile-agencies",
+            "Active agencies",
+            d.agencies.to_string(),
+            muted(k, "tile-foot", "With their leave policies"),
+            Jump::Screen(Section::Agencies),
+        ))
+        .child(tile(
+            "tile-attendance",
+            "Today's attendance",
+            percent,
+            breakdown,
+            Jump::Today,
+        ))
+        .child(tile(
+            "tile-flags",
+            "Open flags",
+            (d.flags.open + d.flags.under_review).to_string(),
+            muted(
+                k,
+                "tile-foot",
+                format!("{} under review", d.flags.under_review),
+            ),
+            Jump::Screen(Section::Flags),
+        ))
+}
+
+/// The overview's status groups: label, colour, and today's records in it.
+type Group = (&'static str, Tone, usize);
+
+/// Today's records by group, as the day view and the grid colour them. Weekly offs marked on a
+/// working day are rare, so their group only shows when there are some.
+fn groups(d: &Dashboard) -> Vec<Group> {
+    let n = |of: &[S]| -> usize {
+        d.by_status
+            .iter()
+            .filter(|(st, _)| of.contains(st))
+            .map(|(_, n)| n)
+            .sum()
+    };
+    let mut g = vec![
+        ("Present", Tone::Present, n(&[S::Present])),
+        ("On site", Tone::OnSite, n(&[S::OnSite])),
+        ("Half day", Tone::HalfDay, n(&[S::HalfDay])),
+        ("PL/HDPL", Tone::PaidLeave, n(&[S::PaidLeave, S::HalfDayPl])),
+        (
+            "Comp off/HDCO",
+            Tone::CompOff,
+            n(&[S::CompOff, S::HalfDayCo]),
+        ),
+        ("Holiday", Tone::Holiday, n(&[S::Holiday])),
+        ("Absent", Tone::Absent, n(&[S::Absent])),
+    ];
+    let off = n(&[S::WeeklyOff]);
+    if off > 0 {
+        g.insert(6, ("Weekly off", Tone::WeeklyOff, off));
+    }
+    g
+}
+
+/// A dot in the status's colour, its label and its count; `all` keeps the empty groups.
+fn legend(k: &Kit, groups: &[Group], all: bool) -> El {
+    let t = tokens(k);
+    row().key("legend").w_full().flex_wrap().gap(12.0).children(
+        groups
+            .iter()
+            .filter(|g| all || g.2 > 0)
+            .map(|&(label, tone, n)| {
+                row()
+                    .key(format!("legend-{label}"))
+                    .gap(6.0)
+                    .items_center()
+                    .child(
+                        el().key("dot")
+                            .size(10.0, 10.0)
+                            .radius(5.0)
+                            .fill(t.hue(tone)),
+                    )
+                    .child(
+                        text(format!("{label} {n}"))
+                            .key("legend-text")
+                            .font(k.ty.body)
+                            .color(k.c.text_base),
+                    )
+            }),
+    )
+}
+
+/// A bar split by group, each part as wide as its count.
+fn stacked_bar(k: &Kit, groups: &[Group]) -> El {
+    let t = tokens(k);
+    row()
+        .key("status-bar")
+        .w_full()
+        .h(14.0)
+        .clip_rounded(7.0)
+        .fill(t.stripe)
+        .children(groups.iter().filter(|g| g.2 > 0).map(|&(label, tone, n)| {
+            el().key(format!("bar-{label}"))
+                .h_full()
+                .min_w(0.0)
+                .grow(n as f32)
+                .fill(t.hue(tone))
+        }))
+}
+
+/// Not a working day; or who is still unmarked with Mark now, over the marked ones'
+/// breakdown; or, with everyone marked, the full breakdown.
+fn overview(k: &Kit, d: &Dashboard) -> El {
+    let body = col().key("overview").w_full().gap(12.0);
+    let note = |t: String| {
+        text(t)
+            .key("overview-note")
+            .font(k.ty.ui_medium)
+            .color(k.c.text_base)
+    };
+    match &d.day.default {
+        DayKind::WeeklyOff => return body.child(note("Today is a weekly off.".into())),
+        DayKind::Holiday(name) => {
+            return body.child(note(format!("Today is a holiday: {name}.")));
+        }
+        DayKind::Working => {}
+    }
+    if d.day.rows.is_empty() {
+        return body.child(muted(k, "overview-empty", "No active employees yet."));
+    }
+    let g = groups(d);
+    if d.unmarked.is_empty() {
+        return body
+            .child(note("Everyone is marked for today.".into()))
+            .child(stacked_bar(k, &g))
+            .child(legend(k, &g, true));
+    }
+    let n = d.unmarked.len();
+    let mut body = body.child(
+        row()
+            .key("unmarked-note")
+            .w_full()
+            .flex_wrap()
+            .gap(12.0)
+            .items_center()
+            .child(note(match n {
+                1 => "1 employee not marked yet".into(),
+                n => format!("{n} employees not marked yet"),
+            }))
+            .child(
+                Button::new("Mark now")
+                    .variant(ButtonVariant::Contrast)
+                    .on_press_tx(|s: &mut State, tx: &mut Tx| s.jump(Jump::Today, tx))
+                    .build(k)
+                    .key("mark-now"),
+            ),
+    );
+    if g.iter().any(|g| g.2 > 0) {
+        body = body.child(stacked_bar(k, &g)).child(legend(k, &g, false));
+    }
+    body
+}
+
+/// Leave balances and Exports.
+fn cards(k: &Kit) -> El {
+    let quick = |key: &str, title: &str, line: &str, to: Jump| {
+        card(
+            k,
+            key,
+            to,
+            vec![
+                text(title.to_owned())
+                    .key("card-title")
+                    .role("heading")
+                    .font(k.ty.ui_medium)
+                    .color(k.c.text_base),
+                muted(k, "card-line", line),
+            ],
+        )
+    };
+    row()
+        .key("cards")
+        .w_full()
+        .flex_wrap()
+        .gap(16.0)
+        .child(quick(
+            "card-leave",
+            "Leave balances",
+            "Paid leave and comp off left for each employee, with the ledger behind it.",
+            Jump::Screen(Section::Leave),
+        ))
+        .child(quick(
+            "card-exports",
+            "Exports",
+            "Employees, attendance, leave, comp offs and flags as Excel workbooks.",
+            Jump::Screen(Section::Exports),
+        ))
 }
 
 fn unmarked(s: &State, k: &Kit) -> El {
@@ -267,9 +561,9 @@ fn open_flags(s: &State, k: &Kit) -> El {
         |s, i| format!("open-flag-{}", dash(s).open_flags[i].flag.id),
     )
     .column("employee", "Employee", 0.0, Align::Start)
-    .column("date", "Date", 100.0, Align::End)
+    .date("date", "Date")
     .column("reason", "Reason", 0.0, Align::Start)
-    .column("status", "Status", 110.0, Align::Start)
+    .fit("status", "Status", ["Open", "Under review"], Align::Start)
     .cells(|s, i, col| {
         let l = &dash(s).open_flags[i];
         match col {
@@ -301,8 +595,13 @@ fn low(s: &State, k: &Kit) -> El {
     )
     .column("name", "Employee", 0.0, Align::Start)
     .column("agency", "Agency", 0.0, Align::Start)
-    .column("pl", "Paid leave", 100.0, Align::End)
-    .column("co", "Comp off", 100.0, Align::End)
+    .fit(
+        "pl",
+        "Paid leave",
+        [DAYS[0], DAYS[1], "No policy"],
+        Align::End,
+    )
+    .fit("co", "Comp off", DAYS, Align::End)
     .cells(|s, i, col| {
         let l = &dash(s).low[i];
         match col {

@@ -11,7 +11,7 @@ use rune_kit::{
     Button, ButtonVariant, Cell, ControlSize, Field, Kit, Sidebar, SidebarRow, Spinner, TableState,
     TextInput,
 };
-use worksy_core::{DB_FILE, Db, MigrateReport, Profile, Session, Settings, Theme};
+use worksy_core::{DB_FILE, Db, MigrateReport, Session, Settings, Theme};
 
 use crate::agencies;
 use crate::attendance;
@@ -23,6 +23,7 @@ use crate::holidays::{self, Holidays};
 use crate::keymap::{self, Overlay, Pending};
 use crate::leave;
 use crate::monthly;
+use crate::profile;
 use crate::search::Search;
 use crate::theme;
 use crate::widgets::{self, Confirm, DataTable, Toast};
@@ -120,8 +121,8 @@ pub struct State {
     pub route: Route,
     /// The signed-in admin, in memory only.
     pub session: Option<Session>,
-    /// Loaded when the profile page opens.
-    pub profile: Option<Profile>,
+    /// The profile page (#64).
+    pub profile: profile::Page,
     pub username: TextEdit,
     /// The login password. Kept until a forced change is done, as its "current password".
     pub password: TextEdit,
@@ -159,7 +160,7 @@ pub struct State {
     pub overlay: Option<Overlay>,
     /// A half-typed key sequence.
     pub pending: Option<Pending>,
-    /// UI settings (the zoom), from `settings_file`.
+    /// UI settings (zoom, theme, reduced motion), from `settings_file`.
     pub settings: Settings,
     /// Where `settings` are saved. `None` keeps them in memory only (tests, no `$HOME`).
     pub settings_file: Option<PathBuf>,
@@ -188,7 +189,7 @@ impl State {
             data_dir,
             db,
             session: None,
-            profile: None,
+            profile: profile::Page::default(),
             username: TextEdit::default(),
             password: TextEdit::default(),
             current_password: TextEdit::default(),
@@ -252,27 +253,35 @@ impl State {
         } else {
             self.settings.step_zoom(steps)
         };
-        if changed
-            && let Some(file) = &self.settings_file
-            && let Err(e) = self.settings.save(file)
-        {
-            self.toast = Some(Toast::error(format!("Could not save the zoom: {e}")));
-            return;
+        if !changed || self.save_settings("zoom") {
+            self.toast = Some(Toast::info(format!("Zoom {}%", self.settings.zoom)));
         }
-        self.toast = Some(Toast::info(format!("Zoom {}%", self.settings.zoom)));
     }
 
     /// Switches the colour theme at once and saves it.
     pub fn set_theme(&mut self, theme: Theme) {
-        if self.settings.theme == theme {
-            return;
+        if self.settings.theme != theme {
+            self.settings.theme = theme;
+            self.save_settings("theme");
         }
-        self.settings.theme = theme;
+    }
+
+    /// Turns reduced motion on or off and saves it.
+    pub fn set_reduced_motion(&mut self, on: bool) {
+        self.settings.reduced_motion = on;
+        self.save_settings("motion setting");
+    }
+
+    /// Saves the settings to `settings_file`. On failure toasts that `what` was not saved and
+    /// returns false.
+    fn save_settings(&mut self, what: &str) -> bool {
         if let Some(file) = &self.settings_file
             && let Err(e) = self.settings.save(file)
         {
-            self.toast = Some(Toast::error(format!("Could not save the theme: {e}")));
+            self.toast = Some(Toast::error(format!("Could not save the {what}: {e}")));
+            return false;
         }
+        true
     }
 
     /// The app could not open the data dir's database; `why` is shown in the window.
@@ -412,7 +421,11 @@ impl State {
 
     pub fn change_own_password(&mut self) {
         if self.change_password(self.current_password.text.clone()) {
-            self.go(Section::Profile);
+            self.profile.password = false;
+            // "Password changed" moves to now.
+            if let Some(Ok(p)) = self.session.as_ref().map(|s| self.db().profile(s)) {
+                self.profile.account = Some(p);
+            }
         }
     }
 
@@ -462,12 +475,7 @@ impl State {
             self.load_flags();
         }
         if section == Section::Profile {
-            let profile = self.session.as_ref().map(|s| self.db().profile(s));
-            match profile {
-                Some(Ok(p)) => self.profile = Some(p),
-                Some(Err(e)) => self.toast = Some(Toast::error(e.to_string())),
-                None => {}
-            }
+            self.load_profile();
         }
     }
 
@@ -490,6 +498,7 @@ impl State {
             Route::Shell(Section::Attendance) => self.attendance.form.is_some(),
             Route::Shell(Section::Leave) => self.leave.form.is_some(),
             Route::Shell(Section::CompOffs) => self.comp_offs.form.is_some(),
+            Route::Shell(Section::Profile) => self.profile.password,
             _ => false,
         }
     }
@@ -515,6 +524,7 @@ impl State {
             Route::Shell(Section::Attendance) => self.save_attendance_form(tx),
             Route::Shell(Section::Leave) => self.save_leave_entry(tx),
             Route::Shell(Section::CompOffs) => self.save_comp_off(tx),
+            Route::Shell(Section::Profile) => self.change_own_password(),
             _ => {}
         }
     }
@@ -523,7 +533,7 @@ impl State {
         match action {
             Action::Logout => {
                 self.session = None;
-                self.profile = None;
+                self.profile = profile::Page::default();
                 self.form_error = None;
                 self.clear_passwords();
                 self.route = Route::Login;
@@ -559,6 +569,10 @@ const PAGE_PAD: f32 = 32.0;
 pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     // Rune's page zoom: text, spacing, icons and hit areas scale together.
     cx.zoom(f32::from(s.settings.zoom) / 100.0);
+    // Off leaves the desktop's own preference.
+    if s.settings.reduced_motion {
+        cx.reduced_motion(true);
+    }
     // Layout reads settle in the commit that lays out, so the first frame already fits.
     if let Some(size) = cx.layout_size("root") {
         s.window.set(size);
@@ -657,7 +671,7 @@ pub(crate) fn error_line(s: &State, k: &Kit) -> Option<El> {
     )
 }
 
-fn password_field(
+pub(crate) fn password_field(
     k: &Kit,
     key: &str,
     label: &str,
@@ -749,7 +763,7 @@ fn first_run(s: &State, k: &Kit) -> El {
                 |s, i| format!("count-{}", counts(s)[i].0),
             )
             .column("table", "Table", 0.0, Align::Start)
-            .column("rows", "Rows", 90.0, Align::End)
+            .fit("rows", "Rows", ["0000000"], Align::End)
             .cells(|s, i, col| {
                 let (table, n) = counts(s)[i];
                 match col {
@@ -975,7 +989,7 @@ fn shell(s: &State, k: &Kit, current: Section, layer: &mut Vec<El>) -> El {
             .min_h(0.0)
             .scroll(ScrollSpec::default())
             .padding(widgets::DEPTH_ROOM)
-            .child(profile(s, k)),
+            .child(profile::page(s, k, layer)),
         Section::Calendar => holidays::page(s, k, layer),
         Section::Agencies => agencies::page(s, k, layer),
         Section::Employees => employees::page(s, k, layer),
@@ -1074,189 +1088,4 @@ fn shell(s: &State, k: &Kit, current: Section, layer: &mut Vec<El>) -> El {
                 .child(page),
         ),
     )
-}
-
-fn profile(s: &State, k: &Kit) -> El {
-    let mut page =
-        col()
-            .key("profile")
-            .w(420.0)
-            .gap(16.0)
-            .child(heading(k, "page-title", "Profile"));
-    if let Some(p) = &s.profile {
-        let line = |key: &str, label: &str, value: String| {
-            row()
-                .key(key)
-                .gap(8.0)
-                .child(
-                    text(label.to_owned())
-                        .font(k.ty.body)
-                        .color(k.c.text_muted)
-                        .w(120.0),
-                )
-                .child(text(value).font(k.ty.body).color(k.c.text_base))
-        };
-        page = page
-            .child(line("profile-username", "Username", p.username.clone()))
-            .child(line("profile-role", "Role", p.role.as_str().to_owned()))
-            .child(line(
-                "profile-created",
-                "Created",
-                format!("{} UTC", p.created_at),
-            ))
-            .child(line(
-                "profile-updated",
-                "Last changed",
-                format!("{} UTC", p.updated_at),
-            ));
-        if let Some(name) = &p.employee_name {
-            page = page.child(line("profile-employee", "Employee", name.clone()));
-        }
-    }
-    page = page
-        .child(
-            text("Change password")
-                .key("change-title")
-                .font(k.ty.ui_medium)
-                .color(k.c.text_base)
-                .mt(16.0),
-        )
-        .child(password_field(
-            k,
-            "current-password",
-            "Current password",
-            &s.current_password,
-            |s| &mut s.current_password,
-            State::change_own_password,
-        ))
-        .child(password_field(
-            k,
-            "new-password",
-            "New password",
-            &s.new_password,
-            |s| &mut s.new_password,
-            State::change_own_password,
-        ))
-        .child(password_field(
-            k,
-            "repeat-password",
-            "Repeat new password",
-            &s.repeat_password,
-            |s| &mut s.repeat_password,
-            State::change_own_password,
-        ));
-    if let Some(e) = error_line(s, k) {
-        page = page.child(e);
-    }
-    page.child(
-        Button::new("Change password")
-            .on_press(|s: &mut State| s.change_own_password())
-            .build(k)
-            .key("change-password"),
-    )
-    .child(zoom_control(s, k))
-    .child(theme_picker(s, k))
-}
-
-/// Profile's theme picker: each Catppuccin flavour with a swatch of its colours. Picking one
-/// applies it at once and saves it.
-fn theme_picker(s: &State, k: &Kit) -> El {
-    let t = theme::tokens(k);
-    let option = |flavour: Theme| {
-        let p = theme::colours(flavour);
-        let accent = theme::tokens_of(flavour).accent;
-        let on = flavour == s.settings.theme;
-        let swatch = row().key("swatch").gap(3.0).children(
-            [p.base, p.surface1, p.text, accent, p.green, p.peach, p.red].map(|c| {
-                rune::el()
-                    .size(10.0, 10.0)
-                    .radius(5.0)
-                    .fill(c)
-                    .border(1.0, t.border)
-            }),
-        );
-        let mut b = Button::new(theme::name(flavour))
-            .variant(if on {
-                ButtonVariant::Ghost
-            } else {
-                ButtonVariant::Neutral
-            })
-            .pressed(on)
-            .label_with(move |font, ink| {
-                row()
-                    .gap(8.0)
-                    .items_center()
-                    .child(swatch)
-                    .child(text(theme::name(flavour)).font(font).color(ink))
-            })
-            .on_press(move |s: &mut State| s.set_theme(flavour))
-            .build(k)
-            .key(format!("theme-{}", flavour.as_str()));
-        // The chosen flavour sits pressed in.
-        if on {
-            for sh in t.inset() {
-                b = b.box_shadow(sh);
-            }
-        }
-        b
-    };
-    col()
-        .key("theme")
-        .gap(8.0)
-        .mt(16.0)
-        .child(
-            text("Theme")
-                .key("theme-title")
-                .font(k.ty.ui_medium)
-                .color(k.c.text_base),
-        )
-        .child(
-            row()
-                .key("theme-row")
-                .flex_wrap()
-                .gap(12.0)
-                .children(Theme::ALL.map(option)),
-        )
-}
-
-/// Profile's zoom buttons, the same as Ctrl+- / Ctrl+0 / Ctrl+=.
-fn zoom_control(s: &State, k: &Kit) -> El {
-    let button = |label: &str, key: &str, steps: i64| {
-        Button::new(label)
-            .variant(ButtonVariant::Neutral)
-            .on_press(move |s: &mut State| s.zoom(steps))
-            .build(k)
-            .key(key)
-    };
-    col()
-        .key("zoom")
-        .gap(8.0)
-        .mt(16.0)
-        .child(
-            text("Zoom")
-                .key("zoom-title")
-                .font(k.ty.ui_medium)
-                .color(k.c.text_base),
-        )
-        .child(
-            row()
-                .key("zoom-row")
-                .gap(8.0)
-                .items_center()
-                .child(button("Zoom out", "zoom-out", -1))
-                .child(
-                    text(format!("{}%", s.settings.zoom))
-                        .key("zoom-level")
-                        .font(k.ty.body)
-                        .color(k.c.text_base)
-                        .w(48.0),
-                )
-                .child(button("Zoom in", "zoom-in", 1))
-                .child(button("Reset", "zoom-reset", 0)),
-        )
-        .child(muted(
-            k,
-            "zoom-keys",
-            "Ctrl+= zooms in, Ctrl+- out, Ctrl+0 resets.",
-        ))
 }

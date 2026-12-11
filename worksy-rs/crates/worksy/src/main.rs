@@ -45,6 +45,7 @@ mod keymap;
 mod leave;
 mod monthly;
 mod opening;
+mod profile;
 mod search;
 mod theme;
 mod ui;
@@ -138,6 +139,7 @@ fn main() -> ExitCode {
 mod tests {
     use super::*;
     use rune::{Env, FileDialogKind, Runtime, TextEdit};
+    use std::collections::BTreeSet;
     use ui::{Import, Route, Section, State};
     use worksy_core::models::{AttendanceStatus, AttendanceType};
     use worksy_core::{DayKind, Db, MigrateReport};
@@ -386,7 +388,7 @@ mod tests {
         assert!(s.toast.is_some());
 
         s.go(Section::Profile);
-        assert_eq!(s.profile.as_ref().unwrap().username, "admin");
+        assert_eq!(s.profile.account.as_ref().unwrap().username, "admin");
         s.go(Section::Dashboard);
 
         s.ask_logout();
@@ -417,6 +419,7 @@ mod tests {
             user_id: 1,
             username: "admin".into(),
             must_change_password: false,
+            last_sign_in: None,
         });
         s.route = Route::Shell(Section::Attendance);
         // The day view shows its date; pin it so the snapshot doesn't change daily.
@@ -432,6 +435,7 @@ mod tests {
             user_id: 1,
             username: "admin".into(),
             must_change_password: false,
+            last_sign_in: None,
         });
         s.holidays.year = 2026;
         s.go(Section::Calendar);
@@ -1234,6 +1238,10 @@ mod tests {
             "Enter" => KeyEvent::from(Key::Enter),
             "←" => KeyEvent::from(Key::Left),
             "→" => KeyEvent::from(Key::Right),
+            "↑" => KeyEvent::from(Key::Up),
+            "↓" => KeyEvent::from(Key::Down),
+            "PgUp" => KeyEvent::from(Key::PageUp),
+            "PgDn" => KeyEvent::from(Key::PageDown),
             "Space" => KeyEvent {
                 key: Key::Text(" ".into()),
                 mods: Mods::default(),
@@ -1270,6 +1278,7 @@ mod tests {
             user_id: 1,
             username: "admin".into(),
             must_change_password: false,
+            last_sign_in: None,
         });
         s.go(section);
         s
@@ -2188,10 +2197,10 @@ mod tests {
         s.settings.zoom = 300;
         let mut rt = runtime(s);
         rt.settle_all();
-        // Bottom right of the profile page: off screen until the window scrolls.
+        // The bottom of the profile page: off screen until the window scrolls.
         let shown = |rt: &Runtime<State>| {
-            let r = rt.presented("zoom-reset").unwrap().0;
-            r[0] + r[2] <= 427.0 && r[1] + r[3] <= 267.0
+            let r = rt.presented("show-shortcuts").unwrap().0;
+            r[0] >= 0.0 && r[1] >= 0.0 && r[0] + r[2] <= 427.0 && r[1] + r[3] <= 267.0
         };
         assert!(!shown(&rt));
         // Inner viewports scroll first, as in a browser; a few turns of the wheel get there.
@@ -2210,10 +2219,10 @@ mod tests {
         assert!(
             shown(&rt),
             "scrolled into view: {:?}",
-            rt.presented("zoom-reset")
+            rt.presented("show-shortcuts")
         );
-        click(&mut rt, "zoom-reset", 6.0);
-        assert_eq!(zoom(&mut rt), 100);
+        click(&mut rt, "show-shortcuts", 6.0);
+        assert_eq!(read(&mut rt, |s| s.overlay), Some(keymap::Overlay::Help));
     }
 
     #[test]
@@ -2464,6 +2473,174 @@ mod tests {
         press(&mut rt, "Esc");
         press(&mut rt, "t");
         assert_eq!(date(&mut rt), worksy_core::today().to_string());
+    }
+
+    /// Mon 30 Nov with its marks cleared, today pinned after it: it copies from Fri 27 Nov
+    /// (#72). Employee 5 keeps an Absent mark on the Monday.
+    fn copy_state(dir: &std::path::Path) -> State {
+        let mut s = attendance_state(dir, "2026-11-30");
+        let db = s.db();
+        db.set_today(Some("2026-12-03".parse().unwrap()));
+        db.conn()
+            .execute(
+                "DELETE FROM attendance_records WHERE date = '2026-11-30'",
+                [],
+            )
+            .unwrap();
+        let m = worksy_core::Mark {
+            employee_id: 5,
+            status: AttendanceStatus::Absent,
+            attendance_type: None,
+            remarks: None,
+        };
+        db.mark_attendance("2026-11-30".parse().unwrap(), &[m], "admin")
+            .unwrap();
+        s.show_day("2026-11-30".parse().unwrap());
+        s
+    }
+
+    #[test]
+    fn copy_day_preview_snapshot() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut s = copy_state(tmp.path());
+        s.open_copy_day();
+        let c = s.attendance.copy.as_ref().expect("the preview opens");
+        assert_eq!(c.preview.source.to_string(), "2026-11-27");
+        assert_eq!(c.preview.rows.len(), 19);
+        assert!(
+            c.preview
+                .rows
+                .iter()
+                .any(|r| r.skip == Some(worksy_core::CopySkip::AlreadyMarked)),
+            "employee 5 is listed greyed out"
+        );
+        assert_snapshot("attendance_copy_day", s);
+    }
+
+    /// #72: Shift+Y previews, j moves, x unticks, y copies; the toast says how many, and the
+    /// marks show in the day view with their history rows.
+    #[test]
+    fn copy_day_by_keyboard() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut rt = runtime(copy_state(tmp.path()));
+        assert!(rt.find("copy-day").is_some(), "the day bar has the button");
+        press(&mut rt, "Y");
+        let (ticked, second) = read(&mut rt, |s| {
+            let c = s.attendance.copy.as_ref().expect("Y opens the preview");
+            (
+                c.ticked.iter().filter(|&&t| t).count(),
+                c.preview.rows[1].clone(),
+            )
+        });
+        assert!(rt.find("copy-day-dialog").is_some());
+        assert!(second.ticked(), "{second:?}");
+        press(&mut rt, "j");
+        press(&mut rt, "x");
+        rt.update(|s, _| {
+            let c = s.attendance.copy.as_ref().unwrap();
+            assert_eq!(c.cursor.row, 1);
+            assert!(!c.ticked[1], "x unticks the selected row");
+        });
+        press(&mut rt, "y");
+        assert!(read(&mut rt, |s| s.attendance.copy.is_none()));
+        assert_eq!(
+            toast_text(&mut rt).as_deref(),
+            Some(format!("Copied {} marks from Fri 27 Nov", ticked - 1).as_str())
+        );
+        rt.update(|s, _| {
+            assert_eq!(
+                status_of(s, second.employee_id),
+                None,
+                "unticked, not copied"
+            );
+            assert_eq!(status_of(s, 5), Some(AttendanceStatus::Absent), "kept");
+            let copied: Vec<_> = s
+                .attendance
+                .list
+                .iter()
+                .filter(|r| r.employee_id != 5 && r.record.is_some())
+                .collect();
+            assert_eq!(copied.len(), ticked - 1);
+            for r in copied {
+                let h = s
+                    .db()
+                    .attendance_history(r.employee_id, s.attendance.date)
+                    .unwrap();
+                let last = h.last().unwrap();
+                assert_eq!(last.action, worksy_core::models::HistoryAction::Marked);
+                assert_eq!(last.changed_by.as_deref(), Some("admin"));
+            }
+        });
+        // The marks show in the day view's rows.
+        let id = read(&mut rt, |s| {
+            s.attendance
+                .list
+                .iter()
+                .find(|r| r.employee_id != 5 && r.record.is_some())
+                .unwrap()
+                .employee_id
+        });
+        let row = format!("/rows/att-{id}/");
+        let texts: Vec<String> = rt
+            .elements()
+            .iter()
+            .filter(|e| e.path.contains(&row))
+            .filter_map(|e| e.text.clone())
+            .collect();
+        assert!(
+            texts.iter().any(|t| t == "Present" || t == "On site"),
+            "{texts:?}"
+        );
+
+        // Esc cancels; a weekly off can't take a copy.
+        press(&mut rt, "Y");
+        press(&mut rt, "Esc");
+        assert!(read(&mut rt, |s| s.attendance.copy.is_none()));
+        press(&mut rt, "H");
+        assert_eq!(
+            read(&mut rt, |s| s.attendance.date.to_string()),
+            "2026-11-29"
+        );
+        press(&mut rt, "Y");
+        assert!(read(&mut rt, |s| s.attendance.copy.is_none()));
+        assert_eq!(toast_text(&mut rt).as_deref(), Some("Not on a weekly off"));
+    }
+
+    /// #72: the agency filter limits the day view and the copy; a tick per agency's rows.
+    #[test]
+    fn copy_day_follows_the_agency_filter() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut rt = runtime(copy_state(tmp.path()));
+        rt.update(|s, _| s.filter_attendance(Some(3)));
+        assert_eq!(read(&mut rt, |s| s.attendance.list.len()), 2);
+        press(&mut rt, "Y");
+        assert_eq!(
+            read(&mut rt, |s| s
+                .attendance
+                .copy
+                .as_ref()
+                .unwrap()
+                .preview
+                .rows
+                .len()),
+            2
+        );
+        // a ticks all, y copies both.
+        press(&mut rt, "a");
+        press(&mut rt, "y");
+        assert_eq!(
+            toast_text(&mut rt).as_deref(),
+            Some("Copied 2 marks from Fri 27 Nov")
+        );
+        rt.update(|s, _| s.filter_attendance(None));
+        let marked = read(&mut rt, |s| {
+            s.attendance
+                .list
+                .iter()
+                .filter(|r| r.record.is_some())
+                .count()
+        });
+        assert_eq!(marked, 3, "agency 3's two, and employee 5");
     }
 
     /// The record of `employee_id` on the shown day: (status, loss of pay).
@@ -3262,6 +3439,170 @@ mod tests {
         }
     }
 
+    /// The fixed-format cells (`DataTable::fit` and `date` columns: dates, numbers, phones,
+    /// codes, and their headers) `rt` shows that cut their text: an ellipsis, or text wider
+    /// than its cell. Returns them and every `(table, column)` with a cell checked.
+    fn cut_cells(rt: &Runtime<State>) -> (Vec<String>, BTreeSet<(String, String)>) {
+        let fitted = widgets::FITTED.with(|f| f.borrow().clone());
+        let els = rt.elements();
+        let (mut cut, mut seen) = (Vec::new(), BTreeSet::new());
+        for e in &els {
+            let (Some(t), Some([w, _])) = (&e.text, e.text_size) else {
+                continue;
+            };
+            if t.is_empty() || e.exiting {
+                continue;
+            }
+            // Its cell: the nearest gridcell or column header above it.
+            let mut up = e.parent;
+            let cell = loop {
+                let Some(i) = up else { break None };
+                if matches!(els[i].role, "gridcell" | "columnheader") {
+                    break Some(&els[i]);
+                }
+                up = els[i].parent;
+            };
+            let Some(cell) = cell else { continue };
+            let Some(col) = cell.key.as_deref() else {
+                continue;
+            };
+            let Some((table, _)) = fitted
+                .iter()
+                .find(|(table, c)| c == col && cell.path.contains(&format!("/{table}/")))
+            else {
+                continue;
+            };
+            seen.insert((table.clone(), col.to_owned()));
+            let [cx, _, cw, _] = cell.rect;
+            let inside = e.rect[0] >= cx - 0.5 && e.rect[0] + w <= cx + cw + 0.5;
+            if e.text_cut || w > e.rect[2] + 0.5 || !inside {
+                cut.push(format!(
+                    "{table}/{col} {t:?}: {w} points in {:?}, cell {:?}, cut {}",
+                    e.rect, cell.rect, e.text_cut
+                ));
+            }
+        }
+        (cut, seen)
+    }
+
+    /// #73: on every list screen, its detail panels and the Ctrl+K and copy-day dialogs, in a
+    /// 1280×800 window at 100% and 200%, every date, number, phone and code cell shows its
+    /// full text: no ellipsis, and its text within its cell.
+    #[test]
+    fn fixed_format_cells_never_cut_off() {
+        type Open = fn(&std::path::Path) -> State;
+        let screens: [(&str, Open); 16] = [
+            ("dashboard", dashboard_state),
+            ("attendance", |d| attendance_state(d, "2026-11-11")),
+            ("attendance history", |d| {
+                let mut s = attendance_state(d, "2026-11-11");
+                s.show_history(24);
+                s
+            }),
+            ("copy preview", |d| {
+                let mut s = copy_state(d);
+                s.open_copy_day();
+                s
+            }),
+            ("monthly", monthly_state),
+            ("employees", employees_state),
+            ("agencies", agencies_state),
+            ("policy history", |d| {
+                let mut s = agencies_state(d);
+                let id = s.agencies.agencies[0].id;
+                s.show_policy_history(id);
+                s
+            }),
+            ("leave", leave_state),
+            ("leave ledger", |d| {
+                let mut s = leave_state(d);
+                s.open_ledger(24);
+                s
+            }),
+            ("comp offs", comp_off_state),
+            ("comp-off history", |d| {
+                let mut s = comp_off_state(d);
+                s.show_comp_off_history(3);
+                s
+            }),
+            ("holidays", |d| {
+                let mut s = agencies_state(d);
+                s.holidays.year = 2026;
+                s.go(Section::Calendar);
+                s
+            }),
+            ("flags", flags_state),
+            ("exports", exports_state),
+            ("search", |d| {
+                let mut s = dashboard_state(d);
+                s.search.query = TextEdit::new("le");
+                s.update_search();
+                s.overlay = Some(keymap::Overlay::Search);
+                s
+            }),
+        ];
+        let mut checked = 0;
+        for zoom in [100u16, 200] {
+            for (name, open) in screens {
+                let tmp = tempfile::tempdir().unwrap();
+                let mut s = open(tmp.path());
+                s.settings.zoom = zoom;
+                let mut rt = runtime(s);
+                rt.settle_all();
+                // Only the columns of the settled layout, not of the first frame's.
+                widgets::FITTED.with(|f| f.borrow_mut().clear());
+                rt.invalidate();
+                rt.frame(1.0);
+                rt.settle_all();
+                let (cut, seen) = cut_cells(&rt);
+                assert!(cut.is_empty(), "{name} at {zoom}%:\n{}", cut.join("\n"));
+                let fitted = widgets::FITTED.with(|f| f.borrow().clone());
+                assert_eq!(
+                    seen, fitted,
+                    "{name} at {zoom}%: every fitted column checked"
+                );
+                // At 200% the window is narrow: low-priority columns (Employees' Phone) hide.
+                assert!(
+                    zoom == 200 || name == "exports" || !seen.is_empty(),
+                    "{name} at {zoom}%: no fixed-format column"
+                );
+                checked += seen.len();
+            }
+        }
+        eprintln!("{checked} fixed-format columns checked");
+    }
+
+    /// #73 by keyboard at 200%: search an employee, open their ledger with e, step through it
+    /// with j; every date and day count in it shows whole.
+    #[test]
+    fn ledger_by_keyboard_shows_whole_dates_at_200_percent() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut s = leave_state(tmp.path());
+        s.settings.zoom = 200;
+        let mut rt = runtime(s);
+        press(&mut rt, "/");
+        for c in "Employee 24".chars() {
+            press(&mut rt, &c.to_string());
+        }
+        press(&mut rt, "Esc");
+        widgets::FITTED.with(|f| f.borrow_mut().clear());
+        press(&mut rt, "e");
+        press(&mut rt, "j");
+        // Lands the dialog's pop (#65) on the next frame.
+        rt.settle_all();
+        rt.frame(0.0);
+        assert_eq!(read(&mut rt, |s| s.leave.ledger), Some(24));
+        assert_eq!(read(&mut rt, |s| s.leave.ledger_cursor.row), 1);
+        let (cut, seen) = cut_cells(&rt);
+        assert!(cut.is_empty(), "{}", cut.join("\n"));
+        for col in ["date", "amount"] {
+            assert!(
+                seen.contains(&("ledger-table".into(), col.into())),
+                "ledger {col} checked: {seen:?}"
+            );
+        }
+    }
+
     /// Today's column and the weekly-off and holiday columns are shaded, apart from working
     /// days and from each other in every flavour.
     #[test]
@@ -3674,6 +4015,112 @@ mod tests {
         assert_snapshot("dashboard", s);
     }
 
+    /// The fixture's dashboard with today pinned to `date`.
+    fn dashboard_on(dir: &std::path::Path, date: &str) -> State {
+        let mut s = agencies_state(dir);
+        s.db().set_today(Some(date.parse().unwrap()));
+        s.go(Section::Dashboard);
+        s
+    }
+
+    /// #56: nothing marked yet (a Thursday), everyone marked, and a Sunday. The partly marked
+    /// day is [`dashboard_snapshot`].
+    #[test]
+    fn dashboard_day_snapshots() {
+        for (name, date) in [
+            ("dashboard_nothing_marked", "2026-12-03"),
+            ("dashboard_fully_marked", "2026-12-01"),
+            ("dashboard_weekly_off", "2026-12-06"),
+        ] {
+            let tmp = tempfile::tempdir().unwrap();
+            let s = dashboard_on(tmp.path(), date);
+            let d = s.dashboard.data.clone().unwrap();
+            let rt = assert_snapshot_at(name, s, ui::WINDOW);
+            let text = |key: &str| {
+                rt.elements()
+                    .iter()
+                    .find(|e| e.path.ends_with(key) && e.role == "text")
+                    .and_then(|e| e.text.clone())
+            };
+            match date {
+                "2026-12-03" => {
+                    assert!(d.by_status.is_empty());
+                    assert_eq!(
+                        text("overview-note").as_deref(),
+                        Some("19 employees not marked yet")
+                    );
+                    assert!(rt.find("mark-now").is_some());
+                    assert!(rt.find("status-bar").is_none(), "nothing to break down");
+                    assert_eq!(d.attendance_percent(), Some(0.0));
+                }
+                "2026-12-01" => {
+                    assert!(d.unmarked.is_empty());
+                    assert!(rt.find("mark-now").is_none());
+                    assert!(rt.find("status-bar").is_some());
+                    // Every group is in the legend, empty ones too.
+                    assert!(rt.find("legend-Holiday").is_some());
+                }
+                _ => {
+                    assert_eq!(
+                        text("overview-note").as_deref(),
+                        Some("Today is a weekly off.")
+                    );
+                    assert_eq!(d.attendance_percent(), None);
+                    assert!(rt.find("mark-now").is_none());
+                }
+            }
+        }
+    }
+
+    /// #56: every header button, tile and card goes to its screen by key and by click; the
+    /// attendance ones to today's day view.
+    #[test]
+    fn dashboard_tiles_and_buttons_by_keyboard() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut rt = runtime(dashboard_state(tmp.path()));
+        let today: worksy_core::models::Date = "2026-12-02".parse().unwrap();
+        let mut t = 0.1;
+        let mut check = |rt: &mut Runtime<State>, what: &str, want: Section| {
+            rt.update(|s, _| {
+                assert_eq!(s.route, Route::Shell(want), "{what}");
+                if want == Section::Attendance {
+                    assert_eq!(s.attendance.date, today, "{what}");
+                    assert_eq!(s.attendance.form, None, "{what}");
+                }
+                // Back for the next one, the day view on another date.
+                s.attendance.date = "2026-11-11".parse().unwrap();
+                s.go(Section::Dashboard);
+            });
+            t += 0.1;
+            rt.frame(t);
+        };
+        let to = [
+            ("m", "mark-attendance", Section::Attendance),
+            ("c", "open-calendar", Section::Calendar),
+            ("1", "tile-employees", Section::Employees),
+            ("2", "tile-agencies", Section::Agencies),
+            ("3", "tile-attendance", Section::Attendance),
+            ("4", "tile-flags", Section::Flags),
+            ("l", "card-leave", Section::Leave),
+            ("x", "card-exports", Section::Exports),
+        ];
+        for (key, _, want) in to {
+            press(&mut rt, key);
+            check(&mut rt, key, want);
+        }
+        for (_, el, want) in to
+            .into_iter()
+            .chain([("", "mark-now", Section::Attendance)])
+        {
+            rt.update(|_, tx| tx.scroll_into_view_in("dashboard-scroll", el));
+            // Lands the page's rise (#65) first: the button has not been drawn yet.
+            rt.settle_all();
+            rt.frame(0.0);
+            click(&mut rt, el, 0.1);
+            check(&mut rt, el, want);
+        }
+    }
+
     #[test]
     fn search_overlay_snapshot() {
         let tmp = tempfile::tempdir().unwrap();
@@ -3683,6 +4130,140 @@ mod tests {
         s.overlay = Some(keymap::Overlay::Search);
         assert!(s.search.found.len() > 2);
         assert_snapshot("search", s);
+    }
+
+    /// #75: in the search field, ↓ ↓ ↑ moves the selection and Enter opens the second result,
+    /// with no Esc first; PgDn/PgUp move a page and stop at the ends.
+    #[test]
+    fn search_arrows_move_while_typing() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut rt = runtime(dashboard_state(tmp.path()));
+        press(&mut rt, "Ctrl+K");
+        press(&mut rt, "e");
+        let (found, typing) = read(&mut rt, |s| {
+            (s.search.found.clone(), s.search.query.text.clone())
+        });
+        assert_eq!(typing, "e");
+        let page = read(&mut rt, search::visible_rows);
+        assert!(found.len() > page + 1, "{} results", found.len());
+        let row = |rt: &mut Runtime<State>| read(rt, |s| s.search.cursor.row);
+        press(&mut rt, "PgDn");
+        assert_eq!(row(&mut rt), page);
+        press(&mut rt, "PgDn");
+        assert_eq!(row(&mut rt), (2 * page).min(found.len() - 1));
+        press(&mut rt, "PgUp");
+        press(&mut rt, "PgUp");
+        assert_eq!(row(&mut rt), 0);
+        press(&mut rt, "↑");
+        assert_eq!(row(&mut rt), 0, "stops at the top, as the lists do");
+        for k in ["↓", "↓", "↑"] {
+            press(&mut rt, k);
+        }
+        assert_eq!(row(&mut rt), 1);
+        assert_eq!(
+            read(&mut rt, |s| s.search.query.text.clone()),
+            "e",
+            "the arrows typed nothing"
+        );
+        press(&mut rt, "Enter");
+        rt.update(|s, _| {
+            assert_eq!(s.overlay, None);
+            match found[1].jump {
+                search::Jump::Screen(x) => assert_eq!(s.route, Route::Shell(x)),
+                search::Jump::Employee(id) => assert_eq!(
+                    s.employees
+                        .cursor
+                        .pick(&s.employees.list)
+                        .unwrap()
+                        .employee
+                        .id,
+                    id
+                ),
+                search::Jump::Agency(id) => {
+                    assert_eq!(s.agencies.cursor.pick(&s.agencies.agencies).unwrap().id, id)
+                }
+                other => panic!("search never finds {other:?}"),
+            }
+        });
+    }
+
+    /// #75: outside the search, ↑/↓ in a text field are the field's: the list doesn't move.
+    #[test]
+    fn arrows_stay_with_other_text_fields() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut rt = runtime(agencies_state(tmp.path()));
+        press(&mut rt, "/");
+        for k in ["↓", "↓", "PgDn", "↑"] {
+            press(&mut rt, k);
+        }
+        rt.update(|s, _| {
+            assert_eq!(s.agencies.cursor.row, 0);
+            assert_eq!(s.agencies.query.text, "");
+        });
+    }
+
+    /// #75: the search's hint row is one line inside the dialog's padding at 100%, 200% and
+    /// 300%, in a 1280 and a 640 point wide window, dropping hints rather than wrapping.
+    #[test]
+    fn search_hints_fit_on_one_line() {
+        let tmp = tempfile::tempdir().unwrap();
+        for width in [1280.0, 640.0] {
+            for zoom in [100u16, 200, 300] {
+                let dir = tmp.path().join(format!("{width}-{zoom}"));
+                std::fs::create_dir(&dir).unwrap();
+                let mut s = dashboard_state(&dir);
+                s.settings.zoom = zoom;
+                let mut rt = runtime_at(s, (width, 800.0));
+                press(&mut rt, "Ctrl+K");
+                // Lands the dialog's pop (#65) on the next frame.
+                rt.settle_all();
+                rt.frame(0.0);
+                let at = |key: &str| rt.presented(key).unwrap().0;
+                let (body, hints) = (at("search-body"), at("search-keys"));
+                let field = at("search-query");
+                let what = format!("{width}pt at {zoom}%");
+                let shown: Vec<_> = rt
+                    .elements()
+                    .iter()
+                    .filter(|e| {
+                        e.path.contains("/search-keys/")
+                            && e.key.as_deref().is_some_and(|k| k.starts_with("hint-"))
+                    })
+                    .map(|e| e.rect)
+                    .collect();
+                assert!(!shown.is_empty(), "{what}: ↑↓ select at least");
+                if (width, zoom) == (1280.0, 100) {
+                    assert_eq!(shown.len(), keymap::SEARCH_HINTS.len(), "every hint fits");
+                }
+                // The field's edges are the body's padding.
+                for r in &shown {
+                    assert!(
+                        r[0] >= field[0] - 0.5 && r[0] + r[2] <= field[0] + field[2] + 0.5,
+                        "{what}: {r:?} outside {field:?}"
+                    );
+                    assert!(
+                        (r[1] - shown[0][1]).abs() < 0.5,
+                        "{what}: {r:?} on another line"
+                    );
+                }
+                assert!(hints[3] <= 16.5, "{what}: {hints:?} is one line");
+                assert!(
+                    hints[1] + hints[3] <= body[1] + body[3] + 0.5,
+                    "{what}: {hints:?} below {body:?}"
+                );
+                // The dialog, hint row included, stays in the window: the table gives up rows.
+                let scale = 100.0 / f32::from(zoom);
+                let dialog = at("search-dialog");
+                assert!(
+                    dialog[1] >= -0.5 && dialog[1] + dialog[3] <= 800.0 * scale + 0.5,
+                    "{what}: {dialog:?} outside the window"
+                );
+                assert!(
+                    hints[1] + hints[3] <= dialog[1] + dialog[3] - 15.5,
+                    "{what}: {hints:?} not inside {dialog:?}'s padding"
+                );
+            }
+        }
     }
 
     /// The dashboard's counts are the day view's and the flag page's; its keys and Ctrl+K jump
@@ -3869,7 +4450,7 @@ mod tests {
         let out = PathBuf::from(std::env::var_os("SHOTS").expect("SHOTS=<folder>"));
         std::fs::create_dir_all(&out).unwrap();
         type Make = fn(&std::path::Path) -> State;
-        let screens: [(&str, Make); 12] = [
+        let screens: [(&str, Make); 13] = [
             ("login", fresh_state),
             ("dashboard", dashboard_state),
             ("attendance", |d| attendance_state(d, "2026-11-11")),
@@ -3881,7 +4462,14 @@ mod tests {
             ("holidays", holiday_state),
             ("flags", flags_state),
             ("exports", exports_state),
-            ("profile", |d| signed_in(d, Section::Profile)),
+            ("profile", profile_state),
+            ("search", |d| {
+                let mut s = dashboard_state(d);
+                s.search.query = TextEdit::new("le");
+                s.update_search();
+                s.overlay = Some(keymap::Overlay::Search);
+                s
+            }),
         ];
         let gpu = Gpu::headless();
         let mut renderer = Renderer::new(&gpu.device, OFFSCREEN_FORMAT);
@@ -4141,9 +4729,9 @@ mod tests {
 
     /// The actions the motion tests run (#65): sections, rows, a form, the help, a confirm,
     /// the search and a toast.
-    const MOTION_KEYS: [&str; 20] = [
+    const MOTION_KEYS: [&str; 21] = [
         "J", "K", "j", "j", "G", "n", "Esc", "Esc", "e", "Esc", "Esc", "?", "Esc", "d", "d", "Esc",
-        "Ctrl+k", "Esc", "Ctrl+=", "Ctrl+0",
+        "Ctrl+k", "Esc", "Esc", "Ctrl+=", "Ctrl+0",
     ];
 
     /// Every element's place, fill, opacity and scale, and whether it is leaving.
@@ -4329,5 +4917,182 @@ mod tests {
         }
         rt.frame(3.8);
         film(&mut rt, 0.6);
+    }
+
+    /// #64: the profile page with what changes between runs (times, paths, the build) pinned.
+    fn profile_state(dir: &std::path::Path) -> State {
+        let mut s = signed_in(dir, Section::Profile);
+        let a = s.profile.account.as_mut().unwrap();
+        a.updated_at = "2026-12-01 09:00:00".parse().unwrap();
+        a.last_sign_in = Some("2026-12-02 08:30:00".parse().unwrap());
+        let i = s.profile.info.as_mut().unwrap();
+        i.data_dir = "/home/admin/.local/share/worksy".into();
+        i.last_backup = Some("Thu 3 Dec 07:15".into());
+        i.version = "0.1.0".into();
+        i.git_rev = "0123456789".into();
+        i.rune_rev = "e3e98b7d72e963ada34c47f5640b8115ba0d5866".into();
+        s
+    }
+
+    /// #64: the profile page in Mocha, at 100% and at 200% zoom.
+    #[test]
+    fn profile_snapshots() {
+        let tmp = tempfile::tempdir().unwrap();
+        let s = profile_state(tmp.path());
+        assert_eq!(s.settings.theme, worksy_core::Theme::Mocha);
+        let rt = assert_snapshot_at("profile", s, ui::WINDOW);
+        for card in ["account", "appearance", "data", "about", "keyboard"] {
+            assert!(rt.find(&format!("{card}-card")).is_some(), "{card} card");
+        }
+        assert!(rt.find("records-employees").is_some(), "record counts");
+
+        let big = tmp.path().join("200");
+        std::fs::create_dir(&big).unwrap();
+        let mut s = profile_state(&big);
+        s.settings.zoom = 200;
+        assert_snapshot_at("profile_200", s, ui::WINDOW);
+    }
+
+    /// #64: the profile page by keyboard alone. j/k move between the cards and Enter runs each
+    /// card's action: the password modal, the next theme, a backup, a copy and the shortcuts.
+    #[test]
+    fn profile_keyboard_flow() {
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("settings.toml");
+        let s = signed_in(tmp.path(), Section::Profile).with_settings(Some(file.clone()));
+        let mut rt = runtime(s);
+        let clipboard = rune::clipboard::memory();
+        rt.use_clipboard(&clipboard);
+        let card = |rt: &mut Runtime<State>| read(rt, |s| s.profile.cursor.row);
+        let typ = |rt: &mut Runtime<State>, t: &str| {
+            for c in t.chars() {
+                press(rt, &c.to_string());
+            }
+        };
+
+        // Account: Enter opens the modal on its first field; Ctrl+Enter saves.
+        assert_eq!(card(&mut rt), 0);
+        assert!(
+            rt.find("card-hint").is_some(),
+            "the selected card says what Enter does"
+        );
+        press(&mut rt, "Enter");
+        assert!(read(&mut rt, |s| s.form_open()), "password modal open");
+        typ(&mut rt, "admin");
+        press(&mut rt, "Esc");
+        press(&mut rt, "Esc");
+        assert!(!read(&mut rt, |s| s.form_open()), "Esc twice cancels");
+        assert_eq!(read(&mut rt, |s| s.current_password.text.clone()), "");
+        press(&mut rt, "Enter");
+        typ(&mut rt, "admin");
+        rt.update(|s, _| {
+            s.new_password = TextEdit::new("s3cret");
+            s.repeat_password = TextEdit::new("s3cret");
+        });
+        press(&mut rt, "Ctrl+Enter");
+        assert!(!read(&mut rt, |s| s.form_open()), "saved and closed");
+        assert_eq!(toast_text(&mut rt).as_deref(), Some("Password changed"));
+        read(&mut rt, |s| s.db().login("admin", "s3cret").unwrap());
+        let shown = read(&mut rt, |s| s.profile.account.as_ref().unwrap().updated_at);
+        let stored = read(&mut rt, |s| {
+            s.db().all::<worksy_core::models::User>().unwrap()[0].updated_at
+        });
+        assert_eq!(shown, stored, "the page shows the new change time");
+
+        // Appearance: the next flavour, saved.
+        press(&mut rt, "j");
+        assert_eq!(card(&mut rt), 1);
+        press(&mut rt, "Enter");
+        assert_eq!(
+            read(&mut rt, |s| s.settings.theme),
+            worksy_core::Theme::Macchiato
+        );
+        assert!(
+            std::fs::read_to_string(&file)
+                .unwrap()
+                .contains("theme = \"macchiato\"")
+        );
+
+        // Data: Enter backs up, and the page shows its time.
+        press(&mut rt, "j");
+        let before = std::fs::read_dir(tmp.path().join("backups")).map_or(0, |d| d.count());
+        press(&mut rt, "Enter");
+        let after = std::fs::read_dir(tmp.path().join("backups"))
+            .unwrap()
+            .count();
+        assert_eq!(after, before + 1, "a new backup file");
+        let shown = read(&mut rt, |s| {
+            s.profile.info.as_ref().unwrap().last_backup.clone()
+        });
+        let want = crate::profile::local(worksy_core::last_backup(tmp.path()).unwrap());
+        assert_eq!(shown.as_deref(), Some(want.as_str()));
+        assert!(toast_text(&mut rt).unwrap().starts_with("Backed up to "));
+
+        // About: Enter copies the build details.
+        press(&mut rt, "j");
+        press(&mut rt, "Enter");
+        let copied = clipboard.text().expect("copied").to_string();
+        assert!(copied.starts_with("Worksy 0.1.0 (git "), "{copied}");
+
+        // Keyboard: Enter shows the shortcuts, which list the page's own keys.
+        press(&mut rt, "j");
+        press(&mut rt, "j");
+        assert_eq!(card(&mut rt), 4, "j stops at the last card");
+        press(&mut rt, "Enter");
+        assert_eq!(read(&mut rt, |s| s.overlay), Some(keymap::Overlay::Help));
+        let labels: Vec<String> = rt
+            .elements()
+            .iter()
+            .filter_map(|e| e.text.clone())
+            .collect();
+        for l in ["Next card", "Previous card", "Use the selected card"] {
+            assert!(labels.iter().any(|t| t == l), "? lists {l}");
+        }
+        press(&mut rt, "Esc");
+        press(&mut rt, "k");
+        assert_eq!(card(&mut rt), 3);
+    }
+
+    /// #64: the data folder's buttons, and reduced motion saved and restored.
+    #[test]
+    fn profile_data_buttons_and_reduced_motion() {
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("settings.toml");
+        let s = signed_in(tmp.path(), Section::Profile).with_settings(Some(file.clone()));
+        let mut rt = runtime(s);
+        let clipboard = rune::clipboard::memory();
+        rt.use_clipboard(&clipboard);
+
+        click(&mut rt, "copy-data-dir", 0.1);
+        assert_eq!(
+            clipboard.text().map(|t| t.to_string()),
+            Some(tmp.path().display().to_string())
+        );
+        click(&mut rt, "open-data-dir", 0.2);
+        let asked: Vec<_> = rt
+            .take_path_requests()
+            .into_iter()
+            .map(|r| r.path)
+            .collect();
+        assert_eq!(asked, [tmp.path().to_path_buf()]);
+        click(&mut rt, "back-up-now", 0.3);
+        assert!(read(&mut rt, |s| s
+            .profile
+            .info
+            .as_ref()
+            .unwrap()
+            .last_backup
+            .is_some()));
+
+        assert!(!read(&mut rt, |s| s.settings.reduced_motion));
+        click(&mut rt, "reduced-motion", 0.4);
+        assert!(read(&mut rt, |s| s.settings.reduced_motion));
+        assert!(
+            std::fs::read_to_string(&file)
+                .unwrap()
+                .contains("reduced_motion = true")
+        );
+        let restored = State::new(PathBuf::new(), None).with_settings(Some(file));
+        assert!(restored.settings.reduced_motion, "kept across a restart");
     }
 }

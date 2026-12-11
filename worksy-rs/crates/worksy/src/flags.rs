@@ -8,7 +8,9 @@ use worksy_core::{FlagCounts, ListedFlag};
 
 use crate::keymap::{Cmd, Cursor};
 use crate::ui::{Action, State, heading};
-use crate::widgets::{Confirm, DataTable, FormModal, Toast, panel, row_button, row_button_tx};
+use crate::widgets::{
+    Confirm, DataTable, FormModal, MINUTE, Toast, panel, row_button, row_button_tx,
+};
 
 /// The filter chips, in order; `None` is all flags.
 pub const FILTERS: [Option<FlagStatus>; 4] = [
@@ -268,11 +270,16 @@ fn flag_table(s: &State, k: &Kit) -> El {
         |s, i| format!("flag-{}", s.flags.list[i].flag.id),
     )
     .column("employee", "Employee", 0.0, Align::Start)
-    .column("date", "Date", 100.0, Align::End)
+    .date("date", "Date")
     .column("reason", "Reason", 0.0, Align::Start)
-    .column("status", "Status", 110.0, Align::Start)
+    .fit(
+        "status",
+        "Status",
+        FlagStatus::ALL.iter().map(|&f| title(Some(f))),
+        Align::Start,
+    )
     .column("by", "Resolved by", 100.0, Align::Start)
-    .column("at", "Resolved at (UTC)", 150.0, Align::End)
+    .fit("at", "Resolved at (UTC)", [MINUTE], Align::End)
     .cells(|s, i, col| {
         let l = &s.flags.list[i];
         let f = &l.flag;

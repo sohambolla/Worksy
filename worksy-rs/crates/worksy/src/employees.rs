@@ -673,7 +673,12 @@ fn table(s: &State, k: &Kit) -> El {
     .column("agency", "Agency", 140.0, Align::Start)
     .column("email", "Email", 0.0, Align::Start)
     .low()
-    .column("phone", "Phone", 120.0, Align::End)
+    .fit(
+        "phone",
+        "Phone",
+        p.list.iter().map(|l| l.employee.phone.as_str()),
+        Align::End,
+    )
     .low()
     .column("username", "Username", 140.0, Align::Start)
     .cells(|s, i, col| {
@@ -748,13 +753,18 @@ fn import_dialog(s: &State, k: &Kit, layer: &mut Vec<El>) {
         |s| import_rows(s).len(),
         |s, i| format!("import-row-{}", import_rows(s)[i].row),
     )
-    .column("row", "Row", 56.0, Align::End)
+    .fit("row", "Row", ["00000"], Align::End)
     .column("name", "Name", 150.0, Align::Start)
     .column("email", "Email", 180.0, Align::Start)
     .low()
-    .column("phone", "Phone", 100.0, Align::End)
+    .fit(
+        "phone",
+        "Phone",
+        import_rows(s).iter().map(|r| r.input.phone.as_str()),
+        Align::End,
+    )
     .column("agency", "Agency", 110.0, Align::Start)
-    .column("joined", "Joined", 96.0, Align::End)
+    .date("joined", "Joined")
     .low()
     .column("result", "Result", 0.0, Align::Start)
     .cells(move |s, i, col| {
@@ -796,6 +806,7 @@ fn import_dialog(s: &State, k: &Kit, layer: &mut Vec<El>) {
     )
     .description(description)
     .width(IMPORT_TABLE_W + 32.0)
+    .hints(crate::keymap::IMPORT_HINTS)
     .focus_cancel()
     .child(col().key("import-table-box").w(IMPORT_TABLE_W).child(table));
     if !imp.done && ok > 0 {

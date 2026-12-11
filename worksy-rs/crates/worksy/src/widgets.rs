@@ -6,10 +6,13 @@ use std::borrow::Cow;
 use std::rc::Rc;
 
 use chrono::{Datelike, NaiveDate};
-use rune::{Align, Anim, El, ScrollSpec, Sequence, TextEdit, Transition, Tx, col, el, row, text};
+use rune::{
+    Align, Anim, El, ScrollSpec, Sequence, TextEdit, TextStyle, Transition, Tx, col, el, row, text,
+};
 use rune_kit::{
-    Button, ButtonVariant, Cell, ControlSize, Dialog, Kit, Placement, Popover, SegmentedControl,
-    Table, TableColumn, TableState, TableStyle, TextInput, Toast as KitToast, ToastRegion,
+    Button, ButtonVariant, Cell, ControlSize, Dialog, Keybind, KeybindMetrics, Kit, Placement,
+    Popover, SegmentedControl, Table, TableColumn, TableState, TableStyle, TextInput,
+    Toast as KitToast, ToastRegion,
 };
 use worksy_core::models::Date;
 
@@ -202,6 +205,7 @@ pub struct FormModal {
     popups: Vec<El>,
     actions: Vec<El>,
     save: Option<(String, Save)>,
+    hints: &'static [Hint],
     cancel: fn(&mut State),
 }
 
@@ -218,6 +222,7 @@ impl FormModal {
             popups: Vec::new(),
             actions: Vec::new(),
             save: None,
+            hints: &[],
             cancel,
         }
     }
@@ -260,6 +265,12 @@ impl FormModal {
     /// A button between Cancel and Save.
     pub fn action(mut self, button: El) -> FormModal {
         self.actions.push(button);
+        self
+    }
+
+    /// A [`key_hints`] line under the buttons.
+    pub fn hints(mut self, hints: &'static [Hint]) -> FormModal {
+        self.hints = hints;
         self
     }
 
@@ -321,7 +332,7 @@ impl FormModal {
             .gap(12.0)
             .children(self.body)
             .children(crate::ui::error_line(s, k));
-        let body = col()
+        let mut body = col()
             .key("form-body")
             .w_full()
             .shrink()
@@ -330,6 +341,15 @@ impl FormModal {
             .gap(12.0)
             .child(fields)
             .child(buttons);
+        if !self.hints.is_empty() {
+            let room = dialog_room(s, self.width);
+            body = body.child(col().w_full().px(DIALOG_MARGIN).child(key_hints(
+                k,
+                "form-keys",
+                self.hints,
+                room,
+            )));
+        }
         let scrim = layer.len();
         let mut dialog = Dialog::new(self.key, self.title);
         if let Some(d) = self.description {
@@ -369,6 +389,52 @@ pub fn search(
         .on_change(move |s: &mut State, _: &mut Tx| on_change(s))
         .build(k)
         .key(key)
+}
+
+/// A key hint: its keycaps and what they do, as `(&["Enter"], "open")`.
+pub type Hint = (&'static [&'static str], &'static str);
+
+/// The room round a dialog's panel (rune-kit's `Dialog` layer padding) and inside its body.
+const DIALOG_MARGIN: f32 = 16.0;
+/// The room between a hint's keycaps and its label, and between hints.
+const HINT_GAP: f32 = 4.0;
+const HINTS_GAP: f32 = 12.0;
+/// The gap rune-kit's `Keybind` leaves between keycaps.
+const KEYCAP_GAP: f32 = 2.0;
+
+/// The width inside a `w`-point dialog's body padding at the current window size.
+pub fn dialog_room(s: &State, w: f32) -> f32 {
+    dialog_width(s, w).min(s.window.get()[0] - 2.0 * DIALOG_MARGIN) - 2.0 * DIALOG_MARGIN
+}
+
+/// A dialog's key hints on one compact line (#75): keycaps and a small muted label each, most
+/// important first. Hints past `room` points are dropped from the end, so the line never
+/// wraps or overflows at any zoom.
+pub fn key_hints(k: &Kit, key: &str, hints: &[Hint], room: f32) -> El {
+    let m = k.metrics.keybind.unwrap_or_else(|| KeybindMetrics::kit(k));
+    let font = k.ty.caption();
+    let width = |t: &str, f| rune::text::measure(t, &[], f, None).0;
+    let mut line = row().key(key).w_full().gap(HINTS_GAP).items_center();
+    let mut used = -HINTS_GAP;
+    for (i, &(keys, label)) in hints.iter().enumerate() {
+        let caps: f32 = keys
+            .iter()
+            .map(|c| (width(c, m.label) + 2.0 * m.padding_x).max(m.height) + KEYCAP_GAP)
+            .sum();
+        used += HINTS_GAP + caps - KEYCAP_GAP + HINT_GAP + width(label, font);
+        if used > room {
+            break;
+        }
+        line = line.child(
+            row()
+                .key(format!("hint-{i}"))
+                .gap(HINT_GAP)
+                .items_center()
+                .child(Keybind::new(keys).keep_case().build(k))
+                .child(text(label).font(font).color(k.c.text_muted)),
+        );
+    }
+    line
 }
 
 /// The year switcher: last year, `year` and next, as a segmented control. Picking one calls
@@ -504,8 +570,59 @@ const MAX_ROWS: usize = 12;
 const FILL_MIN_ROWS: usize = 3;
 const ROW_HEIGHT: f32 = 32.0;
 const HEADER_HEIGHT: f32 = 32.0;
+/// The rows, up to a full table's, a table `h` points tall shows (at least one).
+pub fn rows_fitting(h: f32) -> usize {
+    (((h - HEADER_HEIGHT - 2.0 * LINE) / ROW_HEIGHT)
+        .floor()
+        .max(1.0) as usize)
+        .min(MAX_ROWS)
+}
+
 /// A table cell's padding on each side (rune-kit's default).
 pub const CELL_PAD: f32 = 10.0;
+
+/// The widest date the app shows: every date column is as wide as it (#73).
+pub const DATE: &str = "2026-12-31";
+/// The widest timestamp to the minute, and to the second.
+pub const MINUTE: &str = "2026-12-31 23:59";
+pub const SECOND: &str = "2026-12-31 23:59:59";
+/// The widest day counts a table shows: a sign, three digits and two decimals.
+pub const DAYS: [&str; 2] = ["-000.25", "+000.25"];
+/// A weekday's three letters, as the Day columns show them.
+pub const WEEKDAYS: [&str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+
+/// The most a [`DataTable::fit`] column takes. Its texts are short formats; one fitted to row
+/// data (phones, codes, an unchecked import row) never grows past this on a long value, which
+/// then cuts off with an ellipsis and shows whole on hover.
+const FIT_CAP: f32 = 240.0;
+
+/// `text`'s width in `font`, in points at 100% (zoom scales the window, not the points). Of
+/// text on several lines, its widest line.
+pub fn text_width(text: &str, font: TextStyle) -> f32 {
+    rune::text::measure(text, &[], font, None).0
+}
+
+/// A column wide enough for content `widest` points wide plus the cell padding, rounded up so
+/// a zoomed layout never cuts it by a fraction of a point.
+pub fn fit(widest: f32) -> f32 {
+    (widest + 2.0 * CELL_PAD + 2.0).ceil()
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Every `(table key, column id)` built with [`DataTable::fit`] on this thread: the
+    /// columns the no-cut-off check reads.
+    pub static FITTED: std::cell::RefCell<std::collections::BTreeSet<(String, String)>> =
+        Default::default();
+}
+
+/// A table column: rune-kit's, whether it is low priority (hidden below
+/// [`Breakpoint::Wide`]), and for a fixed-format column the widest texts it shows.
+struct Column {
+    column: TableColumn,
+    low: bool,
+    fit: Option<Vec<String>>,
+}
 
 /// Finds a table's [`TableState`] in the app state.
 type Lens = (fn(&State) -> &TableState, fn(&mut State) -> &mut TableState);
@@ -523,8 +640,7 @@ pub struct DataTable {
     get_mut: fn(&mut State) -> &mut TableState,
     len: fn(&State) -> usize,
     row_id: fn(&State, usize) -> String,
-    /// Each column, and whether it is low priority (hidden below [`Breakpoint::Wide`]).
-    columns: Vec<(TableColumn, bool)>,
+    columns: Vec<Column>,
     cells: Option<Cells>,
     actions: Option<(f32, Actions)>,
     selection: Option<(usize, Pick)>,
@@ -532,6 +648,7 @@ pub struct DataTable {
     header_height: f32,
     empty: String,
     fill: bool,
+    max_rows: usize,
 }
 
 impl DataTable {
@@ -557,28 +674,57 @@ impl DataTable {
             header_height: HEADER_HEIGHT,
             empty: String::new(),
             fill: false,
+            max_rows: MAX_ROWS,
         }
     }
 
     /// A column `w` points wide, or sharing the free width when `w` is 0 (at least 140, past
-    /// which the table scrolls sideways). Numbers and dates take [`Align::End`].
-    pub fn column(mut self, id: &str, title: &str, w: f32, align: Align) -> DataTable {
+    /// which the table scrolls sideways). Text in it cuts off with an ellipsis and shows whole
+    /// on hover; dates, numbers, phones and codes take [`Self::date`] or [`Self::fit`] instead.
+    pub fn column(self, id: &str, title: &str, w: f32, align: Align) -> DataTable {
         let c = TableColumn::new(id, title).align(align).resizable(false);
-        self.columns.push((
-            if w > 0.0 {
-                c.width(w)
-            } else {
-                c.flex(1.0).min(140.0)
-            },
-            false,
-        ));
+        self.push(if w > 0.0 {
+            c.width(w)
+        } else {
+            c.flex(1.0).min(140.0)
+        })
+    }
+
+    /// A column sharing the free width, at least `min` points wide. Its text cuts off with an
+    /// ellipsis and shows whole on hover.
+    pub fn flex(self, id: &str, title: &str, min: f32, align: Align) -> DataTable {
+        let c = TableColumn::new(id, title).align(align).resizable(false);
+        self.push(c.flex(1.0).min(min))
+    }
+
+    /// A fixed-format column (numbers, phones, codes) that never cuts off: as wide as the
+    /// widest of `widest` and its title, in the header font and the body faces, plus the cell
+    /// padding.
+    pub fn fit<S: AsRef<str>>(
+        mut self,
+        id: &str,
+        title: &str,
+        widest: impl IntoIterator<Item = S>,
+        align: Align,
+    ) -> DataTable {
+        self = self.push(TableColumn::new(id, title).align(align).resizable(false));
+        if let Some(c) = self.columns.last_mut() {
+            c.fit = Some(widest.into_iter().map(|t| t.as_ref().to_owned()).collect());
+        }
         self
     }
 
-    /// A column sharing the free width, at least `min` points wide.
-    pub fn flex(mut self, id: &str, title: &str, min: f32, align: Align) -> DataTable {
-        let c = TableColumn::new(id, title).align(align).resizable(false);
-        self.columns.push((c.flex(1.0).min(min), false));
+    /// A date column, [`Self::fit`] to [`DATE`].
+    pub fn date(self, id: &str, title: &str) -> DataTable {
+        self.fit(id, title, [DATE], Align::End)
+    }
+
+    fn push(mut self, column: TableColumn) -> DataTable {
+        self.columns.push(Column {
+            column,
+            low: false,
+            fit: None,
+        });
         self
     }
 
@@ -586,7 +732,7 @@ impl DataTable {
     /// [`Breakpoint::Wide`]. Its value stays in the row's edit form.
     pub fn low(mut self) -> DataTable {
         if let Some(c) = self.columns.last_mut() {
-            c.1 = true;
+            c.low = true;
         }
         self
     }
@@ -634,6 +780,12 @@ impl DataTable {
         self
     }
 
+    /// Fewer rows than [`MAX_ROWS`] before it scrolls, for a dialog on a short window.
+    pub fn max_rows(mut self, n: usize) -> DataTable {
+        self.max_rows = n.clamp(1, MAX_ROWS);
+        self
+    }
+
     pub fn empty(mut self, note: impl Into<String>) -> DataTable {
         self.empty = note.into();
         self
@@ -644,11 +796,13 @@ impl DataTable {
         let (len_fn, row_id) = (self.len, self.row_id);
         let len = len_fn(s);
         let wide = s.breakpoint() == Breakpoint::Wide;
-        let shown = |c: &(TableColumn, bool)| wide || !c.1;
+        let shown = |c: &Column| wide || !c.low;
         let frozen = self.columns[..self.frozen.min(self.columns.len())]
             .iter()
             .filter(|c| shown(c))
             .count();
+        let header = TableStyle::from_kit(k).header_font;
+        let faces = [header, k.ty.body, k.ty.body.features("'tnum' 1")];
         let mut table = Table::new(self.get, self.get_mut, len_fn, move |s: &State, i| {
             Cow::Owned(row_id(s, i))
         })
@@ -661,14 +815,27 @@ impl DataTable {
             cell_pad: CELL_PAD,
             font: k.ty.body,
             // `Cell::mono` keeps the body face, with tabular digits so numbers line up.
-            mono: k.ty.body.features("'tnum' 1"),
+            mono: faces[2],
             header_text: k.c.text_base,
             rule: t.border,
             selected: NONE,
             ..TableStyle::from_kit(k)
         });
-        for (c, _) in self.columns.into_iter().filter(shown) {
-            table = table.column(c);
+        for c in self.columns.into_iter().filter(shown) {
+            let Some(widest) = c.fit else {
+                table = table.column(c.column);
+                continue;
+            };
+            #[cfg(test)]
+            FITTED.with(|f| {
+                f.borrow_mut()
+                    .insert((self.key.clone(), c.column.id().to_owned()))
+            });
+            let w = widest
+                .iter()
+                .flat_map(|t| faces.map(|f| text_width(t, f)))
+                .fold(text_width(c.column.title(), header), f32::max);
+            table = table.column(c.column.width(fit(w).min(FIT_CAP)));
         }
         if let Some((w, _)) = &self.actions {
             table = table.column(
@@ -757,7 +924,7 @@ impl DataTable {
                 });
             room.clamp(rows_h(len.min(FILL_MIN_ROWS)), rows_h(len))
         } else {
-            rows_h(len.min(MAX_ROWS))
+            rows_h(len.min(self.max_rows))
         };
         // A heavier rule under the header than the kit's hairline, drawn over it.
         let header_rule = el()

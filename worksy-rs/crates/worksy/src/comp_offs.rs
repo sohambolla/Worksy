@@ -8,7 +8,7 @@ use worksy_core::models::{Date, LeaveTransaction, LeaveTransactionType as T};
 
 use crate::keymap::{Cmd, Cursor};
 use crate::ui::{State, heading, muted};
-use crate::widgets::{DataTable, FormModal, Toast, panel, row_button, row_button_tx, search};
+use crate::widgets::{DAYS, DataTable, FormModal, Toast, panel, row_button, row_button_tx, search};
 
 /// What the form writes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -280,7 +280,7 @@ fn balance_table(s: &State, k: &Kit) -> El {
     )
     .column("name", "Name", 0.0, Align::Start)
     .column("agency", "Agency", 180.0, Align::Start)
-    .column("balance", "Balance (days)", 130.0, Align::End)
+    .fit("balance", "Balance (days)", DAYS, Align::End)
     .cells(|s, i, col| {
         let b = &s.comp_offs.list[i];
         match col {
@@ -327,9 +327,9 @@ fn history_modal(s: &State, k: &Kit, id: i64, layer: &mut Vec<El>) {
         |s| s.comp_offs.history.len(),
         |s, i| format!("co-entry-{}", s.comp_offs.history[i].id),
     )
-    .column("date", "Date", 110.0, Align::End)
+    .date("date", "Date")
     .column("entry", "Entry", 140.0, Align::Start)
-    .column("days", "Days", 80.0, Align::End)
+    .fit("days", "Days", DAYS, Align::End)
     .column("note", "Note", 0.0, Align::Start)
     .column("by", "By", 110.0, Align::Start)
     .low()

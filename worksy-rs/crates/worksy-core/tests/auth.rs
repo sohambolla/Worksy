@@ -170,3 +170,38 @@ fn start_empty_seeds_admin_and_refuses_an_existing_database() {
     );
     assert!(refusal(worksy_core::start_empty(&data).map(drop)).ends_with("already exists"));
 }
+
+/// #64: each sign-in remembers the one before it, for the profile page. A failed one doesn't
+/// count.
+#[test]
+fn last_sign_in_is_the_one_before() {
+    let tmp = tempfile::tempdir().unwrap();
+    let db = fixture_db(tmp.path());
+    let first = db.login("admin", "fixture").unwrap();
+    assert_eq!(
+        first.last_sign_in, None,
+        "the fixture has never signed in here"
+    );
+    assert_eq!(db.profile(&first).unwrap().last_sign_in, None);
+
+    let stamp = "2026-12-01 08:30:00";
+    db.conn()
+        .execute(
+            "UPDATE users SET last_login_at = ?1 WHERE id = ?2",
+            rusqlite::params![stamp, first.user_id],
+        )
+        .unwrap();
+    refusal(db.login("admin", "wrong"));
+    let second = db.login("admin", "fixture").unwrap();
+    assert_eq!(second.last_sign_in.unwrap().to_string(), stamp);
+    assert_eq!(
+        db.profile(&second).unwrap().last_sign_in,
+        second.last_sign_in
+    );
+
+    // That sign-in was stored in turn, as now.
+    let third = db.login("admin", "fixture").unwrap();
+    let at = third.last_sign_in.expect("second sign-in stored").0;
+    let now = chrono::Utc::now().naive_utc();
+    assert!((now - at).num_seconds().abs() < 60, "{at} vs {now}");
+}

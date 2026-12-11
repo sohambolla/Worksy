@@ -9,7 +9,7 @@ use worksy_core::models::{Date, Holiday, HolidayKind};
 use crate::keymap::{Cmd, Cursor};
 use crate::ui::{Action, State, heading, muted};
 use crate::widgets::{
-    Confirm, DataTable, FormModal, Toast, panel, row_button, row_button_tx, year_bar,
+    Confirm, DataTable, FormModal, Toast, WEEKDAYS, panel, row_button, row_button_tx, year_bar,
 };
 
 /// The holiday screen's state.
@@ -217,10 +217,10 @@ fn holiday_table(s: &State, k: &Kit) -> El {
         |s| s.holidays.list.len(),
         |s, i| format!("holiday-{}", s.holidays.list[i].id),
     )
-    .column("date", "Date", 110.0, Align::End)
-    .column("day", "Day", 60.0, Align::Start)
+    .date("date", "Date")
+    .fit("day", "Day", WEEKDAYS, Align::Start)
     .column("name", "Name", 0.0, Align::Start)
-    .column("kind", "Kind", 110.0, Align::Start)
+    .fit("kind", "Kind", ["Holiday", "Optional"], Align::Start)
     .cells(|s, i, col| {
         let h = &s.holidays.list[i];
         match col {

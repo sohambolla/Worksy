@@ -9,7 +9,7 @@ use worksy_core::{OpeningPreview, OpeningRow};
 
 use crate::keymap::{Cmd, Cursor};
 use crate::ui::State;
-use crate::widgets::{DataTable, FormModal, Toast};
+use crate::widgets::{DAYS, DataTable, FormModal, Toast};
 
 /// A picked balance workbook in its dialog.
 pub struct Importing {
@@ -250,14 +250,14 @@ pub fn dialog(s: &State, k: &Kit, layer: &mut Vec<El>) {
         |s| rows(s).len(),
         |s, i| format!("opening-row-{}", rows(s)[i].row),
     )
-    .column("row", "Row", 56.0, Align::End)
+    .fit("row", "Row", ["00000"], Align::End)
     .column("name", "Name", 170.0, Align::Start)
     .column("agency", "Agency", 130.0, Align::Start)
     .low()
-    .column("balance", "Balance", 76.0, Align::End)
-    .column("ledger", "Ledger", 70.0, Align::End)
+    .fit("balance", "Balance", DAYS, Align::End)
+    .fit("ledger", "Ledger", DAYS, Align::End)
     .low()
-    .column("adjustment", "Adjustment", 90.0, Align::End)
+    .fit("adjustment", "Adjustment", DAYS, Align::End)
     .column("result", "Result", 0.0, Align::Start)
     .cells(move |s, i, col| {
         let r = &rows(s)[i];
@@ -328,6 +328,7 @@ pub fn dialog(s: &State, k: &Kit, layer: &mut Vec<El>) {
     )
     .description(description)
     .width(TABLE_W + 32.0)
+    .hints(crate::keymap::IMPORT_HINTS)
     // Opens in normal mode: j/k/y work at once, and Enter can't import.
     .focus_cancel()
     .child(top);

@@ -11,7 +11,7 @@ use worksy_core::{AgencyInput, ListedPolicy, PolicyInput, carry_summary};
 use crate::keymap::{Cmd, Cursor};
 use crate::ui::{Action, State, heading, muted};
 use crate::widgets::{
-    Confirm, DataTable, FormModal, Toast, panel, row_button, row_button_tx, search,
+    Confirm, DAYS, DataTable, FormModal, SECOND, Toast, panel, row_button, row_button_tx, search,
 };
 
 /// The open form, in a [`FormModal`] over the list.
@@ -351,9 +351,14 @@ fn policy_cell(p: Option<&AgencyLeavePolicy>, col: &str) -> Cell {
 }
 
 fn policy_columns(t: DataTable) -> DataTable {
-    t.column("leaves", "Leaves/month", 110.0, Align::End)
-        .column("year", "Leave year", 100.0, Align::End)
-        .column("carry", "Carry forward", 0.0, Align::Start)
+    t.fit(
+        "leaves",
+        "Leaves/month",
+        [DAYS[0], DAYS[1], "No policy"],
+        Align::End,
+    )
+    .fit("year", "Leave year", ["12–12"], Align::End)
+    .column("carry", "Carry forward", 0.0, Align::Start)
 }
 
 pub fn page(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
@@ -516,7 +521,12 @@ fn agency_table(s: &State, k: &Kit) -> El {
         |s, i| format!("agency-{}", s.agencies.agencies[i].id),
     )
     .column("name", "Name", 0.0, Align::Start)
-    .column("code", "Code", 110.0, Align::Start);
+    .fit(
+        "code",
+        "Code",
+        p.agencies.iter().filter_map(|a| a.agency_number.as_deref()),
+        Align::Start,
+    );
     policy_columns(t)
         .cells(|s, i, col| {
             let p = &s.agencies;
@@ -563,8 +573,8 @@ fn history_modal(s: &State, k: &Kit, agency_id: i64, layer: &mut Vec<El>) {
         |s| s.agencies.history_rows.len(),
         |s, i| format!("policy-{}", s.agencies.history_rows[i].policy.id),
     ))
-    .column("status", "Status", 90.0, Align::Start)
-    .column("created", "Created (UTC)", 190.0, Align::End)
+    .fit("status", "Status", ["Active", "Replaced"], Align::Start)
+    .fit("created", "Created (UTC)", [SECOND], Align::End)
     .low()
     .cells(|s, i, col| {
         let p = &s.agencies.history_rows[i].policy;

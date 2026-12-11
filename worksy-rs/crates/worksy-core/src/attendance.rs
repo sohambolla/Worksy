@@ -30,6 +30,7 @@ pub struct Mark {
 pub struct DayRow {
     pub employee_id: i64,
     pub name: String,
+    pub agency_id: i64,
     pub agency_name: String,
     pub record: Option<AttendanceRecord>,
 }
@@ -74,6 +75,63 @@ fn refused<T>(msg: impl Into<String>) -> Result<T> {
     Err(Error::Refused(msg.into()))
 }
 
+/// How far back [`Db::previous_working_day`] looks.
+const LOOK_BACK_DAYS: i64 = 366;
+
+/// Why a source mark isn't copied (#72).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CopySkip {
+    /// The employee already has a mark on the target day; it is never touched.
+    AlreadyMarked,
+    /// Paid leave and comp off change balances, so they are marked on purpose.
+    Leave,
+    /// A Holiday or Weekly off mark belongs to its own day.
+    DayOff,
+    /// The employee joined after the source day.
+    JoinedLater,
+}
+
+/// One source-day mark in the copy preview.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CopyRow {
+    pub employee_id: i64,
+    pub name: String,
+    pub agency_name: String,
+    pub status: AttendanceStatus,
+    pub attendance_type: Option<AttendanceType>,
+    pub remarks: Option<String>,
+    /// Why it isn't copied; `None` when it can be.
+    pub skip: Option<CopySkip>,
+}
+
+impl CopyRow {
+    /// Ticked in the preview to begin with: Present and On site. Half day and Absent can be
+    /// ticked by hand.
+    pub fn ticked(&self) -> bool {
+        self.skip.is_none()
+            && matches!(
+                self.status,
+                AttendanceStatus::Present | AttendanceStatus::OnSite
+            )
+    }
+}
+
+/// What copying the previous working day onto `target` would do.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CopyPreview {
+    pub source: Date,
+    pub target: Date,
+    /// Every active employee (of the agency filter) with a mark on `source`, by name.
+    pub rows: Vec<CopyRow>,
+}
+
+/// What [`Db::copy_previous_day`] wrote.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CopyReport {
+    pub source: Date,
+    pub copied: Vec<AttendanceRecord>,
+}
+
 impl Db {
     /// The day view for `date`.
     pub fn attendance_by_date(&self, date: Date) -> Result<Day> {
@@ -83,17 +141,18 @@ impl Db {
             .map(|r| (r.employee_id, r))
             .collect();
         let mut stmt = self.conn().prepare_cached(
-            "SELECT e.id, e.full_name, coalesce(a.name, '') FROM employees e \
+            "SELECT e.id, e.full_name, e.agency_id, coalesce(a.name, '') FROM employees e \
              LEFT JOIN agencies a ON a.id = e.agency_id WHERE e.active = 1 ORDER BY e.full_name, e.id",
         )?;
         let rows = stmt
-            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
             .map(|r| {
-                let (employee_id, name, agency_name) = r?;
+                let (employee_id, name, agency_id, agency_name) = r?;
                 Ok(DayRow {
                     record: records.remove(&employee_id),
                     employee_id,
                     name,
+                    agency_id,
                     agency_name,
                 })
             })
@@ -224,6 +283,113 @@ impl Db {
             self.select("employee_id = ?1 AND date = ?2", params![employee_id, date])?;
         rows.sort_by_key(|h| (h.created_at, h.id));
         Ok(rows)
+    }
+
+    /// The nearest day before `date` that is neither a weekly off nor a standard holiday, or
+    /// `None` when there is none in the year before it.
+    pub fn previous_working_day(&self, date: Date) -> Result<Option<Date>> {
+        for back in 1..=LOOK_BACK_DAYS {
+            let d = Date(date.0 - chrono::TimeDelta::days(back));
+            if self.day_kind(d)? == DayKind::Working {
+                return Ok(Some(d));
+            }
+        }
+        Ok(None)
+    }
+
+    /// Why marks can't be copied onto `date`, or `None` when they can: a weekly off, a holiday
+    /// or a day after today.
+    pub fn copy_blocked(&self, date: Date) -> Result<Option<String>> {
+        Ok(match self.day_kind(date)? {
+            DayKind::WeeklyOff => Some("Not on a weekly off".into()),
+            DayKind::Holiday(name) => Some(format!("Not on a holiday ({name})")),
+            DayKind::Working if date > self.today() => Some("Not on a day after today".into()),
+            DayKind::Working => None,
+        })
+    }
+
+    /// What copying the previous working day's marks onto `target` would do, for the active
+    /// employees of `agency` (every agency when `None`). Saves nothing.
+    pub fn copy_preview(&self, target: Date, agency: Option<i64>) -> Result<CopyPreview> {
+        if let Some(why) = self.copy_blocked(target)? {
+            return refused(why);
+        }
+        let Some(source) = self.previous_working_day(target)? else {
+            return refused("No working day in the year before this one");
+        };
+        let mut stmt = self.conn().prepare_cached(
+            "SELECT e.id, e.full_name, coalesce(a.name, ''), e.date_of_joining, r.status, \
+             r.attendance_type, r.remarks, t.id IS NOT NULL \
+             FROM attendance_records r JOIN employees e ON e.id = r.employee_id \
+             LEFT JOIN agencies a ON a.id = e.agency_id \
+             LEFT JOIN attendance_records t ON t.employee_id = e.id AND t.date = ?2 \
+             WHERE r.date = ?1 AND e.active = 1 AND (?3 IS NULL OR e.agency_id = ?3) \
+             ORDER BY e.full_name, e.id",
+        )?;
+        let rows = stmt
+            .query_map(params![source, target, agency], |r| {
+                let joined: Date = r.get(3)?;
+                let status: AttendanceStatus = r.get(4)?;
+                let marked: bool = r.get(7)?;
+                use AttendanceStatus as S;
+                let skip = if marked {
+                    Some(CopySkip::AlreadyMarked)
+                } else if matches!(
+                    status,
+                    S::PaidLeave | S::HalfDayPl | S::CompOff | S::HalfDayCo
+                ) {
+                    Some(CopySkip::Leave)
+                } else if matches!(status, S::Holiday | S::WeeklyOff) {
+                    Some(CopySkip::DayOff)
+                } else if joined > source {
+                    Some(CopySkip::JoinedLater)
+                } else {
+                    None
+                };
+                Ok(CopyRow {
+                    employee_id: r.get(0)?,
+                    name: r.get(1)?,
+                    agency_name: r.get(2)?,
+                    status,
+                    attendance_type: r.get(5)?,
+                    remarks: r.get(6)?,
+                    skip,
+                })
+            })?
+            .collect::<rusqlite::Result<_>>()?;
+        Ok(CopyPreview {
+            source,
+            target,
+            rows,
+        })
+    }
+
+    /// Copies the previous working day's marks of `employees` onto `target`, in one
+    /// transaction through [`Db::mark_attendance`] (history rows, `marked_by`, loss of pay).
+    /// Rows the preview skips are never written, whatever `employees` says.
+    pub fn copy_previous_day(
+        &self,
+        target: Date,
+        agency: Option<i64>,
+        employees: &[i64],
+        marked_by: &str,
+    ) -> Result<CopyReport> {
+        let preview = self.copy_preview(target, agency)?;
+        let marks: Vec<Mark> = preview
+            .rows
+            .into_iter()
+            .filter(|r| r.skip.is_none() && employees.contains(&r.employee_id))
+            .map(|r| Mark {
+                employee_id: r.employee_id,
+                status: r.status,
+                attendance_type: r.attendance_type,
+                remarks: r.remarks,
+            })
+            .collect();
+        Ok(CopyReport {
+            source: preview.source,
+            copied: self.mark_attendance(target, &marks, marked_by)?,
+        })
     }
 
     fn record_on(&self, employee_id: i64, date: Date) -> Result<Option<AttendanceRecord>> {

@@ -1,5 +1,5 @@
 //! Per-user app settings: `$XDG_CONFIG_HOME/worksy/settings.toml`, never the database: the UI
-//! zoom and the colour theme.
+//! zoom, the colour theme and reduced motion.
 
 use std::path::{Path, PathBuf};
 
@@ -47,6 +47,8 @@ pub struct Settings {
     /// UI zoom in percent: `ZOOM_MIN..=ZOOM_MAX`, a multiple of `ZOOM_STEP`.
     pub zoom: u16,
     pub theme: Theme,
+    /// Animations jump to their end, whatever the desktop asks for.
+    pub reduced_motion: bool,
 }
 
 impl Default for Settings {
@@ -54,6 +56,7 @@ impl Default for Settings {
         Settings {
             zoom: 100,
             theme: Theme::Mocha,
+            reduced_motion: false,
         }
     }
 }
@@ -84,6 +87,7 @@ impl Settings {
                     }
                 }
                 "theme" => s.theme = Theme::parse(value.trim_matches('"')),
+                "reduced_motion" => s.reduced_motion = value == "true",
                 _ => {}
             }
         }
@@ -99,9 +103,11 @@ impl Settings {
             path,
             format!(
                 "# Worksy settings. UI zoom in percent, {ZOOM_MIN} to {ZOOM_MAX}; theme is mocha,\n\
-                 # macchiato, frappe or latte.\nzoom = {}\ntheme = \"{}\"\n",
+                 # macchiato, frappe or latte; reduced_motion is true or false.\n\
+                 zoom = {}\ntheme = \"{}\"\nreduced_motion = {}\n",
                 self.zoom,
-                self.theme.as_str()
+                self.theme.as_str(),
+                self.reduced_motion
             ),
         )?;
         Ok(())
@@ -161,13 +167,22 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("settings.toml");
         for theme in Theme::ALL {
-            let s = Settings { zoom: 120, theme };
-            s.save(&path).unwrap();
-            assert_eq!(Settings::load(&path), s);
+            for reduced_motion in [false, true] {
+                let s = Settings {
+                    zoom: 120,
+                    theme,
+                    reduced_motion,
+                };
+                s.save(&path).unwrap();
+                assert_eq!(Settings::load(&path), s);
+            }
         }
         std::fs::write(&path, "zoom = 90\ntheme = \"solarized\"\n").unwrap();
         assert_eq!(Settings::load(&path).theme, Theme::Mocha);
         std::fs::write(&path, "theme = frappe\n").unwrap();
         assert_eq!(Settings::load(&path).theme, Theme::Frappe);
+        // Anything but true leaves motion on.
+        std::fs::write(&path, "reduced_motion = yes\n").unwrap();
+        assert!(!Settings::load(&path).reduced_motion);
     }
 }
