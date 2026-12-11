@@ -410,6 +410,18 @@ pub fn tokens(k: &Kit) -> Tokens {
     tokens_of(theme_of(k))
 }
 
+/// The kit with its primary button in green, for the step that goes ahead (#81). Latte's green
+/// is darkened until the button's text reaches 4.5:1 on it.
+pub fn go(k: &Kit) -> Kit {
+    let t = tokens(k);
+    let mut go = k.clone();
+    go.c.bg_contrast = match t.theme {
+        Theme::Latte => lighten(t.p.green, -0.12),
+        _ => t.p.green,
+    };
+    go
+}
+
 /// The rune-kit tokens for a flavour: its surfaces, text and accent; raised buttons and
 /// inset fields; pill buttons; an offset 2.5 point focus ring; a 150 ms press.
 pub fn kit(theme: Theme) -> Kit {
@@ -709,6 +721,7 @@ mod tests {
                 ("tooltip", c.text_invert_strong, "tooltip", c.surface_float),
                 ("primary", c.text_contrast, "primary", c.bg_contrast),
                 ("danger chip", c.text_base, "danger chip", c.danger.bg),
+                ("go", c.text_contrast, "go", go(&k).c.bg_contrast),
             ];
             for tone in Tone::ALL {
                 let (fill, ink) = t.chip(tone);

@@ -4488,12 +4488,203 @@ mod tests {
         assert_snapshot("exports", exports_state(tmp.path()));
     }
 
+    /// The month, year and scope steps of an export (#81), in `theme`.
+    fn export_steps(
+        dir: &std::path::Path,
+        theme: worksy_core::Theme,
+    ) -> [(&'static str, State); 3] {
+        let state = |step: &str| {
+            let dir = dir.join(format!("{theme:?}-{step}"));
+            std::fs::create_dir(&dir).unwrap();
+            let mut s = exports_state(&dir);
+            s.settings.theme = theme;
+            s
+        };
+        let mut month = state("month");
+        month.pick_export(0);
+        let mut year = state("year");
+        year.pick_export(2);
+        let mut scope = state("scope");
+        scope.pick_export(0);
+        scope.continue_export();
+        [
+            ("export_period", month),
+            ("export_period_year", year),
+            ("export_scope", scope),
+        ]
+    }
+
+    /// #81: each step blurs the page behind it, with Cancel at the bottom left and Continue or
+    /// Export at the bottom right.
     #[test]
-    fn export_period_snapshot() {
+    fn export_dialogs_snapshots_blur_and_buttons() {
+        use worksy_core::Theme;
         let tmp = tempfile::tempdir().unwrap();
-        let mut s = exports_state(tmp.path());
-        s.pick_export(0);
-        assert_snapshot("export_period", s);
+        for theme in [Theme::Mocha, Theme::Latte] {
+            for (name, s) in export_steps(tmp.path(), theme) {
+                let suffix = if theme == Theme::Latte { "_latte" } else { "" };
+                let rt = assert_snapshot_at(&format!("{name}{suffix}"), s, ui::WINDOW);
+                let what = format!("{name}{suffix}");
+                assert!(
+                    rt.elements().iter().any(|e| e.backdrop_blur > 0.0),
+                    "{what}: the page behind blurs"
+                );
+                let key = if name == "export_scope" {
+                    "export-dialog"
+                } else {
+                    "export-period-dialog"
+                };
+                let panel = element(&rt, key).rect;
+                let cancel = element(&rt, "form-cancel").rect;
+                let go = element(&rt, "form-save").rect;
+                assert!(
+                    (cancel[0] - panel[0] - 16.0).abs() < 1.0,
+                    "{what}: Cancel {cancel:?} not at the left of {panel:?}"
+                );
+                assert!(
+                    (panel[0] + panel[2] - (go[0] + go[2]) - 16.0).abs() < 1.0,
+                    "{what}: the primary {go:?} not at the right of {panel:?}"
+                );
+                if name != "export_scope" {
+                    assert_eq!(
+                        element(&rt, "modal-title").text.as_deref(),
+                        Some(if name == "export_period" {
+                            "Pick the month to export"
+                        } else {
+                            "Pick the year to export"
+                        })
+                    );
+                    assert_eq!(
+                        element(&rt, "modal-subtitle").text.as_deref(),
+                        Some("Then choose who to export")
+                    );
+                }
+            }
+        }
+    }
+
+    /// #81: Enter on Attendance, pick a month, Enter, everyone, Enter, and the saved file is
+    /// the payroll format.
+    #[test]
+    fn attendance_export_with_enter_saves_payroll() {
+        use export::What;
+        let tmp = tempfile::tempdir().unwrap();
+        let mut rt = runtime(exports_state(&tmp.path().join("data")));
+        let ask = |rt: &mut Runtime<State>| read(rt, |s| s.exports.ask);
+        press(&mut rt, "Enter");
+        assert_eq!(
+            ask(&mut rt),
+            Some(What::Attendance(2026, 11)),
+            "the Monthly report's month"
+        );
+        for (key, month) in [("←", 10), ("←", 9), ("→", 10), ("H", 9), ("L", 10)] {
+            press(&mut rt, key);
+            assert_eq!(ask(&mut rt), Some(What::Attendance(2026, month)), "{key}");
+        }
+        press(&mut rt, "Enter");
+        assert_eq!(
+            read(&mut rt, |s| (s.export.what, s.export.picker.kind)),
+            (Some(What::Attendance(2026, 10)), export::Kind::All)
+        );
+        press(&mut rt, "Enter");
+        let want = read(&mut rt, |s| {
+            s.db()
+                .attendance_export(2026, 10, &worksy_core::Scope::All)
+                .unwrap()
+        });
+        assert_eq!(
+            rt.file_dialog().map(|(_, o)| o.file_name.clone()),
+            Some(Some(want.file_name.clone()))
+        );
+        let out = tmp.path().join("out.xlsx");
+        rt.resolve_file_dialog(Some(out.clone())).unwrap();
+        rt.frame(0.1);
+        use calamine::Reader;
+        let mut wb: calamine::Xlsx<_> = calamine::open_workbook(&out).unwrap();
+        let mut want = calamine::Xlsx::new(std::io::Cursor::new(want.xlsx)).unwrap();
+        assert_eq!(wb.sheet_names()[0], "Summary", "payroll");
+        assert_eq!(wb.sheet_names(), want.sheet_names());
+        for n in wb.sheet_names() {
+            assert_eq!(
+                wb.worksheet_range(&n).unwrap(),
+                want.worksheet_range(&n).unwrap()
+            );
+        }
+    }
+
+    /// #81: the dropdown picks a month, Esc closes its list before the dialog, and Enter on a
+    /// focused Cancel cancels.
+    #[test]
+    fn export_period_dropdown_and_cancel() {
+        use export::What;
+        let tmp = tempfile::tempdir().unwrap();
+        let mut rt = runtime(exports_state(&tmp.path().join("data")));
+        let ask = |rt: &mut Runtime<State>| read(rt, |s| s.exports.ask);
+        press(&mut rt, "Enter");
+        rt.settle_all();
+        rt.frame(0.05);
+        let trigger = |rt: &Runtime<State>| element_by_role(rt, "combobox");
+        let (x, y) = trigger(&rt);
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(0.1);
+        assert!(read(&mut rt, |s| s.exports.picking));
+        rt.update(|s, _| keymap::tests::assert_no_clash("period list", &keymap::active(s)));
+        press(&mut rt, "Esc");
+        assert!(!read(&mut rt, |s| s.exports.picking));
+        assert!(ask(&mut rt).is_some(), "the dialog stays");
+
+        // By keyboard: Shift+Tab to Cancel, again to the field, Space opens it. Down from the
+        // current month (the list is newest first) is the month before.
+        let back = || {
+            let mut ev = rune::KeyEvent::from(rune::Key::Tab);
+            ev.mods.shift = true;
+            ev
+        };
+        press(&mut rt, "Esc");
+        press(&mut rt, "Enter");
+        rt.key(back());
+        rt.key(back());
+        rt.frame(0.2);
+        press(&mut rt, "Space");
+        assert!(read(&mut rt, |s| s.exports.picking), "Space opens the list");
+        press(&mut rt, "↓");
+        press(&mut rt, "Enter");
+        assert_eq!(ask(&mut rt), Some(What::Attendance(2026, 10)));
+        assert!(!read(&mut rt, |s| s.exports.picking));
+        press(&mut rt, "Enter");
+        assert_eq!(
+            read(&mut rt, |s| s.export.what),
+            Some(What::Attendance(2026, 10)),
+            "Enter continues after picking"
+        );
+        press(&mut rt, "Esc");
+
+        // Shift+Tab from Continue is Cancel.
+        rt.settle_all();
+        rt.frame(0.25);
+        press(&mut rt, "Enter");
+        rt.settle_all();
+        rt.frame(0.25);
+        rt.key(back());
+        rt.frame(0.3);
+        rt.update(|_, tx| assert_eq!(tx.focused(), Some("form-cancel")));
+        press(&mut rt, "Enter");
+        assert_eq!(
+            read(&mut rt, |s| (s.exports.ask, s.export.what)),
+            (None, None)
+        );
+    }
+
+    /// The centre of the first element with `role`.
+    fn element_by_role(rt: &Runtime<State>, role: &str) -> (f32, f32) {
+        let r = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.role == role && !e.exiting)
+            .unwrap_or_else(|| panic!("no {role}"))
+            .rect;
+        (r[0] + r[2] / 2.0, r[1] + r[3] / 2.0)
     }
 
     /// Every export starts from the Exports page by keyboard (attendance and leave after their
@@ -4576,7 +4767,7 @@ mod tests {
         press(&mut rt, "g");
         press(&mut rt, "g");
         press(&mut rt, "x");
-        assert!(rt.find("period-confirm").is_some());
+        assert!(rt.find("export-period-dialog").is_some());
         press(&mut rt, "Esc");
         assert_eq!(
             read(&mut rt, |s| (s.exports.ask, s.export.what)),

@@ -5,17 +5,17 @@
 
 use std::collections::BTreeSet;
 
-use rune::{
-    Align, El, FileDialogOptions, FileDialogResult, ScrollSpec, TextEdit, Tx, col, row, text,
-};
+use chrono::{Datelike, NaiveDate};
+
+use rune::{Align, El, FileDialogOptions, FileDialogResult, TextEdit, Tx, col, text};
 use rune_kit::{
-    Button, ButtonVariant, Cell, Checkbox, ControlSize, Kit, SegmentedControl, TableState,
+    Button, Cell, Checkbox, Kit, SegmentedControl, Select, SelectAppearance, TableState,
 };
 use worksy_core::{Export, ReportRow, Scope};
 
-use crate::keymap::{Cmd, Cursor, EXPORT_HINTS};
+use crate::keymap::{Cmd, Cursor, EXPORT_HINTS, PERIOD_HINTS};
 use crate::ui::{State, heading, muted};
-use crate::widgets::{DataTable, Modal, Toast, dialog_room, key_hints, panel, row_button, search};
+use crate::widgets::{DataTable, FormModal, Toast, dialog_room, panel, row_button, search};
 
 /// Whose rows an export has.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -137,6 +137,12 @@ impl ScopePicker {
     }
 }
 
+/// A month as "December 2026".
+fn month_name(year: i32, month: u32) -> String {
+    NaiveDate::from_ymd_opt(year, month, 1)
+        .map_or_else(String::new, |d| d.format("%B %Y").to_string())
+}
+
 /// What an export writes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum What {
@@ -154,11 +160,7 @@ impl What {
     fn text(self) -> (String, &'static str) {
         match self {
             What::Attendance(year, month) => (
-                format!(
-                    "Export attendance · {}",
-                    chrono::NaiveDate::from_ymd_opt(year, month, 1)
-                        .map_or_else(String::new, |d| d.format("%B %Y").to_string())
-                ),
+                format!("Export attendance · {}", month_name(year, month)),
                 "Payroll: a Summary sheet, then one sheet per employee with their details, \
                  the month's summary and a row per day. Grid (internal): one row per employee \
                  with the day codes. The file name has the month and the scope.",
@@ -490,15 +492,7 @@ pub fn dialog(s: &State, k: &Kit, layer: &mut Vec<El>) {
             .wrap()
             .w_full()
     };
-    // The scope scrolls when the window is short; the buttons and keys stay in view.
-    let mut body = col()
-        .key("export-body")
-        .w_full()
-        .shrink()
-        .min_h(0.0)
-        .scroll(ScrollSpec::default())
-        .px(16.0)
-        .gap(12.0);
+    let mut body = col().key("export-body").w_full().gap(12.0);
     if let What::Attendance(..) = what {
         let labels = Layout::ALL.map(Layout::label);
         let at = Layout::ALL.iter().position(|&l| l == p.layout);
@@ -525,54 +519,19 @@ pub fn dialog(s: &State, k: &Kit, layer: &mut Vec<El>) {
     if let Some(e) = &p.error {
         body = body.child(line("export-error", e.clone()));
     }
-    let buttons = row()
-        .key("export-actions")
-        .w_full()
-        .px(16.0)
-        .gap(8.0)
-        .justify_end()
-        .child(
-            Button::new("Cancel")
-                .variant(ButtonVariant::Ghost)
-                .on_press(|s: &mut State| s.close_export())
-                .build(k)
-                .key("export-cancel"),
-        )
-        .child(
-            Button::new(if p.unmarked > 0 {
-                "Export anyway…"
-            } else {
-                "Export…"
-            })
-            .variant(ButtonVariant::Contrast)
-            .control_size(ControlSize::Large)
-            .on_press_tx(|s: &mut State, tx: &mut Tx| s.start_export(tx))
-            .build(k)
-            .key("export-confirm"),
-        );
-    Modal::new("export", title, State::close_export)
+    let confirm = if p.unmarked > 0 {
+        "Export anyway…"
+    } else {
+        "Export…"
+    };
+    FormModal::new("export", title, State::close_export)
         .subtitle(description)
         .width(EXPORT_W)
-        .build(
-            s,
-            k,
-            col()
-                .key("export-frame")
-                .w_full()
-                .shrink()
-                .min_h(0.0)
-                .pb(16.0)
-                .gap(12.0)
-                .child(body)
-                .child(buttons)
-                .child(col().w_full().px(16.0).child(key_hints(
-                    k,
-                    "export-keys",
-                    EXPORT_HINTS,
-                    dialog_room(s, EXPORT_W),
-                ))),
-            layer,
-        );
+        .split()
+        .child(body)
+        .save(confirm, State::start_export)
+        .hints(EXPORT_HINTS)
+        .build(s, k, layer);
 }
 
 /// The Exports page (#55): one row per export. Attendance and leave ask for their month or
@@ -583,6 +542,8 @@ pub struct Hub {
     pub table: TableState,
     /// The attendance or leave export waiting for its month or year.
     pub ask: Option<What>,
+    /// The month or year list is open.
+    pub picking: bool,
 }
 
 /// The page's rows, in order: the name and a one-line description.
@@ -640,6 +601,11 @@ impl State {
             Some(What::Leave(year)) => Some(What::Leave(year + by)),
             other => other,
         };
+    }
+
+    pub fn close_period(&mut self) {
+        self.exports.ask = None;
+        self.exports.picking = false;
     }
 
     /// From the month or year on to the scope picker.
@@ -715,6 +681,41 @@ pub fn page(s: &State, k: &Kit) -> El {
         ))
 }
 
+/// The months or years the period list offers (#81), newest first: 24 months or 5 years up to
+/// `today`'s, stretched to reach `picked` when that is outside them.
+fn periods(picked: What, today: (i32, u32)) -> Vec<What> {
+    match picked {
+        What::Attendance(year, month) => {
+            let at = |y: i32, m: u32| y * 12 + m as i32 - 1;
+            let picked = at(year, month);
+            let newest = at(today.0, today.1).max(picked);
+            (picked.min(newest - 23)..=newest)
+                .rev()
+                .map(|m| What::Attendance(m.div_euclid(12), m.rem_euclid(12) as u32 + 1))
+                .collect()
+        }
+        What::Leave(year) => {
+            let newest = today.0.max(year);
+            (year.min(newest - 4)..=newest)
+                .rev()
+                .map(What::Leave)
+                .collect()
+        }
+        _ => Vec::new(),
+    }
+}
+
+/// A period as its list shows it.
+fn period_label(what: What) -> String {
+    match what {
+        What::Attendance(year, month) => month_name(year, month),
+        What::Leave(year) => year.to_string(),
+        _ => String::new(),
+    }
+}
+
+const PERIOD_W: f32 = 480.0;
+
 /// The month (attendance) or year (leave) step before the scope picker.
 pub fn period_dialog(s: &State, k: &Kit, layer: &mut Vec<El>) {
     let Some(what) = s.exports.ask else {
@@ -724,49 +725,67 @@ pub fn period_dialog(s: &State, k: &Kit, layer: &mut Vec<El>) {
         What::Attendance(..) => "month",
         _ => "year",
     };
-    let button = |label: String, key: &str, by: i32| {
-        Button::new(label)
-            .variant(ButtonVariant::Neutral)
-            .on_press(move |s: &mut State| s.step_period(by))
-            .build(k)
-            .key(key)
-    };
-    let body = col()
-        .key("period-body")
+    let today = s.db().today().0;
+    let periods = periods(what, (today.year(), today.month()));
+    let labels: Vec<String> = periods.iter().map(|&p| period_label(p)).collect();
+    let label = format!("Export {unit}");
+    let mut popups = Vec::new();
+    let list = Select::new("export-period-list", &labels)
+        .label(label.clone())
+        .appearance(SelectAppearance::Field)
+        .fill()
+        .menu_width(dialog_room(s, PERIOD_W))
+        .current(Some(&period_label(what)))
+        .open(s.exports.picking)
+        .on_toggle(|s: &mut State| s.exports.picking = !s.exports.picking)
+        .on_close(|s: &mut State| s.exports.picking = false)
+        .on_choose(move |s: &mut State, v: &str, tx: &mut Tx| {
+            if let Some(&p) = periods.iter().find(|&&p| period_label(p) == v) {
+                s.exports.ask = Some(p);
+            }
+            s.exports.picking = false;
+            tx.focus("form-save", false);
+        })
+        .build(k, &mut popups);
+    let field = col()
+        .key("period-field")
         .w_full()
-        .px(16.0)
-        .pb(16.0)
-        .gap(12.0)
-        .child(
-            row()
-                .key("period-step")
-                .gap(8.0)
-                .child(button(format!("‹ Previous {unit}"), "period-prev", -1))
-                .child(button(format!("Next {unit} ›"), "period-next", 1)),
-        )
-        .child(
-            row()
-                .key("period-actions")
-                .w_full()
-                .gap(8.0)
-                .justify_end()
-                .child(
-                    Button::new("Cancel")
-                        .variant(ButtonVariant::Ghost)
-                        .on_press(|s: &mut State| s.exports.ask = None)
-                        .build(k)
-                        .key("period-cancel"),
-                )
-                .child(
-                    Button::new("Continue")
-                        .variant(ButtonVariant::Contrast)
-                        .control_size(ControlSize::Large)
-                        .on_press(|s: &mut State| s.continue_export())
-                        .build(k)
-                        .key("period-confirm"),
-                ),
+        .gap(4.0)
+        .child(muted(k, "period-label", label))
+        .child(list);
+    FormModal::new(
+        "export-period",
+        format!("Pick the {unit} to export"),
+        State::close_period,
+    )
+    .subtitle("Then choose who to export")
+    .width(PERIOD_W)
+    .split()
+    .child(field)
+    .popups(popups)
+    .save("Continue", |s, _| s.continue_export())
+    .hints(PERIOD_HINTS)
+    .build(s, k, layer);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// #81: 24 months, newest first, ending at today's, stretched to hold the picked one.
+    #[test]
+    fn period_list() {
+        let months = periods(What::Attendance(2026, 11), (2026, 12));
+        assert_eq!(months.len(), 24);
+        assert_eq!(months[0], What::Attendance(2026, 12));
+        assert_eq!(months[23], What::Attendance(2025, 1));
+        let old = periods(What::Attendance(2024, 11), (2026, 12));
+        assert_eq!(old.last(), Some(&What::Attendance(2024, 11)));
+        let ahead = periods(What::Attendance(2027, 2), (2026, 12));
+        assert_eq!(ahead[0], What::Attendance(2027, 2));
+        assert_eq!(
+            periods(What::Leave(2026), (2026, 12)),
+            [2026, 2025, 2024, 2023, 2022].map(What::Leave)
         );
-    Modal::new("export-period", what.text().0, |s| s.exports.ask = None)
-        .subtitle(format!("Pick the {unit} to export, then who."))
-        .build(s, k, body, layer);
+    }
 }
