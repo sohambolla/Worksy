@@ -104,14 +104,14 @@ kit-root/legend-fab/legend-trigger/legend-button role=button key=Some("legend-bu
 kit-root/legend-fab/legend-trigger/legend-button/label role=text key=Some("label") text=Some("?") rect=[1236.5781, 750.0, 6.859375, 20.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
 kit-root/confirm-scrim role=group key=Some("confirm-scrim") text=None rect=[0.0, 0.0, 1280.0, 800.0] fill=Color { r: 0.0056053917, g: 0.0056053917, b: 0.010960094, a: 0.6 }
 kit-root/confirm-layer role=group key=Some("confirm-layer") text=None rect=[0.0, 0.0, 1280.0, 800.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/confirm-layer/confirm-dialog role=dialog key=Some("confirm-dialog") text=None rect=[440.0, 342.0, 400.0, 116.0] fill=Color { r: 0.012983031, g: 0.012983031, b: 0.027320892, a: 1.0 }
-kit-root/confirm-layer/confirm-dialog/header role=group key=Some("header") text=None rect=[440.0, 342.0, 400.0, 76.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/confirm-layer/confirm-dialog/header/#0 role=group key=None text=None rect=[456.0, 358.0, 368.0, 44.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/confirm-layer/confirm-dialog/header/#0/#0 role=text key=None text=Some("Log out?") rect=[456.0, 358.0, 368.0, 20.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/confirm-layer/confirm-dialog/header/#0/#1 role=text key=None text=Some("You will need your password to sign in again.") rect=[456.0, 382.0, 368.0, 20.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/confirm-layer/confirm-dialog/body role=group key=Some("body") text=None rect=[440.0, 418.0, 400.0, 40.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/confirm-layer/confirm-dialog/body/confirm-actions role=group key=Some("confirm-actions") text=None rect=[440.0, 418.0, 400.0, 40.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/confirm-layer/confirm-dialog/body/confirm-actions/confirm-cancel role=button key=Some("confirm-cancel") text=None rect=[678.0156, 418.0, 67.15625, 24.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/confirm-layer/confirm-dialog/body/confirm-actions/confirm-cancel/label role=text key=Some("label") text=Some("Cancel") rect=[690.0156, 420.0, 43.15625, 20.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/confirm-layer/confirm-dialog/body/confirm-actions/confirm-ok role=button key=Some("confirm-ok") text=None rect=[753.1719, 418.0, 70.828125, 24.0] fill=Color { r: 0.012983031, g: 0.012983031, b: 0.027320892, a: 1.0 }
-kit-root/confirm-layer/confirm-dialog/body/confirm-actions/confirm-ok/label role=text key=Some("label") text=Some("Log out") rect=[765.1719, 420.0, 46.828125, 20.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/confirm-layer/confirm-dialog role=dialog key=Some("confirm-dialog") text=None rect=[440.0, 336.0, 400.0, 128.0] fill=Color { r: 0.012983031, g: 0.012983031, b: 0.027320892, a: 1.0 }
+kit-root/confirm-layer/confirm-dialog/header role=group key=Some("header") text=None rect=[440.0, 336.0, 400.0, 56.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/confirm-layer/confirm-dialog/header/modal-title role=text key=Some("modal-title") text=Some("Log out?") rect=[456.0, 352.0, 368.0, 24.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/confirm-layer/confirm-dialog/body role=group key=Some("body") text=None rect=[440.0, 392.0, 400.0, 72.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/confirm-layer/confirm-dialog/body/#0 role=group key=None text=None rect=[440.0, 392.0, 400.0, 32.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/confirm-layer/confirm-dialog/body/#0/modal-note role=text key=Some("modal-note") text=Some("You will need your password to sign in again.") rect=[456.0, 392.0, 368.0, 20.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/confirm-layer/confirm-dialog/body/confirm-actions role=group key=Some("confirm-actions") text=None rect=[440.0, 424.0, 400.0, 40.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/confirm-layer/confirm-dialog/body/confirm-actions/confirm-cancel role=button key=Some("confirm-cancel") text=None rect=[678.0156, 424.0, 67.15625, 24.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/confirm-layer/confirm-dialog/body/confirm-actions/confirm-cancel/label role=text key=Some("label") text=Some("Cancel") rect=[690.0156, 426.0, 43.15625, 20.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/confirm-layer/confirm-dialog/body/confirm-actions/confirm-ok role=button key=Some("confirm-ok") text=None rect=[753.1719, 424.0, 70.828125, 24.0] fill=Color { r: 0.012983031, g: 0.012983031, b: 0.027320892, a: 1.0 }
+kit-root/confirm-layer/confirm-dialog/body/confirm-actions/confirm-ok/label role=text key=Some("label") text=Some("Log out") rect=[765.1719, 426.0, 46.828125, 20.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }

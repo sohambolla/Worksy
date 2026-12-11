@@ -11,9 +11,9 @@ use rune::{
     text,
 };
 use rune_kit::{
-    Button, ButtonVariant, Cell, ControlSize, Dialog, Keybind, KeybindMetrics, Kit, Placement,
-    Popover, SegmentedControl, Table, TableColumn, TableState, TableStyle, TextInput,
-    Toast as KitToast, ToastRegion,
+    Button, ButtonVariant, Cell, ControlSize, IconButton, IconButtonVariant, Keybind,
+    KeybindMetrics, Kit, Placement, Popover, SegmentedControl, Table, TableColumn, TableState,
+    TableStyle, TextInput, Toast as KitToast, ToastRegion,
 };
 use worksy_core::models::Date;
 
@@ -101,7 +101,6 @@ pub struct Confirm {
 
 pub fn confirm(s: &State, k: &Kit, layer: &mut Vec<El>) {
     let Some(c) = &s.confirm else { return };
-    let at = layer.len();
     let action = c.action.clone();
     let buttons = row()
         .key("confirm-actions")
@@ -127,16 +126,10 @@ pub fn confirm(s: &State, k: &Kit, layer: &mut Vec<El>) {
                 .build(k)
                 .key("confirm-ok"),
         );
-    Dialog::new("confirm", c.title.clone())
-        .description(c.body.clone())
-        .width(dialog_width(s, 400.0))
-        .fit()
-        .open(true)
-        .close_button(false)
-        .on_close(|s: &mut State| s.confirm = None)
-        .child(buttons)
-        .build(k, layer);
-    dialog_motion(s, layer, at);
+    Modal::new("confirm", c.title.clone(), |s| s.confirm = None)
+        .note(c.body.clone())
+        .width(400.0)
+        .build(s, k, buttons, layer);
 }
 
 /// The spring for layout and colour changes: none under Reduce Motion (#65).
@@ -214,6 +207,11 @@ pub fn highlight(s: &State, fill: rune::Color, id: &str) -> El {
         .child(band)
 }
 
+/// The modal heading's line height.
+const HEADING_LINE: f32 = 24.0;
+/// A [`modal_header`]'s height with no subtitle.
+pub const MODAL_HEADER: f32 = 2.0 * DIALOG_MARGIN + HEADING_LINE;
+
 /// A modal's heading (#79): `title` centred in the modal heading style, larger and bolder than
 /// the form's text, and `subtitle`, when given, centred under it in muted text. Both wrap.
 pub fn modal_header(k: &Kit, title: &str, subtitle: Option<&str>) -> El {
@@ -231,7 +229,7 @@ pub fn modal_header(k: &Kit, title: &str, subtitle: Option<&str>) -> El {
         weight: 600.0,
         ..k.ty.ui_medium
     }
-    .lh(24.0);
+    .lh(HEADING_LINE);
     col()
         .key("header")
         .w_full()
@@ -241,14 +239,16 @@ pub fn modal_header(k: &Kit, title: &str, subtitle: Option<&str>) -> El {
         .children(subtitle.map(|d| centred("modal-subtitle", d, k.ty.ui.lh(20.0), k.c.text_muted)))
 }
 
-/// A centred dialog over the dimmed page: [`modal_header`], then `body` (#79). Esc and the
-/// backdrop run `close`; it pops in and fades out ([`dialog_motion`], #84). rune-kit's `Dialog`
-/// draws a left-aligned header we can't restyle at the pinned rev, so this builds its scrim,
-/// panel and focus trap (`fit()`, no close button) around ours.
+/// A centred dialog over the dimmed page: [`modal_header`], an optional [`Self::note`], then
+/// `body` (#79). Esc and the backdrop run `close`; it pops in and fades out ([`dialog_motion`],
+/// #84). rune-kit's `Dialog` draws a left-aligned header we can't restyle at the pinned rev, so
+/// this builds its scrim, panel and focus trap (`fit()`) around ours.
 pub struct Modal {
     key: String,
     title: String,
     subtitle: Option<String>,
+    note: Option<String>,
+    close_button: bool,
     width: f32,
     blur: bool,
     close: fn(&mut State),
@@ -261,15 +261,31 @@ impl Modal {
             key: key.into(),
             title: title.into(),
             subtitle: None,
+            note: None,
+            close_button: false,
             width: 480.0,
             blur: false,
             close,
         }
     }
 
-    /// A line under the title, centred like it.
+    /// A short line under the title, centred like it: one line, as a date. Anything longer
+    /// is a [`Self::note`].
     pub fn subtitle(mut self, s: impl Into<String>) -> Modal {
         self.subtitle = Some(s.into());
+        self
+    }
+
+    /// A paragraph that explains the dialog, left-aligned at the top of the body in muted
+    /// text, in line with what follows.
+    pub fn note(mut self, s: impl Into<String>) -> Modal {
+        self.note = Some(s.into());
+        self
+    }
+
+    /// A × in the header's corner that runs `close`, for a dialog without a Cancel button.
+    pub fn close_button(mut self) -> Modal {
+        self.close_button = true;
         self
     }
 
@@ -287,12 +303,42 @@ impl Modal {
 
     pub fn build(self, s: &State, k: &Kit, body: El, layer: &mut Vec<El>) {
         let close = self.close;
-        let header = modal_header(k, &self.title, self.subtitle.as_deref());
+        let mut header = modal_header(k, &self.title, self.subtitle.as_deref());
+        if self.close_button {
+            // Pinned in the corner, so the title stays centred on the panel.
+            header = header.child(
+                IconButton::new(k.glyph.close)
+                    .variant(IconButtonVariant::Ghost)
+                    .label(rune::labels::label(rune::Label::Close))
+                    .on_press(move |s: &mut State| close(s))
+                    .build(k)
+                    .key("close")
+                    .size(20.0, 20.0)
+                    .pin(
+                        None,
+                        Some(DIALOG_MARGIN - 2.0),
+                        Some(DIALOG_MARGIN - 2.0),
+                        None,
+                    ),
+            );
+        }
+        let note = self.note.clone().map(|n| {
+            col()
+                .w_full()
+                .px(DIALOG_MARGIN)
+                .pb(12.0)
+                .child(crate::ui::muted(k, "modal-note", n).font(k.ty.ui.lh(20.0)))
+        });
+        let description = [self.subtitle, self.note]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+            .join(" ");
         let panel = col()
             .key(format!("{}-dialog", self.key))
             .role("dialog")
             .label(self.title)
-            .description(self.subtitle.unwrap_or_default())
+            .description(description)
             .w_full()
             .max_w(dialog_width(s, self.width))
             .shrink()
@@ -300,7 +346,15 @@ impl Modal {
             .radius(k.radius.md)
             .fill(k.c.layer_01)
             .child(header)
-            .child(col().key("body").w_full().shrink().min_h(0.0).child(body))
+            .child(
+                col()
+                    .key("body")
+                    .w_full()
+                    .shrink()
+                    .min_h(0.0)
+                    .children(note)
+                    .child(body),
+            )
             .token_motion(k.motion.overlay);
         let panel = k
             .elevate(panel, &k.elevation.overlay)
@@ -348,6 +402,7 @@ pub struct FormModal {
     key: String,
     title: String,
     subtitle: Option<String>,
+    note: Option<String>,
     width: f32,
     cancel_focus: bool,
     body: Vec<El>,
@@ -365,6 +420,7 @@ impl FormModal {
             key: key.into(),
             title: title.into(),
             subtitle: None,
+            note: None,
             width: 480.0,
             cancel_focus: false,
             body: Vec::new(),
@@ -376,9 +432,15 @@ impl FormModal {
         }
     }
 
-    /// A line under the title, centred like it ([`modal_header`]).
+    /// A short line under the title, centred like it ([`Modal::subtitle`]).
     pub fn subtitle(mut self, d: impl Into<String>) -> FormModal {
         self.subtitle = Some(d.into());
+        self
+    }
+
+    /// A paragraph at the top of the body, left-aligned ([`Modal::note`]).
+    pub fn note(mut self, d: impl Into<String>) -> FormModal {
+        self.note = Some(d.into());
         self
     }
 
@@ -501,6 +563,7 @@ impl FormModal {
         }
         let modal = Modal {
             subtitle: self.subtitle,
+            note: self.note,
             ..Modal::new(&self.key, self.title, cancel)
         };
         modal.width(self.width).blur().build(s, k, body, layer);
