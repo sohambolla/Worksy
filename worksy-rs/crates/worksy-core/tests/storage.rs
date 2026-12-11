@@ -231,3 +231,33 @@ fn backup_keeps_the_newest_ten() {
     assert_eq!(left, made[2..]);
     assert_eq!(counts_of(&made[11]), counts_of(&s.source));
 }
+
+/// #64: the profile page's Back up now: a new file, and `last_backup` reads its time.
+#[test]
+fn back_up_now_is_the_last_backup() {
+    let s = setup();
+    worksy_core::migrate(&s.source, &s.data, false).unwrap();
+    assert_eq!(worksy_core::last_backup(&s.data), None, "none yet");
+
+    let before = chrono::Utc::now().naive_utc() - chrono::Duration::seconds(1);
+    let made = worksy_core::backup(&s.data).unwrap();
+    assert!(made.is_file());
+    assert_eq!(counts_of(&made), counts_of(&s.source));
+    let at = worksy_core::last_backup(&s.data).expect("a backup").0;
+    assert!(
+        before <= at && at <= chrono::Utc::now().naive_utc(),
+        "{at} is now"
+    );
+    // The newest wins, and other files in backups/ are ignored.
+    let dir = s.data.join("backups");
+    fs::write(dir.join("worksy-2099-01-02T03-04-05-678Z.sqlite"), "").unwrap();
+    fs::write(dir.join("notes.txt"), "").unwrap();
+    assert_eq!(
+        worksy_core::last_backup(&s.data).unwrap().to_string(),
+        "2099-01-02 03:04:05"
+    );
+
+    let db = Db::open(&s.data.join("worksy.sqlite")).unwrap();
+    let size = db.size_bytes().unwrap();
+    assert!(size > 0 && size % 1024 == 0, "{size} is whole pages");
+}

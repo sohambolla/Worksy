@@ -629,6 +629,13 @@ const DASHBOARD: &[Binding] = &[
     ),
 ];
 
+/// The profile page (#64): j/k pick a card, Enter runs its action.
+const PROFILE: &[Binding] = &[
+    bind(&["j"], "Next card", List, Down),
+    bind(&["k"], "Previous card", List, Up),
+    bind(&["Enter"], "Use the selected card", List, Open),
+];
+
 /// The current screen's own keys, past the global ones.
 fn screen_keys(s: &State) -> Vec<&'static [Binding]> {
     match s.route {
@@ -639,7 +646,7 @@ fn screen_keys(s: &State) -> Vec<&'static [Binding]> {
         },
         Route::Refused => vec![],
         Route::Login | Route::ForcedChange => vec![FORMS],
-        Route::Shell(Section::Profile) => vec![SHELL, FORMS],
+        Route::Shell(Section::Profile) => vec![SHELL, PROFILE],
         Route::Shell(Section::Agencies) => vec![SHELL, LIST, FILTER, AGENCIES],
         Route::Shell(Section::Calendar) => vec![SHELL, LIST, HOLIDAYS],
         Route::Shell(Section::Employees) => vec![SHELL, LIST, FILTER, EMPLOYEES, EXPORTS],
@@ -936,6 +943,7 @@ fn run(s: &mut State, cmd: Cmd, tx: &mut Tx) {
         (_, Some(Section::Monthly)) => s.monthly_key(cmd, tx),
         (_, Some(Section::Dashboard)) => s.dashboard_key(cmd, tx),
         (_, Some(Section::Exports)) => s.exports_key(cmd, tx),
+        (_, Some(Section::Profile)) => s.profile_key(cmd, tx),
         _ => {}
     }
 }
@@ -1000,6 +1008,7 @@ fn escape(s: &mut State) {
         Route::Shell(Section::Leave) => s.leave_escape(),
         Route::Shell(Section::CompOffs) => s.comp_off_escape(),
         Route::Shell(Section::Monthly) => s.monthly_escape(),
+        Route::Shell(Section::Profile) => s.close_password(),
         _ => s.form_error = None,
     }
 }
@@ -1146,6 +1155,7 @@ pub(crate) mod tests {
         DASHBOARD,
         EXPORT_PAGE,
         PERIOD,
+        PROFILE,
     ];
 
     /// No key (or sequence) in `set` is another's, or the start of another's.

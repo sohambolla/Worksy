@@ -45,6 +45,7 @@ mod keymap;
 mod leave;
 mod monthly;
 mod opening;
+mod profile;
 mod search;
 mod theme;
 mod ui;
@@ -385,7 +386,7 @@ mod tests {
         assert!(s.toast.is_some());
 
         s.go(Section::Profile);
-        assert_eq!(s.profile.as_ref().unwrap().username, "admin");
+        assert_eq!(s.profile.account.as_ref().unwrap().username, "admin");
         s.go(Section::Dashboard);
 
         s.ask_logout();
@@ -416,6 +417,7 @@ mod tests {
             user_id: 1,
             username: "admin".into(),
             must_change_password: false,
+            last_sign_in: None,
         });
         s.route = Route::Shell(Section::Attendance);
         // The day view shows its date; pin it so the snapshot doesn't change daily.
@@ -431,6 +433,7 @@ mod tests {
             user_id: 1,
             username: "admin".into(),
             must_change_password: false,
+            last_sign_in: None,
         });
         s.holidays.year = 2026;
         s.go(Section::Calendar);
@@ -1269,6 +1272,7 @@ mod tests {
             user_id: 1,
             username: "admin".into(),
             must_change_password: false,
+            last_sign_in: None,
         });
         s.go(section);
         s
@@ -2183,10 +2187,10 @@ mod tests {
         s.settings.zoom = 300;
         let mut rt = runtime(s);
         rt.settle_all();
-        // Bottom right of the profile page: off screen until the window scrolls.
+        // The bottom of the profile page: off screen until the window scrolls.
         let shown = |rt: &Runtime<State>| {
-            let r = rt.presented("zoom-reset").unwrap().0;
-            r[0] + r[2] <= 427.0 && r[1] + r[3] <= 267.0
+            let r = rt.presented("show-shortcuts").unwrap().0;
+            r[0] >= 0.0 && r[1] >= 0.0 && r[0] + r[2] <= 427.0 && r[1] + r[3] <= 267.0
         };
         assert!(!shown(&rt));
         // Inner viewports scroll first, as in a browser; a few turns of the wheel get there.
@@ -2205,10 +2209,10 @@ mod tests {
         assert!(
             shown(&rt),
             "scrolled into view: {:?}",
-            rt.presented("zoom-reset")
+            rt.presented("show-shortcuts")
         );
-        click(&mut rt, "zoom-reset", 6.0);
-        assert_eq!(zoom(&mut rt), 100);
+        click(&mut rt, "show-shortcuts", 6.0);
+        assert_eq!(read(&mut rt, |s| s.overlay), Some(keymap::Overlay::Help));
     }
 
     #[test]
@@ -4442,7 +4446,7 @@ mod tests {
             ("holidays", holiday_state),
             ("flags", flags_state),
             ("exports", exports_state),
-            ("profile", |d| signed_in(d, Section::Profile)),
+            ("profile", profile_state),
             ("search", |d| {
                 let mut s = dashboard_state(d);
                 s.search.query = TextEdit::new("le");
@@ -4705,5 +4709,182 @@ mod tests {
                 assert!(in_view(&rt), "{screen}: last row out of view at {size:?}");
             }
         }
+    }
+
+    /// #64: the profile page with what changes between runs (times, paths, the build) pinned.
+    fn profile_state(dir: &std::path::Path) -> State {
+        let mut s = signed_in(dir, Section::Profile);
+        let a = s.profile.account.as_mut().unwrap();
+        a.updated_at = "2026-12-01 09:00:00".parse().unwrap();
+        a.last_sign_in = Some("2026-12-02 08:30:00".parse().unwrap());
+        let i = s.profile.info.as_mut().unwrap();
+        i.data_dir = "/home/admin/.local/share/worksy".into();
+        i.last_backup = Some("Thu 3 Dec 07:15".into());
+        i.version = "0.1.0".into();
+        i.git_rev = "0123456789".into();
+        i.rune_rev = "e3e98b7d72e963ada34c47f5640b8115ba0d5866".into();
+        s
+    }
+
+    /// #64: the profile page in Mocha, at 100% and at 200% zoom.
+    #[test]
+    fn profile_snapshots() {
+        let tmp = tempfile::tempdir().unwrap();
+        let s = profile_state(tmp.path());
+        assert_eq!(s.settings.theme, worksy_core::Theme::Mocha);
+        let rt = assert_snapshot_at("profile", s, ui::WINDOW);
+        for card in ["account", "appearance", "data", "about", "keyboard"] {
+            assert!(rt.find(&format!("{card}-card")).is_some(), "{card} card");
+        }
+        assert!(rt.find("records-employees").is_some(), "record counts");
+
+        let big = tmp.path().join("200");
+        std::fs::create_dir(&big).unwrap();
+        let mut s = profile_state(&big);
+        s.settings.zoom = 200;
+        assert_snapshot_at("profile_200", s, ui::WINDOW);
+    }
+
+    /// #64: the profile page by keyboard alone. j/k move between the cards and Enter runs each
+    /// card's action: the password modal, the next theme, a backup, a copy and the shortcuts.
+    #[test]
+    fn profile_keyboard_flow() {
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("settings.toml");
+        let s = signed_in(tmp.path(), Section::Profile).with_settings(Some(file.clone()));
+        let mut rt = runtime(s);
+        let clipboard = rune::clipboard::memory();
+        rt.use_clipboard(&clipboard);
+        let card = |rt: &mut Runtime<State>| read(rt, |s| s.profile.cursor.row);
+        let typ = |rt: &mut Runtime<State>, t: &str| {
+            for c in t.chars() {
+                press(rt, &c.to_string());
+            }
+        };
+
+        // Account: Enter opens the modal on its first field; Ctrl+Enter saves.
+        assert_eq!(card(&mut rt), 0);
+        assert!(
+            rt.find("card-hint").is_some(),
+            "the selected card says what Enter does"
+        );
+        press(&mut rt, "Enter");
+        assert!(read(&mut rt, |s| s.form_open()), "password modal open");
+        typ(&mut rt, "admin");
+        press(&mut rt, "Esc");
+        press(&mut rt, "Esc");
+        assert!(!read(&mut rt, |s| s.form_open()), "Esc twice cancels");
+        assert_eq!(read(&mut rt, |s| s.current_password.text.clone()), "");
+        press(&mut rt, "Enter");
+        typ(&mut rt, "admin");
+        rt.update(|s, _| {
+            s.new_password = TextEdit::new("s3cret");
+            s.repeat_password = TextEdit::new("s3cret");
+        });
+        press(&mut rt, "Ctrl+Enter");
+        assert!(!read(&mut rt, |s| s.form_open()), "saved and closed");
+        assert_eq!(toast_text(&mut rt).as_deref(), Some("Password changed"));
+        read(&mut rt, |s| s.db().login("admin", "s3cret").unwrap());
+        let shown = read(&mut rt, |s| s.profile.account.as_ref().unwrap().updated_at);
+        let stored = read(&mut rt, |s| {
+            s.db().all::<worksy_core::models::User>().unwrap()[0].updated_at
+        });
+        assert_eq!(shown, stored, "the page shows the new change time");
+
+        // Appearance: the next flavour, saved.
+        press(&mut rt, "j");
+        assert_eq!(card(&mut rt), 1);
+        press(&mut rt, "Enter");
+        assert_eq!(
+            read(&mut rt, |s| s.settings.theme),
+            worksy_core::Theme::Macchiato
+        );
+        assert!(
+            std::fs::read_to_string(&file)
+                .unwrap()
+                .contains("theme = \"macchiato\"")
+        );
+
+        // Data: Enter backs up, and the page shows its time.
+        press(&mut rt, "j");
+        let before = std::fs::read_dir(tmp.path().join("backups")).map_or(0, |d| d.count());
+        press(&mut rt, "Enter");
+        let after = std::fs::read_dir(tmp.path().join("backups"))
+            .unwrap()
+            .count();
+        assert_eq!(after, before + 1, "a new backup file");
+        let shown = read(&mut rt, |s| {
+            s.profile.info.as_ref().unwrap().last_backup.clone()
+        });
+        let want = crate::profile::local(worksy_core::last_backup(tmp.path()).unwrap());
+        assert_eq!(shown.as_deref(), Some(want.as_str()));
+        assert!(toast_text(&mut rt).unwrap().starts_with("Backed up to "));
+
+        // About: Enter copies the build details.
+        press(&mut rt, "j");
+        press(&mut rt, "Enter");
+        let copied = clipboard.text().expect("copied").to_string();
+        assert!(copied.starts_with("Worksy 0.1.0 (git "), "{copied}");
+
+        // Keyboard: Enter shows the shortcuts, which list the page's own keys.
+        press(&mut rt, "j");
+        press(&mut rt, "j");
+        assert_eq!(card(&mut rt), 4, "j stops at the last card");
+        press(&mut rt, "Enter");
+        assert_eq!(read(&mut rt, |s| s.overlay), Some(keymap::Overlay::Help));
+        let labels: Vec<String> = rt
+            .elements()
+            .iter()
+            .filter_map(|e| e.text.clone())
+            .collect();
+        for l in ["Next card", "Previous card", "Use the selected card"] {
+            assert!(labels.iter().any(|t| t == l), "? lists {l}");
+        }
+        press(&mut rt, "Esc");
+        press(&mut rt, "k");
+        assert_eq!(card(&mut rt), 3);
+    }
+
+    /// #64: the data folder's buttons, and reduced motion saved and restored.
+    #[test]
+    fn profile_data_buttons_and_reduced_motion() {
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("settings.toml");
+        let s = signed_in(tmp.path(), Section::Profile).with_settings(Some(file.clone()));
+        let mut rt = runtime(s);
+        let clipboard = rune::clipboard::memory();
+        rt.use_clipboard(&clipboard);
+
+        click(&mut rt, "copy-data-dir", 0.1);
+        assert_eq!(
+            clipboard.text().map(|t| t.to_string()),
+            Some(tmp.path().display().to_string())
+        );
+        click(&mut rt, "open-data-dir", 0.2);
+        let asked: Vec<_> = rt
+            .take_path_requests()
+            .into_iter()
+            .map(|r| r.path)
+            .collect();
+        assert_eq!(asked, [tmp.path().to_path_buf()]);
+        click(&mut rt, "back-up-now", 0.3);
+        assert!(read(&mut rt, |s| s
+            .profile
+            .info
+            .as_ref()
+            .unwrap()
+            .last_backup
+            .is_some()));
+
+        assert!(!read(&mut rt, |s| s.settings.reduced_motion));
+        click(&mut rt, "reduced-motion", 0.4);
+        assert!(read(&mut rt, |s| s.settings.reduced_motion));
+        assert!(
+            std::fs::read_to_string(&file)
+                .unwrap()
+                .contains("reduced_motion = true")
+        );
+        let restored = State::new(PathBuf::new(), None).with_settings(Some(file));
+        assert!(restored.settings.reduced_motion, "kept across a restart");
     }
 }

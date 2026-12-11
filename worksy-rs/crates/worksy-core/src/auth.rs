@@ -19,6 +19,8 @@ pub struct Session {
     pub username: String,
     /// The user must pick a new password before using the app.
     pub must_change_password: bool,
+    /// The sign-in before this one (UTC), `None` on the first.
+    pub last_sign_in: Option<DateTime>,
 }
 
 /// What the profile page shows.
@@ -27,6 +29,8 @@ pub struct Profile {
     pub username: String,
     pub role: UserRole,
     pub employee_name: Option<String>,
+    /// The sign-in before the current one (UTC), `None` on the first.
+    pub last_sign_in: Option<DateTime>,
     pub created_at: DateTime,
     pub updated_at: DateTime,
 }
@@ -63,10 +67,15 @@ impl Db {
         if user.role != UserRole::Admin {
             return refused("Only administrators can sign in to Worksy");
         }
+        self.conn().execute(
+            "UPDATE users SET last_login_at = datetime('now') WHERE id = ?1",
+            [user.id],
+        )?;
         Ok(Session {
             user_id: user.id,
             username: user.username,
             must_change_password: user.must_change_password,
+            last_sign_in: user.last_login_at,
         })
     }
 
@@ -104,6 +113,7 @@ impl Db {
             username: user.username,
             role: user.role,
             employee_name: employee.map(|e| e.full_name),
+            last_sign_in: session.last_sign_in,
             created_at: user.created_at,
             updated_at: user.updated_at,
         })

@@ -32,8 +32,8 @@ pub use dashboard::{
 };
 pub use db::{
     DB_FILE, Db, DoctorReport, Error, LATEST_VERSION, MigrateReport, Result, TABLES, backup,
-    connect, data_dir, doctor, fingerprint, known_fingerprint, migrate, row_counts, schema_version,
-    start, start_empty,
+    connect, data_dir, doctor, fingerprint, known_fingerprint, last_backup, migrate, row_counts,
+    schema_version, start, start_empty,
 };
 pub use employee::{
     CreatedEmployee, DETAIL_MAX_CHARS, EmployeeInput, FieldError, ListedEmployee, PHOTO_MAX_BYTES,

@@ -19,6 +19,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0005_comp_off_ledger.sql"),
     include_str!("../migrations/0006_month_carry_forward.sql"),
     include_str!("../migrations/0007_employee_details.sql"),
+    include_str!("../migrations/0008_last_sign_in.sql"),
 ];
 
 /// Schema version this build writes.
@@ -310,6 +311,15 @@ impl Db {
         self.today.get().unwrap_or_else(crate::calendar::today)
     }
 
+    /// The database's size in bytes: its pages, without the write-ahead log.
+    pub fn size_bytes(&self) -> Result<i64> {
+        Ok(self.conn.query_row(
+            "SELECT page_count * page_size FROM pragma_page_count(), pragma_page_size()",
+            [],
+            |r| r.get(0),
+        )?)
+    }
+
     pub fn conn(&self) -> &Connection {
         &self.conn
     }
@@ -523,15 +533,31 @@ pub fn backup(data_dir: &Path) -> Result<PathBuf> {
     };
     conn.execute("VACUUM INTO ?1", [path_str(&path)?])?;
 
-    let mut names: Vec<_> = fs::read_dir(&dir)?
+    for old in backup_names(&dir)?.iter().skip(KEEP_BACKUPS) {
+        fs::remove_file(dir.join(old))?;
+    }
+    Ok(path)
+}
+
+/// The backups' file names in `dir`, newest first (they are named by UTC time).
+fn backup_names(dir: &Path) -> Result<Vec<String>> {
+    let mut names: Vec<_> = fs::read_dir(dir)?
         .filter_map(|e| e.ok()?.file_name().into_string().ok())
         .filter(|n| n.starts_with("worksy-") && n.ends_with(".sqlite"))
         .collect();
     names.sort_unstable_by(|a, b| b.cmp(a));
-    for old in names.iter().skip(KEEP_BACKUPS) {
-        fs::remove_file(dir.join(old))?;
-    }
-    Ok(path)
+    Ok(names)
+}
+
+/// When the data dir's newest backup was taken (UTC, from its name). `None` without one.
+pub fn last_backup(data_dir: &Path) -> Option<crate::models::DateTime> {
+    let names = backup_names(&data_dir.join(BACKUP_DIR)).ok()?;
+    names.iter().find_map(|n| {
+        chrono::NaiveDateTime::parse_from_str(n, "worksy-%Y-%m-%dT%H-%M-%S-%3fZ.sqlite")
+            .ok()
+            .and_then(|t| chrono::Timelike::with_nanosecond(&t, 0))
+            .map(crate::models::DateTime)
+    })
 }
 
 /// Health of the data dir's database.
