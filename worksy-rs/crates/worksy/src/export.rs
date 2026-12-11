@@ -551,7 +551,7 @@ pub fn dialog(s: &State, k: &Kit, layer: &mut Vec<El>) {
             .key("export-confirm"),
         );
     Modal::new("export", title, State::close_export)
-        .subtitle(description)
+        .note(description)
         .width(EXPORT_W)
         .build(
             s,

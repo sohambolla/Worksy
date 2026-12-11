@@ -438,14 +438,14 @@ kit-root/root/shell/page/page-body/employees-scroll/employees/employee-panel/emp
 kit-root/root/shell/page/page-body/employees-scroll/employees/employee-panel/employee-table/header-rule role=group key=Some("header-rule") text=None rect=[280.0, 163.0, 952.0, 3.0] fill=Color { r: 0.2917707, g: 0.31854683, b: 0.44520125, a: 1.0 }
 kit-root/confirm-scrim role=group key=Some("confirm-scrim") text=None rect=[0.0, 0.0, 1280.0, 800.0] fill=Color { r: 0.0056053917, g: 0.0056053917, b: 0.010960094, a: 0.6 }
 kit-root/confirm-layer role=group key=Some("confirm-layer") text=None rect=[0.0, 0.0, 1280.0, 800.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/confirm-layer/confirm-dialog role=dialog key=Some("confirm-dialog") text=None rect=[440.0, 332.0, 400.0, 136.0] fill=Color { r: 0.012983031, g: 0.012983031, b: 0.027320892, a: 1.0 }
-kit-root/confirm-layer/confirm-dialog/header role=group key=Some("header") text=None rect=[440.0, 332.0, 400.0, 96.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/confirm-layer/confirm-dialog/header/#0 role=group key=None text=None rect=[456.0, 348.0, 368.0, 64.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/confirm-layer/confirm-dialog/header/#0/#0 role=text key=None text=Some("Delete employee?") rect=[456.0, 348.0, 368.0, 20.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/confirm-layer/confirm-dialog/header/#0/#1 role=text key=None text=Some("Remove Employee 10 from active employees? Their login is turned off. Their attendance, leave and history are kept.") rect=[456.0, 372.0, 368.0, 40.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/confirm-layer/confirm-dialog/body role=group key=Some("body") text=None rect=[440.0, 428.0, 400.0, 40.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/confirm-layer/confirm-dialog/body/confirm-actions role=group key=Some("confirm-actions") text=None rect=[440.0, 428.0, 400.0, 40.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/confirm-layer/confirm-dialog/body/confirm-actions/confirm-cancel role=button key=Some("confirm-cancel") text=None rect=[620.90625, 428.0, 67.15625, 24.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/confirm-layer/confirm-dialog/body/confirm-actions/confirm-cancel/label role=text key=Some("label") text=Some("Cancel") rect=[632.90625, 430.0, 43.15625, 20.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/confirm-layer/confirm-dialog/body/confirm-actions/confirm-ok role=button key=Some("confirm-ok") text=None rect=[696.0625, 428.0, 127.9375, 24.0] fill=Color { r: 0.012983031, g: 0.012983031, b: 0.027320892, a: 1.0 }
-kit-root/confirm-layer/confirm-dialog/body/confirm-actions/confirm-ok/label role=text key=Some("label") text=Some("Delete employee") rect=[708.0625, 430.0, 103.9375, 20.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/confirm-layer/confirm-dialog role=dialog key=Some("confirm-dialog") text=None rect=[440.0, 326.0, 400.0, 148.0] fill=Color { r: 0.012983031, g: 0.012983031, b: 0.027320892, a: 1.0 }
+kit-root/confirm-layer/confirm-dialog/header role=group key=Some("header") text=None rect=[440.0, 326.0, 400.0, 56.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/confirm-layer/confirm-dialog/header/modal-title role=text key=Some("modal-title") text=Some("Delete employee?") rect=[456.0, 342.0, 368.0, 24.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/confirm-layer/confirm-dialog/body role=group key=Some("body") text=None rect=[440.0, 382.0, 400.0, 92.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/confirm-layer/confirm-dialog/body/#0 role=group key=None text=None rect=[440.0, 382.0, 400.0, 52.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/confirm-layer/confirm-dialog/body/#0/modal-note role=text key=Some("modal-note") text=Some("Remove Employee 10 from active employees? Their login is turned off. Their attendance, leave and history are kept.") rect=[456.0, 382.0, 368.0, 40.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/confirm-layer/confirm-dialog/body/confirm-actions role=group key=Some("confirm-actions") text=None rect=[440.0, 434.0, 400.0, 40.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/confirm-layer/confirm-dialog/body/confirm-actions/confirm-cancel role=button key=Some("confirm-cancel") text=None rect=[620.90625, 434.0, 67.15625, 24.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/confirm-layer/confirm-dialog/body/confirm-actions/confirm-cancel/label role=text key=Some("label") text=Some("Cancel") rect=[632.90625, 436.0, 43.15625, 20.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/confirm-layer/confirm-dialog/body/confirm-actions/confirm-ok role=button key=Some("confirm-ok") text=None rect=[696.0625, 434.0, 127.9375, 24.0] fill=Color { r: 0.012983031, g: 0.012983031, b: 0.027320892, a: 1.0 }
+kit-root/confirm-layer/confirm-dialog/body/confirm-actions/confirm-ok/label role=text key=Some("label") text=Some("Delete employee") rect=[708.0625, 436.0, 103.9375, 20.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }

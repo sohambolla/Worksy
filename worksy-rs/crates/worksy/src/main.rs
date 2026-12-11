@@ -4726,6 +4726,97 @@ mod tests {
         }
     }
 
+    /// The heading's rule (#79 follow-up): a short one-line subtitle is centred under the
+    /// title; a longer note is left-aligned at the top of the body, in line with the fields.
+    #[test]
+    fn long_notes_sit_left_at_the_top_of_the_body() {
+        type Open = fn(&std::path::Path) -> State;
+        let cases: [(&str, Open); 3] = [
+            ("copy-day", |d| {
+                let mut s = copy_state(d);
+                s.open_copy_day();
+                s
+            }),
+            ("export", |d| {
+                let mut s = monthly_state(d);
+                s.open_attendance_export();
+                s
+            }),
+            ("confirm", |d| {
+                let mut s = attendance_state(d, "2026-11-11");
+                s.ask_delete_attendance(23);
+                s
+            }),
+        ];
+        let tmp = tempfile::tempdir().unwrap();
+        for (key, open) in cases {
+            let dir = tmp.path().join(key);
+            std::fs::create_dir(&dir).unwrap();
+            let mut rt = runtime(open(&dir));
+            rt.settle_all();
+            rt.frame(0.0);
+            let panel = element(&rt, &format!("{key}-dialog")).rect;
+            let note = element(&rt, "modal-note");
+            assert!(
+                note.path.contains(&format!("{key}-dialog/body/")),
+                "{key}: {}",
+                note.path
+            );
+            assert!(
+                (note.rect[0] - (panel[0] + 16.0)).abs() < 0.5,
+                "{key}: note {:?} not at the body's left in {panel:?}",
+                note.rect
+            );
+            assert!(rt.find("modal-subtitle").is_none(), "{key}: no subtitle");
+            let title = element(&rt, "modal-title").rect;
+            assert!(
+                note.rect[1] >= title[1] + title[3],
+                "{key}: note under the title"
+            );
+        }
+    }
+
+    /// Confirm, search and `?` open on the shared centred heading too (#79 follow-up); search
+    /// and `?` keep their close button, which closes them.
+    #[test]
+    fn confirm_search_and_help_use_the_centred_header() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut s = attendance_state(tmp.path(), "2026-11-11");
+        s.ask_delete_attendance(23);
+        let mut rt = runtime(s);
+        let centred = |rt: &mut Runtime<State>, key: &str| {
+            rt.settle_all();
+            rt.frame(0.0);
+            let panel = element(rt, &format!("{key}-dialog")).rect;
+            let title = element(rt, "modal-title");
+            assert!(
+                title.path.contains(&format!("{key}-dialog/header")),
+                "{}",
+                title.path
+            );
+            let mid = |r: [f32; 4]| r[0] + r[2] / 2.0;
+            assert!(
+                (mid(title.rect) - mid(panel)).abs() < 1.0,
+                "{key}: title not centred"
+            );
+        };
+        centred(&mut rt, "confirm");
+        assert!(
+            rt.find("confirm-dialog/header/close").is_none(),
+            "confirm says no with Cancel"
+        );
+        click(&mut rt, "confirm-cancel", 0.0);
+        for (key, overlay) in [
+            ("search", keymap::Overlay::Search),
+            ("help", keymap::Overlay::Help),
+        ] {
+            rt.update(move |s, _| s.overlay = Some(overlay));
+            rt.frame(0.0);
+            centred(&mut rt, key);
+            click(&mut rt, &format!("{key}-dialog/header/close"), 0.0);
+            assert_eq!(read(&mut rt, |s| s.overlay), None, "{key}: × closes it");
+        }
+    }
     #[test]
     fn search_overlay_snapshot() {
         let tmp = tempfile::tempdir().unwrap();
