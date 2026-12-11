@@ -325,6 +325,17 @@ impl Tokens {
         self.pair((self.near.0 * 0.75, self.near.1), true)
     }
 
+    /// `under` tinted as the selected row is: the monthly grid's crosshair over a cell's own
+    /// fill (#78). Opaque, so text contrast on it is exact and no renderer's blending changes it.
+    pub fn select(&self, under: Color) -> Color {
+        mix(under, self.accent, SELECTED)
+    }
+
+    /// The crosshair's selected cell over `under`: tinted further than [`Self::select`].
+    pub fn cross(&self, under: Color) -> Color {
+        mix(under, self.accent, CROSS)
+    }
+
     /// A status's own colour (dots and swatches).
     pub fn hue(&self, tone: Tone) -> Color {
         let p = &self.p;
@@ -354,6 +365,11 @@ impl Tokens {
     }
 }
 
+/// How far the selected row (and the grid's selected column) is tinted towards the accent.
+const SELECTED: f32 = 0.3;
+/// How far the monthly grid's selected cell is.
+const CROSS: f32 = 0.5;
+
 pub fn tokens_of(theme: Theme) -> Tokens {
     let p = colours(theme);
     let d = depth(theme);
@@ -371,7 +387,7 @@ pub fn tokens_of(theme: Theme) -> Tokens {
         row: p.base,
         stripe: mix(p.base, p.mantle, 0.4),
         header_bg: p.mantle,
-        selected: mix(p.base, accent, 0.24),
+        selected: mix(p.base, accent, SELECTED),
         off_day: mix(p.base, p.overlay1, 0.14),
         today: mix(p.base, p.yellow, 0.16),
         light: lighten(p.base, d.light).alpha(d.light_alpha),
@@ -609,6 +625,53 @@ pub mod motion {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// How far apart two colours look: their distance in OKLab.
+    fn apart(a: Color, b: Color) -> f32 {
+        let (a, b) = (a.to_oklab(), b.to_oklab());
+        (0..3).map(|i| (a[i] - b[i]).powi(2)).sum::<f32>().sqrt()
+    }
+
+    /// #78: on a plain or striped row, in a plain, weekly-off/holiday or today column, each
+    /// part of the monthly grid's crosshair (the selected row, the selected column and their
+    /// intersection) looks apart from every day shade, and the intersection from the rest of
+    /// the crosshair, in every flavour.
+    #[test]
+    fn crosshair_stands_apart_from_day_shades() {
+        // A clear step: about three times the smallest difference OKLab can show.
+        const MIN: f32 = 0.06;
+        let mut failures = Vec::new();
+        for theme in Theme::ALL {
+            let t = tokens_of(theme);
+            for (row_name, bg) in [("row", t.row), ("stripe", t.stripe)] {
+                let shades = [("plain", bg), ("off day", t.off_day), ("today", t.today)];
+                for (name, cell) in shades {
+                    // As the grid draws them: a plain cell shows the row's band.
+                    let row = if cell == bg {
+                        t.selected
+                    } else {
+                        t.select(cell)
+                    };
+                    let (column, cross) = (t.select(cell), t.cross(cell));
+                    let mut pairs: Vec<_> = [("row", row), ("column", column), ("cross", cross)]
+                        .into_iter()
+                        .flat_map(|part| shades.map(|other| (part, other)))
+                        .collect();
+                    pairs.push((("cross", cross), ("row", row)));
+                    pairs.push((("cross", cross), ("column", column)));
+                    for ((part, a), (other, b)) in pairs {
+                        let d = apart(a, b);
+                        if d < MIN {
+                            failures.push(format!(
+                                "{theme:?} {row_name}, {name} column: {part} vs {other} is {d:.3}"
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+        assert!(failures.is_empty(), "{failures:#?}");
+    }
 
     fn contrast(a: Color, b: Color) -> f32 {
         let (a, b) = (a.luminance(), b.luminance());

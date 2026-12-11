@@ -4,7 +4,7 @@
 //! core's `monthly_report`.
 
 use chrono::{Datelike, NaiveDate};
-use rune::{Align, El, TextEdit, Tx, col, el, icon, row, text};
+use rune::{Align, El, TextEdit, TextStyle, Tx, col, el, icon, row, text};
 use rune_kit::{
     Button, ButtonVariant, Cell, ControlSize, IconButton, IconButtonVariant, Kit, Placement,
     Popover, Select, TableState, TableStyle,
@@ -15,11 +15,12 @@ use worksy_core::{DayKind, ReportDay, ReportRow, Scope};
 use crate::attendance::status_tone;
 use crate::keymap::{Cmd, Cursor};
 use crate::leave::days;
-use crate::theme::{Tone, tokens};
+use crate::theme::{self, LINE, Tokens, Tone, tokens};
 use crate::ui::{Section, State, heading};
 use crate::widgets::{
-    CALENDAR, CELL_PAD, CHEVRON_LEFT, CHEVRON_RIGHT, DataTable, Toast, WEEKDAYS, chip, dialog_room,
-    fit, highlight, key_hints, panel, popover_motion, search, text_width,
+    Breakpoint, CALENDAR, CELL_PAD, CHEVRON_LEFT, CHEVRON_RIGHT, CHIP_RADIUS, DataTable, Toast,
+    WEEKDAYS, chip, dialog_room, faces, fit, fit_width, highlight, key_hints, panel,
+    popover_motion, search, slide, text_width,
 };
 
 /// The filter option for every agency.
@@ -232,9 +233,23 @@ impl State {
             return self.month_picker_key(cmd);
         }
         let p = &mut self.monthly;
+        let was = p.cursor.col;
         if p.cursor.step(cmd, p.rows.len(), p.calendar.len()) {
+            let col = p.cursor.col;
+            // Up, down or right the cell itself. Left, the day `lead` left of it, which rune
+            // puts at the left edge under the frozen columns, so the cell clears them; near the
+            // start, the Name: scrolled right back.
+            let at = if col >= was {
+                format!("d{}", col + 1)
+            } else {
+                match reveal_lead(self) {
+                    lead if col >= lead => format!("d{}", col - lead + 1),
+                    _ => "name".into(),
+                }
+            };
+            let p = &self.monthly;
             if let Some(r) = p.cursor.pick(&p.rows) {
-                let cell = format!("emp-{}/d{}", r.employee_id, p.cursor.col + 1);
+                let cell = format!("emp-{}/{at}", r.employee_id);
                 tx.scroll_into_view_in("monthly-table", cell);
             }
             return;
@@ -251,10 +266,7 @@ impl State {
             Cmd::AgencyFilter => p.picker = true,
             Cmd::Export => self.open_attendance_export(),
             Cmd::Open => {
-                let (row, col) = (
-                    p.cursor.row.min(p.rows.len().saturating_sub(1)),
-                    p.cursor.col,
-                );
+                let (row, col) = (selected_row(p), p.cursor.col);
                 self.open_grid_day(row, col);
                 tx.focus("attendance-remarks", true);
             }
@@ -270,10 +282,26 @@ impl State {
     }
 }
 
-/// What a day cell shows: its code as a status chip, over the column's shade.
-fn day_cell(s: &State, k: &Kit, i: usize, day: usize) -> Cell {
+/// The selected row: the cursor's, kept on the grid.
+fn selected_row(p: &Page) -> usize {
+    p.cursor.row.min(p.rows.len().saturating_sub(1))
+}
+
+/// The Name in bold, so the selected row's reads first (#78).
+fn bold(k: &Kit) -> TextStyle {
+    TextStyle {
+        weight: 700.0,
+        ..k.ty.body
+    }
+}
+
+/// What a day cell shows: its code as a status chip, over the column's shade. In the selected
+/// day's column the crosshair's tint lies over the shade, and in the selected row's cell the
+/// stronger tint with the accent border (#78); both slide to the next cell as the row's band
+/// does, so the cell lands with the band. All of them opaque, mixed with what they cover:
+/// renderers blend see-through colours differently, and contrast on them stays exact.
+fn day_cell(s: &State, k: &Kit, t: &Tokens, i: usize, day: usize) -> Cell {
     let p = &s.monthly;
-    let selected = p.cursor.row == i && p.cursor.col == day;
     let code = match &p.rows[i].days[day] {
         // Not employed, or not happened yet: blank.
         ReportDay::NotEmployed | ReportDay::Future => None,
@@ -282,43 +310,72 @@ fn day_cell(s: &State, k: &Kit, i: usize, day: usize) -> Cell {
         ReportDay::Calendar(_) => Some(("WO", Tone::WeeklyOff)),
         ReportDay::Unmarked => Some(("–", Tone::Unmarked)),
     };
-    let fill = if selected {
-        Some(tokens(k).selected)
-    } else {
-        column_fill(s, k, day)
-    };
     // Pinned to the grid cell's edges, past its padding, so a column's shade has no gaps.
     let mut cell = el()
         .key("cell")
         .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
         .center()
-        .on_press(move |s: &mut State| s.open_grid_day(i, day));
+        // A click moves the crosshair; a double click opens the day, as Enter does (#78).
+        .on_press(move |s: &mut State| (s.monthly.cursor.row, s.monthly.cursor.col) = (i, day))
+        .on_double_press_tx(move |s: &mut State, tx: &mut Tx| {
+            s.open_grid_day(i, day);
+            tx.focus("attendance-remarks", true);
+        });
+    let shade = column_fill(s, t, day);
+    if let Some(f) = shade {
+        cell = cell.fill(f);
+    }
+    // What the crosshair tints: the column's shade, else the row's stripe.
+    let under = shade.unwrap_or(if i % 2 == 1 { t.stripe } else { t.row });
+    let selected = i == selected_row(p);
+    if selected && let Some(f) = shade {
+        // Its shade covers the row's band, so it carries its own, as a frozen cell does.
+        let id = format!("monthly-row-d{}", day + 1);
+        cell = cell.child(slide(s, el().key("row-tint").fill(t.select(f)), &id));
+    }
+    if day == p.cursor.col && selected {
+        let band = el()
+            .key("cross")
+            .fill(t.cross(under))
+            .border(LINE, t.accent)
+            .radius(CHIP_RADIUS);
+        cell = cell.child(slide(s, band, "monthly-cross"));
+    } else if day == p.cursor.col {
+        // Each row's tint slides along its own row.
+        let id = format!("monthly-column-{}", p.rows[i].employee_id);
+        cell = cell.child(slide(s, el().key("column").fill(t.select(under)), &id));
+    }
     if let Some((code, tone)) = code {
         cell = cell.child(chip(k, tone, code));
-    }
-    if let Some(f) = fill {
-        cell = cell.fill(f);
     }
     Cell::el(cell)
 }
 
 /// A frozen Name or Agency cell. rune-kit paints frozen cells opaque, over the row's
-/// highlight, so the selected row's carry their own, which moves with the row's (#84).
-fn frozen_cell(s: &State, k: &Kit, i: usize, col: &str, t: &str) -> Cell {
+/// highlight, so the selected row's carry their own, which moves with the row's (#84), and
+/// each carries its row's stripe (#78).
+fn frozen_cell(s: &State, k: &Kit, tk: &Tokens, i: usize, col: &str, t: &str) -> Cell {
     let p = &s.monthly;
     let mut cell = rune::row()
         .key("frozen")
         .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
         .px(CELL_PAD)
-        .center_y();
-    if p.cursor.row.min(p.rows.len().saturating_sub(1)) == i {
+        .center_y()
+        .fill(if i % 2 == 1 { tk.stripe } else { tk.row });
+    let selected = selected_row(p) == i;
+    if selected {
         let id = format!("monthly-table-selection-{col}");
-        cell = cell.child(highlight(s, tokens(k).selected, &id));
+        cell = cell.child(highlight(s, tk.selected, &id));
     }
+    let font = if selected && col == "name" {
+        bold(k)
+    } else {
+        k.ty.body
+    };
     Cell::el(
         cell.child(
             rune::text(t)
-                .font(k.ty.body)
+                .font(font)
                 .color(TableStyle::from_kit(k).text)
                 .truncate()
                 .shrink()
@@ -329,8 +386,7 @@ fn frozen_cell(s: &State, k: &Kit, i: usize, col: &str, t: &str) -> Cell {
 }
 
 /// The shade of day `day`'s whole column: today, or a weekly off or holiday.
-fn column_fill(s: &State, k: &Kit, day: usize) -> Option<rune::Color> {
-    let t = tokens(k);
+fn column_fill(s: &State, t: &Tokens, day: usize) -> Option<rune::Color> {
     let p = &s.monthly;
     if p.date(day) == s.db().today() {
         Some(t.today)
@@ -346,21 +402,54 @@ pub fn day_title(date: Date) -> String {
     format!("{}\n{}", date.0.format("%a"), date.0.day())
 }
 
+/// Each line of a day header, and the longest code (HDPL, HDCO): every day as wide.
+fn day_widest() -> impl Iterator<Item = &'static str> {
+    WEEKDAYS.into_iter().chain(["30", "HDPL", "HDCO"])
+}
+
+/// The Name and Agency columns' widths: as wide as their widest text, the Name in bold since
+/// the selected one is (#78), and at most [`NAME_CAP`].
+fn frozen_widths(p: &Page, k: &Kit) -> (f32, f32) {
+    let header = TableStyle::from_kit(k).header_font;
+    let widest = |title: &str, font: TextStyle, cells: &mut dyn Iterator<Item = &str>| {
+        let w = cells
+            .map(|c| text_width(c, font))
+            .fold(text_width(title, header), f32::max);
+        fit(w).min(NAME_CAP)
+    };
+    (
+        widest("Name", bold(k), &mut p.rows.iter().map(|r| r.name.as_str())),
+        widest(
+            "Agency",
+            k.ty.body,
+            &mut p.rows.iter().map(|r| r.agency_name.as_str()),
+        ),
+    )
+}
+
+/// How many days left of the cursor's to scroll into view, so that stepping left its cell
+/// lands clear of the frozen columns: rune reveals a cell at the viewport's left edge, under
+/// them (#78).
+fn reveal_lead(s: &State) -> usize {
+    let (p, k) = (&s.monthly, theme::kit(s.settings.theme));
+    let (name, agency) = frozen_widths(p, &k);
+    let frozen = name
+        + if s.breakpoint() == Breakpoint::Wide {
+            agency
+        } else {
+            0.0
+        };
+    let faces = faces(&k);
+    let day = (0..p.calendar.len())
+        .map(|d| fit_width(faces, &day_title(p.date(d)), day_widest()))
+        .fold(1.0, f32::max);
+    (frozen / day).ceil() as usize
+}
+
 fn grid(s: &State, k: &Kit) -> El {
     let p = &s.monthly;
     let header = TableStyle::from_kit(k).header_font;
-    let body = k.ty.body;
-    let widest = |title: &str, cells: &mut dyn Iterator<Item = &str>| {
-        cells
-            .map(|c| text_width(c, body))
-            .fold(text_width(title, header), f32::max)
-    };
-    let name_w = fit(widest("Name", &mut p.rows.iter().map(|r| r.name.as_str()))).min(NAME_CAP);
-    let agency_w = fit(widest(
-        "Agency",
-        &mut p.rows.iter().map(|r| r.agency_name.as_str()),
-    ))
-    .min(NAME_CAP);
+    let (name_w, agency_w) = frozen_widths(p, k);
     let header_h = rune::text::measure("Wed\n30", &[], header, None).1 + 12.0;
     let mut table = DataTable::new(
         "monthly-table",
@@ -375,22 +464,26 @@ fn grid(s: &State, k: &Kit) -> El {
     .low();
     for day in 0..p.calendar.len() {
         let title = day_title(p.date(day));
-        // Each line of a day header, and the longest code (HDPL, HDCO): every day as wide.
-        let widest = WEEKDAYS.into_iter().chain(["30", "HDPL", "HDCO"]);
-        table = table.fit(&format!("d{}", day + 1), &title, widest, Align::Center);
+        table = table.fit(
+            &format!("d{}", day + 1),
+            &title,
+            day_widest(),
+            Align::Center,
+        );
     }
     for (id, title) in TOTALS {
         table = table.fit(id, title, ["000.5"], Align::End);
     }
-    let kit = k.clone();
+    // Once a build: every cell reads them.
+    let (kit, t) = (k.clone(), tokens(k));
     table
         .cells(move |s, i, col| {
             let r = &s.monthly.rows[i];
             match col {
-                "name" => frozen_cell(s, &kit, i, col, &r.name),
-                "agency" => frozen_cell(s, &kit, i, col, &r.agency_name),
+                "name" => frozen_cell(s, &kit, &t, i, col, &r.name),
+                "agency" => frozen_cell(s, &kit, &t, i, col, &r.agency_name),
                 c if c.starts_with('d') => match c[1..].parse::<usize>() {
-                    Ok(day) => day_cell(s, &kit, i, day - 1),
+                    Ok(day) => day_cell(s, &kit, &t, i, day - 1),
                     Err(_) => Cell::text(""),
                 },
                 id => {

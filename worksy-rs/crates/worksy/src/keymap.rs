@@ -205,10 +205,14 @@ pub const LIST: &[Binding] = &[
 
 pub const FILTER: &[Binding] = &[bind(&["/"], "Search the list", List, Filter)];
 
-/// Grids move left and right too, on top of [`LIST`]'s moves.
+/// Grids move left and right too, on top of [`LIST`]'s moves, and by the arrow keys (#78).
 pub const GRID: &[Binding] = &[
     bind(&["h"], "Previous column", Grid, Left),
     bind(&["l"], "Next column", Grid, Right),
+    bind(&["←"], "Previous column", Grid, Left),
+    bind(&["→"], "Next column", Grid, Right),
+    bind(&["↑"], "Previous row", Grid, Up),
+    bind(&["↓"], "Next row", Grid, Down),
 ];
 
 pub const DIALOG: &[Binding] = &[
@@ -498,16 +502,22 @@ const COPY: &[Binding] = &[
     bind(&["Esc"], "Cancel the copy", Dialog, Escape),
 ];
 
-/// The monthly grid: Enter opens the selected day in the day view. The grid is a report, so
+/// The monthly grid: Enter (or a double click) opens the selected day in the day view; a click
+/// only moves to it (#78). The grid is a report, so
 /// no `n` or `dd`: records are made and deleted in the day view.
 const MONTHLY: &[Binding] = &[
     bind(
         &["Enter"],
-        "Open the selected day in the day view",
+        "Open the selected day in the day view (or double-click it)",
         List,
         Open,
     ),
-    bind(&["e"], "Open the selected day in the day view", List, Open),
+    bind(
+        &["e"],
+        "Open the selected day in the day view (or double-click it)",
+        List,
+        Open,
+    ),
     bind(&["a"], "Filter by agency", Screen, AgencyFilter),
     bind(&["H"], "Previous month", Screen, PrevMonth),
     bind(&["L"], "Next month", Screen, NextMonth),

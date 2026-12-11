@@ -187,10 +187,15 @@ pub fn dialog_motion(s: &State, layer: &mut [El], at: usize) {
 /// and each frozen cell's, move as one. Clipped, it never draws over another row: a band that
 /// isn't, flying in its destination's paint order, covers the row it leaves (#84).
 pub fn highlight(s: &State, fill: rune::Color, id: &str) -> El {
-    let mut band = el()
-        .key("selection")
+    slide(s, el().key("selection").fill(fill), id)
+}
+
+/// [`highlight`]'s motion for any `band` (the monthly grid's column tint and selected cell,
+/// #78): it fills its parent under what that shows, clipped to it, and slides in from where
+/// the last one with `id` was.
+pub fn slide(s: &State, band: El, id: &str) -> El {
+    let mut band = band
         .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-        .fill(fill)
         .a11y_hidden();
     if !s.reduced_motion.get() {
         band = band
@@ -808,6 +813,26 @@ pub fn fit(widest: f32) -> f32 {
     (widest + 2.0 * CELL_PAD + 2.0).ceil()
 }
 
+/// A table's faces: its header's, the body's and the body's with tabular digits.
+pub fn faces(k: &Kit) -> [TextStyle; 3] {
+    let header = TableStyle::from_kit(k).header_font;
+    [header, k.ty.body, k.ty.body.features("'tnum' 1")]
+}
+
+/// How wide [`DataTable::fit`] makes a column titled `title` for `widest`, in a table's
+/// [`faces`].
+pub fn fit_width<S: AsRef<str>>(
+    faces: [TextStyle; 3],
+    title: &str,
+    widest: impl IntoIterator<Item = S>,
+) -> f32 {
+    let w = widest
+        .into_iter()
+        .flat_map(|t| faces.map(|f| text_width(t.as_ref(), f)))
+        .fold(text_width(title, faces[0]), f32::max);
+    fit(w).min(FIT_CAP)
+}
+
 #[cfg(test)]
 thread_local! {
     /// Every `(table key, column id)` built with [`DataTable::fit`] on this thread: the
@@ -1001,8 +1026,7 @@ impl DataTable {
             .iter()
             .filter(|c| shown(c))
             .count();
-        let header = TableStyle::from_kit(k).header_font;
-        let faces = [header, k.ty.body, k.ty.body.features("'tnum' 1")];
+        let faces = faces(k);
         let mut table = Table::new(self.get, self.get_mut, len_fn, move |s: &State, i| {
             Cow::Owned(row_id(s, i))
         })
@@ -1031,11 +1055,8 @@ impl DataTable {
                 f.borrow_mut()
                     .insert((self.key.clone(), c.column.id().to_owned()))
             });
-            let w = widest
-                .iter()
-                .flat_map(|t| faces.map(|f| text_width(t, f)))
-                .fold(text_width(c.column.title(), header), f32::max);
-            table = table.column(c.column.width(fit(w).min(FIT_CAP)));
+            let w = fit_width(faces, c.column.title(), &widest);
+            table = table.column(c.column.width(w));
         }
         if let Some((w, _)) = &self.actions {
             table = table.column(
@@ -1141,6 +1162,9 @@ impl DataTable {
     }
 }
 
+/// A status chip's corner radius: half its height, a pill.
+pub const CHIP_RADIUS: f32 = 11.0;
+
 /// A status chip: `label` on its status's colour, as the day view, the grid and the dashboard
 /// show a status.
 pub fn chip(k: &Kit, tone: Tone, label: impl Into<String>) -> El {
@@ -1149,7 +1173,7 @@ pub fn chip(k: &Kit, tone: Tone, label: impl Into<String>) -> El {
         .key("chip")
         .h(22.0)
         .px(6.0)
-        .radius(11.0)
+        .radius(CHIP_RADIUS)
         .center()
         .fill(fill)
         .child(text(label.into()).font(k.ty.body_medium).color(ink))
