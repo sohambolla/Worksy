@@ -4,8 +4,11 @@
 //! core's `monthly_report`.
 
 use chrono::{Datelike, NaiveDate};
-use rune::{Align, El, TextEdit, Tx, col, el};
-use rune_kit::{Button, ButtonVariant, Cell, Kit, Select, TableState, TableStyle};
+use rune::{Align, El, TextEdit, Tx, col, el, icon, row, text};
+use rune_kit::{
+    Button, ButtonVariant, Cell, ControlSize, IconButton, IconButtonVariant, Kit, Placement,
+    Popover, Select, TableState, TableStyle,
+};
 use worksy_core::models::{Agency, Date};
 use worksy_core::{DayKind, ReportDay, ReportRow, Scope};
 
@@ -13,10 +16,10 @@ use crate::attendance::status_tone;
 use crate::keymap::{Cmd, Cursor};
 use crate::leave::days;
 use crate::theme::{Tone, tokens};
-use crate::ui::{Section, State, heading, muted};
+use crate::ui::{Section, State, heading};
 use crate::widgets::{
-    CELL_PAD, DataTable, DatePicker, Toast, WEEKDAYS, chip, date_picker, fit, highlight, panel,
-    search, text_width,
+    CALENDAR, CELL_PAD, CHEVRON_LEFT, CHEVRON_RIGHT, DataTable, Toast, WEEKDAYS, chip, dialog_room,
+    fit, highlight, key_hints, panel, popover_motion, search, text_width,
 };
 
 /// The filter option for every agency.
@@ -67,11 +70,45 @@ pub struct Page {
     pub agencies: Vec<Agency>,
     /// The agency filter's drop-down is open.
     pub picker: bool,
-    pub calendar_picker: DatePicker,
+    pub month_picker: MonthPicker,
     /// Row = employee, column = day (0 is the 1st).
     pub cursor: Cursor,
     pub table: TableState,
 }
+
+/// The month picker (#80): open or not, and the month its grid highlights.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct MonthPicker {
+    pub open: bool,
+    pub year: i32,
+    /// 1 to 12.
+    pub month: u32,
+}
+
+impl MonthPicker {
+    /// Open on `(year, month)`.
+    fn on(year: i32, month: u32) -> MonthPicker {
+        MonthPicker {
+            open: true,
+            year,
+            month,
+        }
+    }
+
+    /// Moves the highlight `by` months, across years.
+    fn step(&mut self, by: i32) {
+        (self.year, self.month) = add_months(self.year, self.month, by);
+    }
+}
+
+fn add_months(year: i32, month: u32, by: i32) -> (i32, u32) {
+    let m = year * 12 + month as i32 - 1 + by;
+    (m.div_euclid(12), m.rem_euclid(12) as u32 + 1)
+}
+
+/// The month picker's grid: three months a row.
+const PICKER_COLS: i32 = 3;
+const PICKER_WIDTH: f32 = 264.0;
 
 impl Default for Page {
     fn default() -> Page {
@@ -85,7 +122,7 @@ impl Default for Page {
             agency: None,
             agencies: Vec::new(),
             picker: false,
-            calendar_picker: DatePicker::default(),
+            month_picker: MonthPicker::default(),
             cursor: Cursor::default(),
             table: TableState::default(),
         }
@@ -95,7 +132,7 @@ impl Default for Page {
 impl Page {
     /// Something on the page takes the keys itself: the month picker or the agency drop-down.
     pub fn popup_open(&self) -> bool {
-        self.picker || self.calendar_picker.open
+        self.picker || self.month_picker.open
     }
 
     fn first(&self) -> Date {
@@ -139,14 +176,31 @@ impl State {
     pub fn show_month(&mut self, year: i32, month: u32) {
         let p = &mut self.monthly;
         (p.year, p.month) = (year, month);
-        p.calendar_picker.open = false;
+        p.month_picker.open = false;
         self.load_month();
     }
 
     fn step_month(&mut self, by: i32) {
-        let p = &self.monthly;
-        let m = p.year * 12 + p.month as i32 - 1 + by;
-        self.show_month(m.div_euclid(12), m.rem_euclid(12) as u32 + 1);
+        let (year, month) = add_months(self.monthly.year, self.monthly.month, by);
+        self.show_month(year, month);
+    }
+
+    /// The month picker's keys: the arrows move, H/L change the year, Enter shows the month.
+    fn month_picker_key(&mut self, cmd: Cmd) {
+        let m = &mut self.monthly.month_picker;
+        match cmd {
+            Cmd::Left => m.step(-1),
+            Cmd::Right => m.step(1),
+            Cmd::Up => m.step(-PICKER_COLS),
+            Cmd::Down => m.step(PICKER_COLS),
+            Cmd::PrevYear => m.year -= 1,
+            Cmd::NextYear => m.year += 1,
+            Cmd::Open => {
+                let (year, month) = (m.year, m.month);
+                self.show_month(year, month);
+            }
+            _ => {}
+        }
     }
 
     pub fn filter_month(&mut self, agency: Option<i64>) {
@@ -174,6 +228,9 @@ impl State {
 
     /// The grid's keys.
     pub fn monthly_key(&mut self, cmd: Cmd, tx: &mut Tx) {
+        if self.monthly.month_picker.open {
+            return self.month_picker_key(cmd);
+        }
         let p = &mut self.monthly;
         if p.cursor.step(cmd, p.rows.len(), p.calendar.len()) {
             if let Some(r) = p.cursor.pick(&p.rows) {
@@ -189,12 +246,7 @@ impl State {
                 let today = worksy_core::today();
                 self.show_month(today.year(), today.0.month());
             }
-            Cmd::PickDate => {
-                p.calendar_picker = DatePicker {
-                    open: true,
-                    month: (p.year, p.month),
-                };
-            }
+            Cmd::PickDate => p.month_picker = MonthPicker::on(p.year, p.month),
             Cmd::Filter => tx.focus("monthly-search", true),
             Cmd::AgencyFilter => p.picker = true,
             Cmd::Export => self.open_attendance_export(),
@@ -214,7 +266,7 @@ impl State {
     pub fn monthly_escape(&mut self) {
         let p = &mut self.monthly;
         p.picker = false;
-        p.calendar_picker.open = false;
+        p.month_picker.open = false;
     }
 }
 
@@ -360,13 +412,118 @@ fn grid(s: &State, k: &Kit) -> El {
         .build(s, k)
 }
 
-/// Previous/next month, the month picker and This month.
-fn month_bar(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
+/// The month picker (#80): a button with a calendar icon, the month and a chevron, that opens
+/// a month and year grid. ‹ › page the years; picking a month shows it.
+fn month_picker(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
     let p = &s.monthly;
-    let tool = |label: &str, key: &str, f: fn(&mut State)| {
-        Button::new(label)
-            .variant(ButtonVariant::Neutral)
-            .on_press(f)
+    let m = p.month_picker;
+    let (year, month) = (p.year, p.month);
+    let label = p.first().0.format("%B %Y").to_string();
+    let chevron = k.glyph.chevron_down;
+    let trigger = Button::new(label.clone())
+        .icon(&CALENDAR)
+        .help("Pick a month  D")
+        .label_with(move |font, ink| {
+            row()
+                .gap(6.0)
+                .items_center()
+                .child(text(label).font(font).color(ink))
+                .child(icon(chevron, 14.0).color(ink))
+        })
+        .on_press(move |s: &mut State| {
+            let p = &mut s.monthly.month_picker;
+            *p = if p.open {
+                MonthPicker::default()
+            } else {
+                MonthPicker::on(year, month)
+            };
+        })
+        .build(k)
+        .key("monthly-month-button");
+    let mut popover = Popover::new("monthly-month")
+        .label("Pick a month")
+        .trigger(trigger)
+        .placement(Placement::BottomStart)
+        .open(m.open)
+        .on_close(|s: &mut State| s.monthly.month_picker.open = false);
+    if m.open {
+        let year_button = |glyph, key: &str, label: &str, by: i32| {
+            IconButton::new(glyph)
+                .variant(IconButtonVariant::Ghost)
+                .label(label)
+                .on_press(move |s: &mut State| s.monthly.month_picker.year += by)
+                .build(k)
+                .key(key)
+        };
+        let mut grid = col().key("months").gap(4.0);
+        for r in 0..4 {
+            let mut line = row().key(format!("months-{r}")).gap(4.0);
+            for c in 1..=PICKER_COLS as u32 {
+                let n = r * PICKER_COLS as u32 + c;
+                let name = chrono::Month::try_from(n as u8).map_or("", |m| m.name());
+                let variant = if (m.year, n) == (year, month) {
+                    ButtonVariant::Contrast
+                } else if n == m.month {
+                    ButtonVariant::Neutral
+                } else {
+                    ButtonVariant::Ghost
+                };
+                let at = m.year;
+                line = line.child(
+                    Button::new(&name[..3])
+                        .variant(variant)
+                        .help(format!("{name} {at}"))
+                        .on_press(move |s: &mut State| s.show_month(at, n))
+                        .build(k)
+                        .key(format!("month-{n}"))
+                        .w(0.0)
+                        .grow(1.0),
+                );
+            }
+            grid = grid.child(line);
+        }
+        popover = popover.child(
+            col()
+                .key("month-picker")
+                .w(PICKER_WIDTH)
+                .gap(8.0)
+                .child(
+                    row()
+                        .key("year-bar")
+                        .w_full()
+                        .items_center()
+                        .child(year_button(&CHEVRON_LEFT, "prev-year", "Previous year", -1))
+                        .child(
+                            row().grow(1.0).justify_center().child(
+                                text(m.year.to_string())
+                                    .key("picker-year")
+                                    .font(k.ty.ui_medium)
+                                    .color(k.c.text_base),
+                            ),
+                        )
+                        .child(year_button(&CHEVRON_RIGHT, "next-year", "Next year", 1)),
+                )
+                .child(grid)
+                .child(key_hints(
+                    k,
+                    "month-picker-hints",
+                    crate::keymap::MONTH_PICKER_HINTS,
+                    dialog_room(s, PICKER_WIDTH + 64.0).min(PICKER_WIDTH),
+                )),
+        );
+    }
+    let at = layer.len();
+    let built = popover.build(k, layer);
+    popover_motion(s, layer, at);
+    built
+}
+
+/// Previous/next month as icon buttons round the month picker, then This month.
+fn month_bar(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
+    let step = |glyph, key: &str, label: &str, by: i32| {
+        IconButton::new(glyph)
+            .label(label)
+            .on_press(move |s: &mut State| s.step_month(by))
             .build(k)
             .key(key)
     };
@@ -374,23 +531,25 @@ fn month_bar(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         .key("month-bar")
         .gap(8.0)
         .items_center()
-        .child(tool("‹ Previous month", "prev-month", |s| {
-            s.step_month(-1)
-        }))
-        .child(date_picker(
-            k,
-            layer,
-            "monthly-month",
-            p.first(),
-            p.calendar_picker,
-            |s| &mut s.monthly.calendar_picker,
-            |s, d| s.show_month(d.year(), d.0.month()),
+        .child(step(
+            &CHEVRON_LEFT,
+            "prev-month",
+            "Previous month  Shift+H",
+            -1,
         ))
-        .child(tool("Next month ›", "next-month", |s| s.step_month(1)))
-        .child(tool("This month", "this-month", |s| {
-            let today = worksy_core::today();
-            s.show_month(today.year(), today.0.month());
-        }))
+        .child(month_picker(s, k, layer))
+        .child(step(&CHEVRON_RIGHT, "next-month", "Next month  Shift+L", 1))
+        .child(
+            Button::new("This month")
+                .control_size(ControlSize::Small)
+                .help("This month  t")
+                .on_press(|s: &mut State| {
+                    let today = worksy_core::today();
+                    s.show_month(today.year(), today.0.month());
+                })
+                .build(k)
+                .key("this-month"),
+        )
 }
 
 pub fn page(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
@@ -439,19 +598,13 @@ pub fn page(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         0 => format!("{month}"),
         n => format!("{month} · {n} unmarked working day(s), counted absent"),
     };
+    crate::widgets::legend(s, k, layer);
     let page = col()
         .key("monthly")
         .w_full()
         .gap(16.0)
         .child(heading(k, "page-title", "Monthly report"))
         .child(month_bar(s, k, layer))
-        .child(muted(
-            k,
-            "monthly-legend",
-            "P present · OS on site · H half day · HDPL half day + paid leave · HDCO half day + comp off · \
-             PL paid leave · CO comp off · WO weekly off · HO holiday · A absent · – not marked (absent). \
-             Red leave is loss of pay. Payable = Total − Absent.",
-        ))
         .child(panel(
             k,
             "monthly-panel",

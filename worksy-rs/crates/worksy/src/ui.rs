@@ -176,6 +176,8 @@ pub struct State {
     page_shown: std::cell::Cell<Option<(Section, bool)>>,
     /// The sidebar overlay on a narrow window (Ctrl+B).
     pub nav_open: bool,
+    /// The status-code legend over the day view or the grid (#80).
+    pub legend: bool,
 }
 
 impl State {
@@ -230,6 +232,7 @@ impl State {
             reduced_motion: std::cell::Cell::new(false),
             page_shown: std::cell::Cell::new(None),
             nav_open: false,
+            legend: false,
         }
     }
 
@@ -432,6 +435,7 @@ impl State {
     pub fn go(&mut self, section: Section) {
         self.form_error = None;
         self.nav_open = false;
+        self.legend = false;
         self.route = Route::Shell(section);
         self.dashboard.intro = None;
         if section == Section::Dashboard {

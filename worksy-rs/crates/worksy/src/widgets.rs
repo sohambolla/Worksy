@@ -7,7 +7,8 @@ use std::rc::Rc;
 
 use chrono::{Datelike, NaiveDate};
 use rune::{
-    Align, Anim, El, ScrollSpec, Sequence, TextEdit, TextStyle, Transition, Tx, col, el, row, text,
+    Align, Anim, El, Icon, ScrollSpec, Sequence, TextEdit, TextStyle, Transition, Tx, col, el, row,
+    text,
 };
 use rune_kit::{
     Button, ButtonVariant, Cell, ControlSize, Dialog, Keybind, KeybindMetrics, Kit, Placement,
@@ -1232,3 +1233,119 @@ pub fn date_picker(
 
 /// A day's square in the date picker.
 const DAY_CELL: f32 = 36.0;
+
+/// Rune-kit's glyphs have no calendar or left and right chevrons at the pinned rev, so these
+/// are drawn the same way: vector icons in the element's colour, on the kit's 16 pt grid and
+/// 1 pt stroke (#80).
+pub static CALENDAR: Icon = Icon {
+    name: "worksy-calendar",
+    view: 16.0,
+    body: r#"<rect x="2.5" y="3.5" width="11" height="10" rx="1.5" stroke="currentColor" stroke-width="1" fill="none"/><path d="M2.5 6.5H13.5M5.5 2V5M10.5 2V5" stroke="currentColor" stroke-width="1" stroke-linecap="round"/>"#,
+};
+pub static CHEVRON_LEFT: Icon = Icon {
+    name: "worksy-chevron-left",
+    view: 16.0,
+    body: r#"<path d="M9.5 5L6.5 8L9.5 11" stroke="currentColor" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/>"#,
+};
+pub static CHEVRON_RIGHT: Icon = Icon {
+    name: "worksy-chevron-right",
+    view: 16.0,
+    body: r#"<path d="M6.5 5L9.5 8L6.5 11" stroke="currentColor" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/>"#,
+};
+
+/// Motion for a rune-kit `Popover` pushed onto `layer` from index `at` (its outside-press
+/// catcher, then its surface): the surface pops in and fades out, as a dialog does (#80).
+pub fn popover_motion(s: &State, layer: &mut [El], at: usize) {
+    if layer.len() > at
+        && let Some(e) = layer.last_mut()
+    {
+        let surface = std::mem::replace(e, el());
+        *e = overlay(
+            s,
+            surface,
+            motion::pop(),
+            Transition::scale(0.97).combined(Transition::opacity()),
+        );
+    }
+}
+
+/// The status codes the day view and the grid show, as their chips, then the pay rules.
+const CODES: [(&str, Tone, &str); 12] = [
+    ("P", Tone::Present, "Present"),
+    ("OS", Tone::OnSite, "On site"),
+    ("H", Tone::HalfDay, "Half day"),
+    ("HDPL", Tone::HalfDayPl, "Half day + half paid leave"),
+    ("HDCO", Tone::HalfDayCo, "Half day + half comp off"),
+    ("PL", Tone::PaidLeave, "Paid leave"),
+    ("CO", Tone::CompOff, "Comp off"),
+    ("WO", Tone::WeeklyOff, "Weekly off"),
+    ("HO", Tone::Holiday, "Holiday"),
+    ("A", Tone::Absent, "Absent"),
+    ("–", Tone::Unmarked, "Not marked"),
+    ("PL", Tone::LossOfPay, "Leave past the balance"),
+];
+const RULES: [&str; 3] = [
+    "Red leave is loss of pay",
+    "– not marked counts as absent",
+    "Payable = Total − Absent",
+];
+/// The help button's diameter, and its room from the window's corner.
+const FAB: f32 = 32.0;
+const FAB_MARGIN: f32 = 24.0;
+
+/// The round `?` help button floating at the bottom right of the day view and the grid, and
+/// the code legend it opens (`i`, #80). Esc or a press outside closes it.
+pub fn legend(s: &State, k: &Kit, layer: &mut Vec<El>) {
+    let button = Button::new("?")
+        .help("What the codes mean  i")
+        .on_press(|s: &mut State| s.legend = !s.legend)
+        .build(k)
+        .key("legend-button")
+        .label("What the codes mean")
+        .w(FAB)
+        .h(FAB)
+        .px(0.0)
+        .radius(FAB / 2.0);
+    let mut popover = Popover::new("legend")
+        .title("What the codes mean")
+        .trigger(button)
+        .placement(Placement::TopEnd)
+        .open(s.legend)
+        .on_close(|s: &mut State| s.legend = false);
+    if s.legend {
+        let mut rows = col().key("codes").gap(6.0);
+        for (i, (code, tone, meaning)) in CODES.into_iter().enumerate() {
+            rows = rows.child(
+                row()
+                    .key(format!("code-{i}"))
+                    .gap(8.0)
+                    .items_center()
+                    .child(row().w(48.0).child(chip(k, tone, code)))
+                    .child(text(meaning).font(k.ty.ui).color(k.c.text_base)),
+            );
+        }
+        let rules = col()
+            .key("rules")
+            .gap(2.0)
+            .mt(8.0)
+            .children(RULES.map(|r| text(r).font(k.ty.caption()).color(k.c.text_muted)));
+        popover = popover.child(
+            col()
+                .key("legend-scroll")
+                .shrink()
+                .min_h(0.0)
+                .scroll(ScrollSpec::default())
+                .child(rows)
+                .child(rules),
+        );
+    }
+    // The button goes under its popover.
+    let at = layer.len();
+    layer.push(el());
+    let trigger = popover.build(k, layer);
+    popover_motion(s, layer, at + 1);
+    layer[at] = row()
+        .key("legend-fab")
+        .pin(None, None, Some(FAB_MARGIN), Some(FAB_MARGIN))
+        .child(trigger);
+}
