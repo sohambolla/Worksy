@@ -804,7 +804,7 @@ fn import_dialog(s: &State, k: &Kit, layer: &mut Vec<El>) {
         },
         State::close_employee_import,
     )
-    .description(description)
+    .subtitle(description)
     .width(IMPORT_TABLE_W + 32.0)
     .hints(crate::keymap::IMPORT_HINTS)
     .focus_cancel()

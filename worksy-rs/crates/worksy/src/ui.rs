@@ -592,6 +592,17 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     s.reduced_motion.set(reduced);
     let k = theme::kit(s.settings.theme);
     let t = theme::tokens_of(s.settings.theme);
+    // Tooltips (#79): the kit's bordered box in the theme's colours, wrapping at
+    // `widgets::TOOLTIP_W`, 8 pt inside the window, shown at once on keyboard focus.
+    let tip = rune_kit::TooltipStyle::from_kit(&k, rune_kit::TooltipAppearance::Standard)
+        .max_width(widgets::TOOLTIP_W)
+        .padding(10.0, 6.0)
+        .help_look();
+    cx.help_look(if reduced {
+        tip.fade(0.0, 0.0, 1.0)
+    } else {
+        tip
+    });
     let mut layer = Vec::new();
     let body = match s.route {
         Route::FirstRun => first_run(s, &k),
