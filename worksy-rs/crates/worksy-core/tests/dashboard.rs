@@ -5,7 +5,7 @@ use std::path::Path;
 
 use worksy_core::models::AttendanceStatus::*;
 use worksy_core::models::FlagStatus;
-use worksy_core::{Db, HitKind, fuzzy_score};
+use worksy_core::{Db, HitKind, Mark, attendance_percent, fuzzy_score};
 
 const FIXTURE: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
@@ -43,6 +43,48 @@ fn counts_match_the_day_view() {
     // A Sunday needs no marks.
     let d = db.dashboard("2026-12-06".parse().unwrap()).unwrap();
     assert!(d.unmarked.is_empty());
+}
+
+#[test]
+fn attendance_percent_weighs_half_days() {
+    let tmp = tempfile::tempdir().unwrap();
+    let db = fixture_db(tmp.path());
+    // Fully marked: 12 present and 5 on site of 19.
+    let d = db.dashboard("2026-12-01".parse().unwrap()).unwrap();
+    assert_eq!(d.day.rows.len(), 19);
+    assert_eq!(d.attendance_percent(), Some(17.0 * 100.0 / 19.0));
+    assert_eq!(d.agencies, db.agencies("").unwrap().len());
+
+    // Nothing marked yet: everyone is expected, no one counted.
+    let date = "2026-12-03".parse().unwrap();
+    assert_eq!(db.dashboard(date).unwrap().attendance_percent(), Some(0.0));
+
+    // One of each status, the rest unmarked. Weekly off and holiday aren't expected.
+    let statuses = [
+        Present, OnSite, HalfDay, HalfDayPl, HalfDayCo, PaidLeave, CompOff, Absent, Holiday,
+        WeeklyOff,
+    ];
+    let day = db.attendance_by_date(date).unwrap();
+    let marks: Vec<Mark> = day
+        .rows
+        .iter()
+        .zip(statuses)
+        .map(|(r, status)| Mark {
+            employee_id: r.employee_id,
+            status,
+            attendance_type: None,
+            remarks: None,
+        })
+        .collect();
+    db.mark_attendance(date, &marks, "admin").unwrap();
+    let d = db.dashboard(date).unwrap();
+    // 1 + 1 + 0.5 × 3 worked, of 19 − 2 expected.
+    assert_eq!(d.attendance_percent(), Some(3.5 * 100.0 / 17.0));
+    assert_eq!(attendance_percent(&d.day), d.attendance_percent());
+
+    // A Sunday has no attendance %.
+    let sunday = db.dashboard("2026-12-06".parse().unwrap()).unwrap();
+    assert_eq!(sunday.attendance_percent(), None);
 }
 
 #[test]

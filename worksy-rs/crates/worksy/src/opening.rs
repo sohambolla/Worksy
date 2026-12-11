@@ -328,6 +328,7 @@ pub fn dialog(s: &State, k: &Kit, layer: &mut Vec<El>) {
     )
     .description(description)
     .width(TABLE_W + 32.0)
+    .hints(crate::keymap::IMPORT_HINTS)
     // Opens in normal mode: j/k/y work at once, and Enter can't import.
     .focus_cancel()
     .child(top);
