@@ -1328,6 +1328,13 @@ mod tests {
                 action: ui::Action::Logout,
             });
             keymap::tests::assert_no_clash("dialog", &keymap::active(&s));
+            // #80: the month picker and the code legend.
+            s.confirm = None;
+            s.monthly.month_picker.open = true;
+            keymap::tests::assert_no_clash("month picker", &keymap::active(&s));
+            s.monthly.month_picker.open = false;
+            s.legend = true;
+            keymap::tests::assert_no_clash("legend", &keymap::active(&s));
         }
     }
 
@@ -2271,15 +2278,6 @@ mod tests {
     }
 
     #[test]
-    fn attendance_edit_snapshot() {
-        let tmp = tempfile::tempdir().unwrap();
-        let mut s = attendance_state(tmp.path(), "2026-11-11");
-        s.open_attendance_form(23);
-        assert_eq!(s.attendance.status, AttendanceStatus::HalfDay);
-        assert_snapshot("attendance_edit", s);
-    }
-
-    #[test]
     fn attendance_history_snapshot() {
         let tmp = tempfile::tempdir().unwrap();
         let mut s = attendance_state(tmp.path(), "2026-11-11");
@@ -3194,6 +3192,135 @@ mod tests {
         assert_snapshot("attendance_comp_off", s);
     }
 
+    /// The edit modal (#79): the name centred as the heading, the long date centred under it,
+    /// then Status, Type and Remarks, and the balances below Remarks, left-aligned.
+    #[test]
+    fn attendance_edit_heading_and_balances() {
+        let tmp = tempfile::tempdir().unwrap();
+        for theme in [worksy_core::Theme::Mocha, worksy_core::Theme::Latte] {
+            let dir = tmp.path().join(format!("{theme:?}"));
+            std::fs::create_dir(&dir).unwrap();
+            let mut s = attendance_state(&dir, "2026-11-11");
+            s.settings.theme = theme;
+            s.open_attendance_form(23);
+            assert_eq!(s.attendance.status, AttendanceStatus::HalfDay);
+            let name = format!("attendance_edit_{theme:?}").to_lowercase();
+            let rt = assert_snapshot_at(&name, s, ui::WINDOW);
+            let panel = element(&rt, "attendance-form-dialog").rect;
+            let centre = |r: [f32; 4]| r[0] + r[2] / 2.0;
+            for key in ["modal-title", "modal-subtitle"] {
+                let r = element(&rt, key).rect;
+                assert!(
+                    (centre(r) - centre(panel)).abs() < 1.0,
+                    "{theme:?}: {key} {r:?} not centred in {panel:?}"
+                );
+            }
+            assert_eq!(
+                element(&rt, "modal-subtitle").text.as_deref(),
+                Some("Wednesday, 11 November 2026")
+            );
+            let remarks = element(&rt, "attendance-remarks").rect;
+            let mut last = remarks[1] + remarks[3];
+            for key in ["paid-leave-line", "comp-off-line"] {
+                let r = element(&rt, key).rect;
+                assert!(r[1] >= last - 0.5, "{theme:?}: {key} not below Remarks");
+                assert!(
+                    (r[0] - remarks[0]).abs() < 1.0,
+                    "{theme:?}: {key} not left-aligned"
+                );
+                last = r[1] + r[3];
+            }
+        }
+    }
+
+    /// Focusing an info icon shows its tooltip, a wrapped box inside the modal and the window,
+    /// at 100% and 200% zoom and on a 640 pt wide window (#79).
+    #[test]
+    fn balance_tooltips_stay_inside_the_modal() {
+        let tmp = tempfile::tempdir().unwrap();
+        for (zoom, size) in [
+            (100u16, ui::WINDOW),
+            (200, ui::WINDOW),
+            (100, (640.0, 800.0)),
+        ] {
+            let dir = tmp.path().join(format!("{zoom}-{}", size.0));
+            std::fs::create_dir(&dir).unwrap();
+            let mut s = attendance_state(&dir, "2026-11-11");
+            s.settings.zoom = zoom;
+            s.open_attendance_form(23);
+            let scale = 100.0 / f32::from(zoom);
+            let (w, h) = (size.0 * scale, size.1 * scale);
+            let mut rt = runtime_at(s, size);
+            rt.settle_all();
+            rt.frame(0.0);
+            for (icon, words) in [
+                ("paid-leave-info", "Paid leave past this balance"),
+                ("comp-off-info", "Comp off past this balance"),
+            ] {
+                rt.update(|_, tx| tx.focus(icon, true));
+                rt.frame(0.0);
+                rt.settle_all();
+                rt.frame(0.0);
+                let (text, r) = rt
+                    .help_tooltip()
+                    .map(|(t, r)| (t.to_string(), r))
+                    .unwrap_or_else(|| panic!("{zoom}% {w}: no tooltip on {icon}"));
+                assert!(text.contains(words), "{icon}: {text}");
+                let panel = rt.presented("attendance-form-dialog").unwrap().0;
+                let inside = |r: [f32; 4], o: [f32; 4]| {
+                    r[0] >= o[0] - 0.5
+                        && r[1] >= o[1] - 0.5
+                        && r[0] + r[2] <= o[0] + o[2] + 0.5
+                        && r[1] + r[3] <= o[1] + o[3] + 0.5
+                };
+                assert!(
+                    inside(r, [0.0, 0.0, w, h]),
+                    "{zoom}% {w}: {icon} tooltip {r:?} leaves the window"
+                );
+                assert!(
+                    inside(r, panel),
+                    "{zoom}% {w}: {icon} tooltip {r:?} leaves the modal {panel:?}"
+                );
+                assert!(r[3] > 30.0, "{icon}: {text:?} wraps onto lines: {r:?}");
+            }
+        }
+    }
+
+    /// A status past its balance says what the day will cost (#79): Comp off with none left
+    /// is a day's loss of pay; HDCO already marked with none covers 0.5; an existing comp off
+    /// within its balance warns nothing.
+    #[test]
+    fn comp_off_past_the_balance_warns_loss_of_pay() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut s = comp_off_state(tmp.path());
+        s.go(Section::Attendance);
+        s.show_day("2026-11-11".parse().unwrap());
+        s.open_attendance_form(23);
+        assert_eq!(s.attendance.comp_off, 0.0);
+        let mut rt = runtime(s);
+        assert!(rt.find("comp-off-lop").is_none());
+        rt.update(|s, _| s.attendance.status = AttendanceStatus::CompOff);
+        rt.frame(0.0);
+        assert_eq!(
+            element(&rt, "comp-off-lop").text.as_deref(),
+            Some("This day will be 1 day loss of pay")
+        );
+        assert!(rt.find("paid-leave-lop").is_none());
+
+        rt.update(|s, _| {
+            s.show_day("2026-11-27".parse().unwrap());
+            s.open_attendance_form(4);
+        });
+        rt.frame(0.0);
+        assert_eq!(
+            element(&rt, "comp-off-lop").text.as_deref(),
+            Some("This day will be 0.5 day loss of pay")
+        );
+        rt.update(|s, _| s.open_attendance_form(3));
+        rt.frame(0.0);
+        assert!(rt.find("comp-off-lop").is_none(), "3 has 1.5 for the day");
+    }
+
     /// The keyboard: credit on the comp-off screen, take it with `C` and `c` on the day view,
     /// then a refused adjustment, and Esc out.
     #[test]
@@ -3756,6 +3883,57 @@ mod tests {
         }
     }
 
+    /// #78: a single click on a grid cell moves the crosshair there and stays on the grid; a
+    /// double click opens that employee on that day in the day view, as Enter does.
+    #[test]
+    fn crosshair_click_moves_double_click_opens() {
+        let tmp = tempfile::tempdir().unwrap();
+        let s = monthly_state(tmp.path());
+        let row = first_active(&s);
+        let id = s.monthly.rows[row].employee_id;
+        let mut rt = runtime(s);
+        rt.settle_all();
+        rt.frame(0.0);
+        let at = format!("/emp-{id}/d5/cell");
+        let r = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.path.ends_with(&at))
+            .unwrap_or_else(|| panic!("no {at}"))
+            .visible;
+        let (x, y) = (r[0] + r[2] / 2.0, r[1] + r[3] / 2.0);
+        rt.pointer_move(x, y);
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(0.05);
+        assert_eq!(
+            read(&mut rt, |s| (s.route, s.monthly.cursor)),
+            (
+                Route::Shell(Section::Monthly),
+                keymap::Cursor { row, col: 4 }
+            ),
+            "a click moves the crosshair only"
+        );
+        rt.frame(1.0);
+        for _ in 0..2 {
+            rt.pointer_down(x, y);
+            rt.pointer_up(x, y);
+        }
+        rt.frame(0.05);
+        assert_eq!(
+            read(&mut rt, |s| s.route),
+            Route::Shell(Section::Attendance)
+        );
+        assert_eq!(
+            read(&mut rt, |s| (
+                s.attendance.date.to_string(),
+                s.attendance.form
+            )),
+            ("2026-11-05".to_owned(), Some(id)),
+            "a double click opens the day"
+        );
+    }
+
     /// #78: the crosshair's cell scrolls into view, whole and clear of the frozen Name and
     /// Agency: out to the last day, back across the frozen boundary, and to the first day.
     #[test]
@@ -3855,9 +4033,9 @@ mod tests {
 
         // D opens the month picker; Esc closes it.
         press(&mut rt, "D");
-        assert!(read(&mut rt, |s| s.monthly.calendar_picker.open));
+        assert!(read(&mut rt, |s| s.monthly.month_picker.open));
         press(&mut rt, "Esc");
-        assert!(!read(&mut rt, |s| s.monthly.calendar_picker.open));
+        assert!(!read(&mut rt, |s| s.monthly.month_picker.open));
 
         // Enter opens the 11th in the day view, with the edit form for that employee.
         rt.update(|s, _| s.filter_month(None));
@@ -3876,6 +4054,270 @@ mod tests {
             assert_eq!(s.attendance.date.to_string(), "2026-11-11");
             assert_eq!(s.attendance.form, Some(id));
         });
+    }
+
+    /// #80: the month picker closed and open, and the code legend open, in Mocha and Latte.
+    #[test]
+    fn month_picker_and_legend_snapshots() {
+        use worksy_core::Theme;
+        for flavour in [Theme::Mocha, Theme::Latte] {
+            let suffix = match flavour {
+                Theme::Mocha => String::new(),
+                f => format!("_{}", f.as_str()),
+            };
+            let state = || {
+                let tmp = tempfile::tempdir().unwrap();
+                let mut s = monthly_state(tmp.path());
+                s.settings.theme = flavour;
+                (tmp, s)
+            };
+            // Mocha's closed picker is the `monthly` snapshot.
+            if flavour != Theme::Mocha {
+                assert_snapshot(&format!("monthly{suffix}"), state().1);
+            }
+            let (_tmp, mut s) = state();
+            s.monthly.month_picker = monthly::MonthPicker {
+                open: true,
+                year: 2026,
+                month: 12,
+            };
+            assert_snapshot(&format!("monthly_month_picker{suffix}"), s);
+            let (_tmp, mut s) = state();
+            s.legend = true;
+            assert_snapshot(&format!("monthly_legend{suffix}"), s);
+        }
+        let tmp = tempfile::tempdir().unwrap();
+        let mut s = attendance_state(tmp.path(), "2026-11-11");
+        s.legend = true;
+        assert_snapshot("attendance_legend", s);
+    }
+
+    /// #80: D opens the month picker; the arrows move, H/L change the year, Enter shows the
+    /// month in the grid. Then i opens the code legend and Esc closes it. `?` lists the keys.
+    #[test]
+    fn month_picker_and_legend_by_keyboard() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut rt = runtime(monthly_state(tmp.path()));
+        let month = |rt: &mut Runtime<State>| read(rt, |s| (s.monthly.year, s.monthly.month));
+        let picker = |rt: &mut Runtime<State>| read(rt, |s| s.monthly.month_picker);
+
+        press(&mut rt, "D");
+        assert!(picker(&mut rt).open);
+        assert!(rt.find("monthly-month-content").is_some(), "the grid shows");
+        assert_eq!((picker(&mut rt).year, picker(&mut rt).month), (2026, 11));
+        // → to December, ↓ a row of three on to March 2027, H back a year, ← to February.
+        for key in ["→", "↓", "H", "←"] {
+            press(&mut rt, key);
+        }
+        assert_eq!((picker(&mut rt).year, picker(&mut rt).month), (2026, 2));
+        assert_eq!(month(&mut rt), (2026, 11), "nothing shows until Enter");
+        // j/k move the highlight too, not the grid's row.
+        press(&mut rt, "j");
+        assert_eq!(picker(&mut rt).month, 5);
+        press(&mut rt, "k");
+        assert_eq!(read(&mut rt, |s| s.monthly.cursor.row), 0);
+        press(&mut rt, "L");
+        press(&mut rt, "Enter");
+        assert_eq!(month(&mut rt), (2027, 2));
+        assert!(!picker(&mut rt).open);
+        rt.frame(0.5);
+        assert!(rt.find("monthly-month-content").is_none());
+        assert_eq!(read(&mut rt, |s| s.monthly.calendar.len()), 28);
+        assert!(
+            rt.elements()
+                .iter()
+                .any(|e| e.text.as_deref() == Some("February 2027")),
+            "the trigger names the month"
+        );
+        // Shift+H/L and t still work.
+        press(&mut rt, "H");
+        assert_eq!(month(&mut rt), (2027, 1));
+        press(&mut rt, "L");
+        assert_eq!(month(&mut rt), (2027, 2));
+
+        // Esc closes the picker without changing the month.
+        press(&mut rt, "D");
+        press(&mut rt, "→");
+        press(&mut rt, "Esc");
+        assert!(!picker(&mut rt).open);
+        assert_eq!(month(&mut rt), (2027, 2));
+
+        // i opens the legend; Esc closes it; i toggles it too.
+        press(&mut rt, "i");
+        assert!(read(&mut rt, |s| s.legend));
+        assert!(rt.find("legend-content").is_some());
+        press(&mut rt, "j");
+        assert_eq!(read(&mut rt, |s| s.monthly.cursor.row), 0, "grid keys off");
+        press(&mut rt, "Esc");
+        assert!(!read(&mut rt, |s| s.legend));
+        press(&mut rt, "i");
+        press(&mut rt, "i");
+        assert!(!read(&mut rt, |s| s.legend));
+
+        // `?` lists the picker's and the legend's keys.
+        press(&mut rt, "?");
+        rt.settle_all();
+        rt.frame(1.0);
+        let shown: Vec<String> = rt
+            .elements()
+            .iter()
+            .filter_map(|e| e.text.clone())
+            .collect();
+        for label in [
+            "Show what the codes mean",
+            "Show the highlighted month",
+            "Previous year",
+            "Close what the codes mean",
+        ] {
+            assert!(shown.iter().any(|t| t == label), "? lacks {label}");
+        }
+        press(&mut rt, "Esc");
+
+        // The same on the day view.
+        rt.update(|s, _| s.go(Section::Attendance));
+        rt.frame(2.0);
+        press(&mut rt, "i");
+        assert!(read(&mut rt, |s| s.legend));
+        assert!(rt.find("legend-content").is_some());
+        press(&mut rt, "Esc");
+        assert!(!read(&mut rt, |s| s.legend));
+    }
+
+    /// #80: the picker and the legend by pointer: the trigger, ‹ ›, a month; the help button,
+    /// and a click outside to close.
+    #[test]
+    fn month_picker_and_legend_by_pointer() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut rt = runtime(monthly_state(tmp.path()));
+        click(&mut rt, "monthly-month-button", 0.1);
+        assert!(read(&mut rt, |s| s.monthly.month_picker.open));
+        // Past its pop-in: a surface still at no opacity takes no presses.
+        rt.frame(0.4);
+        click(&mut rt, "next-year", 0.45);
+        click(&mut rt, "month-3", 0.5);
+        assert_eq!(
+            read(&mut rt, |s| (s.monthly.year, s.monthly.month)),
+            (2027, 3)
+        );
+        assert!(!read(&mut rt, |s| s.monthly.month_picker.open));
+        click(&mut rt, "prev-month", 0.6);
+        assert_eq!(
+            read(&mut rt, |s| (s.monthly.year, s.monthly.month)),
+            (2027, 2)
+        );
+        click(&mut rt, "next-month", 0.7);
+        click(&mut rt, "this-month", 0.8);
+        let today = worksy_core::today();
+        assert_eq!(
+            read(&mut rt, |s| (s.monthly.year, s.monthly.month)),
+            (today.year(), chrono::Datelike::month(&today.0))
+        );
+
+        click(&mut rt, "legend-button", 0.9);
+        rt.frame(1.3);
+        assert!(read(&mut rt, |s| s.legend));
+        // The help button floats at the page's bottom right.
+        let fab = element(&rt, "legend-button").rect;
+        let (w, h) = ui::WINDOW;
+        assert!(
+            fab[0] + fab[2] > w - 48.0 && fab[1] + fab[3] > h - 48.0,
+            "{fab:?}"
+        );
+        assert!((fab[2] - fab[3]).abs() < 0.5, "round: {fab:?}");
+        click(&mut rt, "legend-scrim", 1.4);
+        assert!(!read(&mut rt, |s| s.legend));
+    }
+
+    /// #80: the legend's chips are the grid's chips: the same widget, the same colours.
+    #[test]
+    fn legend_chips_match_the_grid() {
+        use std::collections::BTreeMap;
+        let tmp = tempfile::tempdir().unwrap();
+        let mut s = monthly_state(tmp.path());
+        s.legend = true;
+        let mut rt = runtime(s);
+        rt.settle_all();
+        rt.frame(1.0);
+        let els = rt.elements();
+        // Each chip's code and fill, in the grid and in the legend.
+        let chips = |inside: &str| -> BTreeMap<String, rune::Color> {
+            els.iter()
+                .filter(|e| e.key.as_deref() == Some("chip") && e.path.contains(inside))
+                .filter_map(|c| {
+                    let label = els.iter().find(|t| {
+                        t.path.starts_with(&format!("{}/", c.path)) && t.text.is_some()
+                    })?;
+                    Some((label.text.clone()?, c.fill))
+                })
+                .collect()
+        };
+        let grid = chips("/monthly-table/");
+        let legend = chips("/legend-content/");
+        for code in ["P", "A", "WO", "HO", "–"] {
+            assert_eq!(legend.get(code), grid.get(code), "{code}");
+            assert!(grid.contains_key(code), "the fixture's November has {code}");
+        }
+        for code in [
+            "P", "OS", "H", "HDPL", "HDCO", "PL", "CO", "WO", "HO", "A", "–",
+        ] {
+            assert!(legend.contains_key(code), "the legend lacks {code}");
+        }
+        let shown: Vec<_> = els.iter().filter_map(|e| e.text.as_deref()).collect();
+        for rule in [
+            "Red leave is loss of pay",
+            "– not marked counts as absent",
+            "Payable = Total − Absent",
+        ] {
+            assert!(shown.contains(&rule), "the legend lacks \"{rule}\"");
+        }
+        assert!(
+            !shown.iter().any(|t| t.starts_with("P present")),
+            "the paragraph under the title is gone"
+        );
+    }
+
+    /// #80: the picker and the legend pop in by `theme::motion` and land within 200 ms;
+    /// under Reduce Motion they come and go at once.
+    #[test]
+    fn month_picker_and_legend_motion() {
+        for reduced in [false, true] {
+            let tmp = tempfile::tempdir().unwrap();
+            let mut rt = runtime(monthly_state(tmp.path()));
+            if reduced {
+                rt.update(|s, _| s.set_reduced_motion(true));
+            }
+            rt.settle_all();
+            rt.frame(0.0);
+            for (key, content) in [
+                ("D", "monthly-month-content"),
+                ("Esc", "monthly-month-content"),
+                ("i", "legend-content"),
+                ("Esc", "legend-content"),
+            ] {
+                rt.key(key_event(key));
+                rt.frame(0.0);
+                rt.frame(0.05);
+                let a = pose(&rt);
+                let e = rt
+                    .elements()
+                    .into_iter()
+                    .find(|e| e.key.as_deref() == Some(content));
+                if reduced {
+                    assert!(a.iter().all(|e| !e.5), "{key}: something is leaving");
+                    rt.frame(0.1);
+                    poses_match(&a, &pose(&rt)).unwrap_or_else(|e| panic!("{key} moves:\n{e}"));
+                } else {
+                    let e = e.expect("open, or still leaving");
+                    assert!(e.opacity < 1.0, "{key}: {content} fades");
+                    rt.frame(theme::motion::MAX - 0.05);
+                    let a = pose(&rt);
+                    rt.settle_all();
+                    rt.frame(0.0);
+                    poses_match(&a, &pose(&rt))
+                        .unwrap_or_else(|e| panic!("{key} still moves at 200 ms:\n{e}"));
+                }
+            }
+        }
     }
 
     /// Changing a day in the day view shows in the grid's cell and totals.
@@ -4613,10 +5055,16 @@ mod tests {
         let out = PathBuf::from(std::env::var_os("SHOTS").expect("SHOTS=<folder>"));
         std::fs::create_dir_all(&out).unwrap();
         type Make = fn(&std::path::Path) -> State;
-        let screens: [(&str, Make); 13] = [
+        let screens: [(&str, Make); 14] = [
             ("login", fresh_state),
             ("dashboard", dashboard_state),
             ("attendance", |d| attendance_state(d, "2026-11-11")),
+            ("attendance-edit", |d| {
+                let mut s = attendance_state(d, "2026-11-11");
+                s.open_attendance_form(23);
+                s.attendance.status = AttendanceStatus::CompOff;
+                s
+            }),
             ("monthly", monthly_state),
             ("employees", employees_state),
             ("agencies", agencies_state),

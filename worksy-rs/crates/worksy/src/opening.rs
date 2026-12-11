@@ -326,7 +326,7 @@ pub fn dialog(s: &State, k: &Kit, layer: &mut Vec<El>) {
         },
         State::close_opening_import,
     )
-    .description(description)
+    .subtitle(description)
     .width(TABLE_W + 32.0)
     .hints(crate::keymap::IMPORT_HINTS)
     // Opens in normal mode: j/k/y work at once, and Enter can't import.

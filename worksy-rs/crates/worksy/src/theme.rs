@@ -706,6 +706,7 @@ mod tests {
                 ("danger", c.danger.fg, "page", t.page),
                 ("danger", c.danger.fg, "stripe", t.stripe),
                 ("danger", c.danger.fg, "dialog", c.layer_01),
+                ("tooltip", c.text_invert_strong, "tooltip", c.surface_float),
                 ("primary", c.text_contrast, "primary", c.bg_contrast),
                 ("danger chip", c.text_base, "danger chip", c.danger.bg),
             ];

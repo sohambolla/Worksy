@@ -497,6 +497,10 @@ kit-root/root/shell/page/page-body/attendance-scroll/attendance/attendance-panel
 kit-root/root/shell/page/page-body/attendance-scroll/attendance/attendance-panel/attendance-table/table/viewport/content/rows/att-9/actions/buttons/delete role=button key=Some("delete") text=None rect=[1156.125, 786.0, 63.875, 24.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
 kit-root/root/shell/page/page-body/attendance-scroll/attendance/attendance-panel/attendance-table/table/viewport/content/rows/att-9/actions/buttons/delete/label role=text key=Some("label") text=Some("Delete") rect=[1168.125, 788.0, 39.875, 20.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
 kit-root/root/shell/page/page-body/attendance-scroll/attendance/attendance-panel/attendance-table/header-rule role=group key=Some("header-rule") text=None rect=[280.0, 203.0, 952.0, 3.0] fill=Color { r: 0.2917707, g: 0.31854683, b: 0.44520125, a: 1.0 }
+kit-root/legend-fab role=group key=Some("legend-fab") text=None rect=[1224.0, 744.0, 32.0, 32.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/legend-fab/legend-trigger role=group key=Some("legend-trigger") text=None rect=[1224.0, 744.0, 32.0, 32.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/legend-fab/legend-trigger/legend-button role=button key=Some("legend-button") text=None rect=[1224.0, 744.0, 32.0, 32.0] fill=Color { r: 0.012983031, g: 0.012983031, b: 0.027320892, a: 1.0 }
+kit-root/legend-fab/legend-trigger/legend-button/label role=text key=Some("label") text=Some("?") rect=[1236.5781, 750.0, 6.859375, 20.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
 kit-root/attendance-date-scrim role=none key=Some("attendance-date-scrim") text=None rect=[0.0, 0.0, 1280.0, 800.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
 kit-root/attendance-date-content role=dialog key=Some("attendance-date-content") text=None rect=[384.76563, 104.0, 276.0, 300.0] fill=Color { r: 0.012983031, g: 0.012983031, b: 0.027320892, a: 1.0 }
 kit-root/attendance-date-content/body role=group key=Some("body") text=None rect=[384.76563, 104.0, 276.0, 300.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }

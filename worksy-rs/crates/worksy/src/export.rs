@@ -9,13 +9,13 @@ use rune::{
     Align, El, FileDialogOptions, FileDialogResult, ScrollSpec, TextEdit, Tx, col, row, text,
 };
 use rune_kit::{
-    Button, ButtonVariant, Cell, Checkbox, ControlSize, Dialog, Kit, SegmentedControl, TableState,
+    Button, ButtonVariant, Cell, Checkbox, ControlSize, Kit, SegmentedControl, TableState,
 };
 use worksy_core::{Export, ReportRow, Scope};
 
 use crate::keymap::{Cmd, Cursor, EXPORT_HINTS};
 use crate::ui::{State, heading, muted};
-use crate::widgets::{DataTable, Toast, dialog_room, key_hints, panel, row_button, search};
+use crate::widgets::{DataTable, Modal, Toast, dialog_room, key_hints, panel, row_button, search};
 
 /// Whose rows an export has.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -550,15 +550,12 @@ pub fn dialog(s: &State, k: &Kit, layer: &mut Vec<El>) {
             .build(k)
             .key("export-confirm"),
         );
-    let at = layer.len();
-    Dialog::new("export", title)
-        .description(description)
-        .width(crate::widgets::dialog_width(s, EXPORT_W))
-        .fit()
-        .open(true)
-        .close_button(false)
-        .on_close(|s: &mut State| s.close_export())
-        .child(
+    Modal::new("export", title, State::close_export)
+        .subtitle(description)
+        .width(EXPORT_W)
+        .build(
+            s,
+            k,
             col()
                 .key("export-frame")
                 .w_full()
@@ -574,9 +571,8 @@ pub fn dialog(s: &State, k: &Kit, layer: &mut Vec<El>) {
                     EXPORT_HINTS,
                     dialog_room(s, EXPORT_W),
                 ))),
-        )
-        .build(k, layer);
-    crate::widgets::dialog_motion(s, layer, at);
+            layer,
+        );
 }
 
 /// The Exports page (#55): one row per export. Attendance and leave ask for their month or
@@ -770,15 +766,7 @@ pub fn period_dialog(s: &State, k: &Kit, layer: &mut Vec<El>) {
                         .key("period-confirm"),
                 ),
         );
-    let at = layer.len();
-    Dialog::new("export-period", what.text().0)
-        .description(format!("Pick the {unit} to export, then who."))
-        .width(crate::widgets::dialog_width(s, 480.0))
-        .fit()
-        .open(true)
-        .close_button(false)
-        .on_close(|s: &mut State| s.exports.ask = None)
-        .child(body)
-        .build(k, layer);
-    crate::widgets::dialog_motion(s, layer, at);
+    Modal::new("export-period", what.text().0, |s| s.exports.ask = None)
+        .subtitle(format!("Pick the {unit} to export, then who."))
+        .build(s, k, body, layer);
 }

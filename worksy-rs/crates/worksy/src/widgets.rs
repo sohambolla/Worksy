@@ -7,7 +7,8 @@ use std::rc::Rc;
 
 use chrono::{Datelike, NaiveDate};
 use rune::{
-    Align, Anim, El, ScrollSpec, Sequence, TextEdit, TextStyle, Transition, Tx, col, el, row, text,
+    Align, Anim, El, Icon, ScrollSpec, Sequence, TextEdit, TextStyle, Transition, Tx, col, el, row,
+    text,
 };
 use rune_kit::{
     Button, ButtonVariant, Cell, ControlSize, Dialog, Keybind, KeybindMetrics, Kit, Placement,
@@ -21,6 +22,10 @@ use crate::ui::{Action, State};
 
 /// Seconds a toast stays up.
 const TOAST_SECONDS: f64 = 4.0;
+
+/// The widest a tooltip grows before it wraps, in points: narrower than the narrowest
+/// dialog's fields, so a tooltip over a field row stays inside its modal (#79).
+pub const TOOLTIP_W: f32 = 280.0;
 
 /// A short message after a save or an error. It closes itself after a few seconds.
 #[derive(Debug, Clone, PartialEq)]
@@ -214,6 +219,125 @@ pub fn slide(s: &State, band: El, id: &str) -> El {
         .child(band)
 }
 
+/// A modal's heading (#79): `title` centred in the modal heading style, larger and bolder than
+/// the form's text, and `subtitle`, when given, centred under it in muted text. Both wrap.
+pub fn modal_header(k: &Kit, title: &str, subtitle: Option<&str>) -> El {
+    let centred = |key: &str, t: &str, font: TextStyle, ink| {
+        text(t.to_string())
+            .key(key)
+            .font(font)
+            .color(ink)
+            .align(Align::Center)
+            .wrap()
+            .w_full()
+    };
+    let heading = TextStyle {
+        size: 18.0,
+        weight: 600.0,
+        ..k.ty.ui_medium
+    }
+    .lh(24.0);
+    col()
+        .key("header")
+        .w_full()
+        .padding(DIALOG_MARGIN)
+        .gap(4.0)
+        .child(centred("modal-title", title, heading, k.c.text_base))
+        .children(subtitle.map(|d| centred("modal-subtitle", d, k.ty.ui.lh(20.0), k.c.text_muted)))
+}
+
+/// A centred dialog over the dimmed page: [`modal_header`], then `body` (#79). Esc and the
+/// backdrop run `close`; it pops in and fades out ([`dialog_motion`], #84). rune-kit's `Dialog`
+/// draws a left-aligned header we can't restyle at the pinned rev, so this builds its scrim,
+/// panel and focus trap (`fit()`, no close button) around ours.
+pub struct Modal {
+    key: String,
+    title: String,
+    subtitle: Option<String>,
+    width: f32,
+    blur: bool,
+    close: fn(&mut State),
+}
+
+impl Modal {
+    /// `key` names the panel (`{key}-dialog`) and its scrim (`{key}-scrim`).
+    pub fn new(key: &str, title: impl Into<String>, close: fn(&mut State)) -> Modal {
+        Modal {
+            key: key.into(),
+            title: title.into(),
+            subtitle: None,
+            width: 480.0,
+            blur: false,
+            close,
+        }
+    }
+
+    /// A line under the title, centred like it.
+    pub fn subtitle(mut self, s: impl Into<String>) -> Modal {
+        self.subtitle = Some(s.into());
+        self
+    }
+
+    /// The widest it gets; a narrow window takes less ([`dialog_width`]).
+    pub fn width(mut self, w: f32) -> Modal {
+        self.width = w;
+        self
+    }
+
+    /// Blurs the page behind the scrim.
+    pub fn blur(mut self) -> Modal {
+        self.blur = true;
+        self
+    }
+
+    pub fn build(self, s: &State, k: &Kit, body: El, layer: &mut Vec<El>) {
+        let close = self.close;
+        let header = modal_header(k, &self.title, self.subtitle.as_deref());
+        let panel = col()
+            .key(format!("{}-dialog", self.key))
+            .role("dialog")
+            .label(self.title)
+            .description(self.subtitle.unwrap_or_default())
+            .w_full()
+            .max_w(dialog_width(s, self.width))
+            .shrink()
+            .min_h(0.0)
+            .radius(k.radius.md)
+            .fill(k.c.layer_01)
+            .child(header)
+            .child(col().key("body").w_full().shrink().min_h(0.0).child(body))
+            .token_motion(k.motion.overlay);
+        let panel = k
+            .elevate(panel, &k.elevation.overlay)
+            .modal(true, move |s: &mut State| close(s))
+            .modal_click_outside(true);
+        let at = layer.len();
+        let mut scrim = el()
+            .key(format!("{}-scrim", self.key))
+            .absolute(0.0, 0.0)
+            .w_full()
+            .h_full()
+            .fill(k.c.scrim)
+            .token_motion(k.motion.overlay)
+            .a11y_hidden();
+        if self.blur {
+            scrim = scrim.backdrop_blur(BACKDROP_BLUR);
+        }
+        layer.push(scrim);
+        layer.push(
+            col()
+                .key(format!("{}-layer", self.key))
+                .absolute(0.0, 0.0)
+                .w_full()
+                .h_full()
+                .padding(DIALOG_MARGIN)
+                .center()
+                .child(panel),
+        );
+        dialog_motion(s, layer, at);
+    }
+}
+
 /// What a [`FormModal`]'s Save runs.
 type Save = fn(&mut State, &mut Tx);
 
@@ -221,14 +345,14 @@ type Save = fn(&mut State, &mut Tx);
 const BACKDROP_BLUR: f32 = 6.0;
 
 /// The one modal every create and edit form, and every detail table over a list, opens in: a
-/// centred dialog over the dimmed and blurred page with the title, the fields, the form's error
-/// and its buttons (#61). The page behind doesn't move. Cancel, Esc and the backdrop run
+/// [`Modal`] over the dimmed and blurred page with the centred title and subtitle, the fields,
+/// the form's error and its buttons (#61, #79). The page behind doesn't move. Cancel, Esc and the backdrop run
 /// `cancel`; Save, Ctrl+Enter and Enter in a one-line field run `save`. Without
 /// [`Self::save`] it is a detail panel, closed with Close.
 pub struct FormModal {
     key: String,
     title: String,
-    description: Option<String>,
+    subtitle: Option<String>,
     width: f32,
     cancel_focus: bool,
     body: Vec<El>,
@@ -245,7 +369,7 @@ impl FormModal {
         FormModal {
             key: key.into(),
             title: title.into(),
-            description: None,
+            subtitle: None,
             width: 480.0,
             cancel_focus: false,
             body: Vec::new(),
@@ -257,9 +381,9 @@ impl FormModal {
         }
     }
 
-    /// A line under the title.
-    pub fn description(mut self, d: impl Into<String>) -> FormModal {
-        self.description = Some(d.into());
+    /// A line under the title, centred like it ([`modal_header`]).
+    pub fn subtitle(mut self, d: impl Into<String>) -> FormModal {
+        self.subtitle = Some(d.into());
         self
     }
 
@@ -380,23 +504,11 @@ impl FormModal {
                 room,
             )));
         }
-        let scrim = layer.len();
-        let mut dialog = Dialog::new(self.key, self.title);
-        if let Some(d) = self.description {
-            dialog = dialog.description(d);
-        }
-        dialog
-            .width(dialog_width(s, self.width))
-            .fit()
-            .open(true)
-            .close_button(false)
-            .on_close(move |s: &mut State| cancel(s))
-            .child(body)
-            .build(k, layer);
-        if let Some(e) = layer.get_mut(scrim) {
-            *e = std::mem::replace(e, el()).backdrop_blur(BACKDROP_BLUR);
-        }
-        dialog_motion(s, layer, scrim);
+        let modal = Modal {
+            subtitle: self.subtitle,
+            ..Modal::new(&self.key, self.title, cancel)
+        };
+        modal.width(self.width).blur().build(s, k, body, layer);
         layer.extend(self.popups);
     }
 }
@@ -1145,3 +1257,119 @@ pub fn date_picker(
 
 /// A day's square in the date picker.
 const DAY_CELL: f32 = 36.0;
+
+/// Rune-kit's glyphs have no calendar or left and right chevrons at the pinned rev, so these
+/// are drawn the same way: vector icons in the element's colour, on the kit's 16 pt grid and
+/// 1 pt stroke (#80).
+pub static CALENDAR: Icon = Icon {
+    name: "worksy-calendar",
+    view: 16.0,
+    body: r#"<rect x="2.5" y="3.5" width="11" height="10" rx="1.5" stroke="currentColor" stroke-width="1" fill="none"/><path d="M2.5 6.5H13.5M5.5 2V5M10.5 2V5" stroke="currentColor" stroke-width="1" stroke-linecap="round"/>"#,
+};
+pub static CHEVRON_LEFT: Icon = Icon {
+    name: "worksy-chevron-left",
+    view: 16.0,
+    body: r#"<path d="M9.5 5L6.5 8L9.5 11" stroke="currentColor" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/>"#,
+};
+pub static CHEVRON_RIGHT: Icon = Icon {
+    name: "worksy-chevron-right",
+    view: 16.0,
+    body: r#"<path d="M6.5 5L9.5 8L6.5 11" stroke="currentColor" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/>"#,
+};
+
+/// Motion for a rune-kit `Popover` pushed onto `layer` from index `at` (its outside-press
+/// catcher, then its surface): the surface pops in and fades out, as a dialog does (#80).
+pub fn popover_motion(s: &State, layer: &mut [El], at: usize) {
+    if layer.len() > at
+        && let Some(e) = layer.last_mut()
+    {
+        let surface = std::mem::replace(e, el());
+        *e = overlay(
+            s,
+            surface,
+            motion::pop(),
+            Transition::scale(0.97).combined(Transition::opacity()),
+        );
+    }
+}
+
+/// The status codes the day view and the grid show, as their chips, then the pay rules.
+const CODES: [(&str, Tone, &str); 12] = [
+    ("P", Tone::Present, "Present"),
+    ("OS", Tone::OnSite, "On site"),
+    ("H", Tone::HalfDay, "Half day"),
+    ("HDPL", Tone::HalfDayPl, "Half day + half paid leave"),
+    ("HDCO", Tone::HalfDayCo, "Half day + half comp off"),
+    ("PL", Tone::PaidLeave, "Paid leave"),
+    ("CO", Tone::CompOff, "Comp off"),
+    ("WO", Tone::WeeklyOff, "Weekly off"),
+    ("HO", Tone::Holiday, "Holiday"),
+    ("A", Tone::Absent, "Absent"),
+    ("–", Tone::Unmarked, "Not marked"),
+    ("PL", Tone::LossOfPay, "Leave past the balance"),
+];
+const RULES: [&str; 3] = [
+    "Red leave is loss of pay",
+    "– not marked counts as absent",
+    "Payable = Total − Absent",
+];
+/// The help button's diameter, and its room from the window's corner.
+const FAB: f32 = 32.0;
+const FAB_MARGIN: f32 = 24.0;
+
+/// The round `?` help button floating at the bottom right of the day view and the grid, and
+/// the code legend it opens (`i`, #80). Esc or a press outside closes it.
+pub fn legend(s: &State, k: &Kit, layer: &mut Vec<El>) {
+    let button = Button::new("?")
+        .help("What the codes mean  i")
+        .on_press(|s: &mut State| s.legend = !s.legend)
+        .build(k)
+        .key("legend-button")
+        .label("What the codes mean")
+        .w(FAB)
+        .h(FAB)
+        .px(0.0)
+        .radius(FAB / 2.0);
+    let mut popover = Popover::new("legend")
+        .title("What the codes mean")
+        .trigger(button)
+        .placement(Placement::TopEnd)
+        .open(s.legend)
+        .on_close(|s: &mut State| s.legend = false);
+    if s.legend {
+        let mut rows = col().key("codes").gap(6.0);
+        for (i, (code, tone, meaning)) in CODES.into_iter().enumerate() {
+            rows = rows.child(
+                row()
+                    .key(format!("code-{i}"))
+                    .gap(8.0)
+                    .items_center()
+                    .child(row().w(48.0).child(chip(k, tone, code)))
+                    .child(text(meaning).font(k.ty.ui).color(k.c.text_base)),
+            );
+        }
+        let rules = col()
+            .key("rules")
+            .gap(2.0)
+            .mt(8.0)
+            .children(RULES.map(|r| text(r).font(k.ty.caption()).color(k.c.text_muted)));
+        popover = popover.child(
+            col()
+                .key("legend-scroll")
+                .shrink()
+                .min_h(0.0)
+                .scroll(ScrollSpec::default())
+                .child(rows)
+                .child(rules),
+        );
+    }
+    // The button goes under its popover.
+    let at = layer.len();
+    layer.push(el());
+    let trigger = popover.build(k, layer);
+    popover_motion(s, layer, at + 1);
+    layer[at] = row()
+        .key("legend-fab")
+        .pin(None, None, Some(FAB_MARGIN), Some(FAB_MARGIN))
+        .child(trigger);
+}

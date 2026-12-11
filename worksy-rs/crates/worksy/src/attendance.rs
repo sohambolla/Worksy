@@ -1,8 +1,11 @@
 //! Attendance by date: every active employee on one day, marking and changing records, quick
 //! marks, delete, the change history, and moving through days. The rules live in core.
 
-use rune::{Align, El, TextEdit, Tx, col, row};
-use rune_kit::{Button, ButtonVariant, Cell, Checkbox, Field, Kit, Select, TableState, TextInput};
+use rune::{Align, El, TextEdit, Tx, col, row, text};
+use rune_kit::{
+    Button, ButtonVariant, Cell, Checkbox, ControlSize, Field, IconButton, IconButtonVariant, Kit,
+    Select, TableState, TextInput,
+};
 use worksy_core::models::{Agency, AttendanceHistory, AttendanceStatus, AttendanceType, Date};
 use worksy_core::{CopyPreview, CopySkip, DayKind, DayRow, Mark};
 
@@ -709,43 +712,122 @@ fn form_modal(s: &State, k: &Kit, employee_id: i64, layer: &mut Vec<El>) {
         .on_submit(|s: &mut State, tx: &mut Tx| s.save_attendance_form(tx))
         .build(k)
         .key("attendance-remarks");
-    FormModal::new(
-        "attendance-form",
-        format!("{name} on {}", p.date.0.format("%a %-d %b %Y")),
-        State::close_attendance_form,
-    )
-    .popups(popups)
-        .child(muted(
+    // What this day's record already drew from each ledger: the balances shown include it.
+    let rec = p.row(employee_id).and_then(|r| r.record.as_ref());
+    let drawn = |days: fn(AttendanceStatus) -> f64| {
+        rec.map_or(0.0, |r| (days(r.status) - r.loss_of_pay).max(0.0))
+    };
+    let pl = match p.balance {
+        Some(b) => {
+            let lapsed = if b.lapsed > 0.0 {
+                format!(" {} day(s) lapsed earlier this leave year.", b.lapsed)
+            } else {
+                String::new()
+            };
+            let need = worksy_core::paid_leave_days(p.status);
+            balance_line(
+                k,
+                "paid-leave",
+                "paid leaves",
+                format!("Paid leaves: {}", b.balance),
+                format!(
+                    "{} available this leave year. Paid leave past this balance is counted as \
+                     loss of pay.{lapsed}",
+                    b.balance
+                ),
+                loss_of_pay(need, b.balance + drawn(worksy_core::paid_leave_days)),
+            )
+        }
+        None => balance_line(
             k,
-            "form-balance",
-            p.balance.map_or(
-                "No paid leave: the agency has no leave policy for this day".into(),
-                |b| {
-                    let lapsed = if b.lapsed > 0.0 {
-                        format!(" {} day(s) lapsed earlier this leave year.", b.lapsed)
-                    } else {
-                        String::new()
-                    };
-                    format!(
-                        "Paid-leave balance on this day: {} day(s). Leave past it is loss of pay.{lapsed}",
-                        b.balance
-                    )
-                },
-            ),
-        ))
-        .child(muted(
-            k,
-            "form-comp-off",
-            format!(
-                "Comp-off balance on this day: {} day(s). Comp off past it is loss of pay.",
-                p.comp_off
-            ),
-        ))
+            "paid-leave",
+            "paid leaves",
+            "Paid leaves: none".into(),
+            "The agency has no leave policy for this day. Paid leave past this balance is \
+             counted as loss of pay."
+                .into(),
+            0.0,
+        ),
+    };
+    let co = balance_line(
+        k,
+        "comp-off",
+        "comp offs",
+        format!("Comp offs: {}", p.comp_off),
+        format!(
+            "{} available on this day. Comp off past this balance is counted as loss of pay.",
+            p.comp_off
+        ),
+        loss_of_pay(
+            worksy_core::comp_off_days(p.status),
+            p.comp_off + drawn(worksy_core::comp_off_days),
+        ),
+    );
+    FormModal::new("attendance-form", name, State::close_attendance_form)
+        .subtitle(p.date.0.format("%A, %-d %B %Y").to_string())
+        .popups(popups)
         .child(Field::new().label("Status").control(status).build(k))
         .child(Field::new().label("Type").control(kind).build(k))
         .child(Field::new().label("Remarks").control(remarks).build(k))
+        .child(
+            col()
+                .key("form-balances")
+                .w_full()
+                .gap(4.0)
+                .child(pl)
+                .child(co),
+        )
         .save("Save", State::save_attendance_form)
         .build(s, k, layer);
+}
+
+/// rune-kit's field info icon (`Field::info`), which it doesn't export at the pinned rev: a
+/// vector, so it never depends on the font (#70).
+static INFO: rune::Icon = rune::Icon {
+    name: "kit-field-info",
+    view: 16.0,
+    body: r#"<path fill-rule="evenodd" d="M13 13H3V3H13V13ZM6.46777 6.81641V7.81641H7.5791V11.3721H8.5791V6.81641H6.46777ZM7.30078 4.62891V5.62891H8.85645V4.62891H7.30078Z" fill="currentColor"/>"#,
+};
+
+/// Days of a status's `need` that `available` doesn't cover: its loss of pay.
+fn loss_of_pay(need: f64, available: f64) -> f64 {
+    (need - available.max(0.0)).clamp(0.0, need)
+}
+
+/// One balance under the form's fields (#79): `label`, an info icon whose tooltip is `tip`,
+/// and when the status goes past it, the day's loss of pay. The tooltip sits over the whole
+/// line, so it stays inside the modal.
+fn balance_line(k: &Kit, key: &str, what: &str, label: String, tip: String, lop: f64) -> El {
+    let line = format!("{key}-line");
+    let info = IconButton::new(&INFO)
+        .variant(IconButtonVariant::Ghost)
+        .control_size(ControlSize::Small)
+        .label(format!("About {what}"))
+        .build(k)
+        .key(format!("{key}-info"))
+        .help(tip)
+        .help_above()
+        .help_anchor(line.clone());
+    let warning = (lop > 0.0).then(|| {
+        text(format!("This day will be {lop} day loss of pay"))
+            .key(format!("{key}-lop"))
+            .font(k.ty.small)
+            .color(k.c.danger.fg)
+    });
+    col()
+        .key(key)
+        .w_full()
+        .gap(2.0)
+        .child(
+            row()
+                .key(line)
+                .w_full()
+                .gap(4.0)
+                .items_center()
+                .child(text(label).font(k.ty.body).color(k.c.text_base))
+                .child(info),
+        )
+        .children(warning)
 }
 
 fn table(s: &State, k: &Kit) -> El {
@@ -969,7 +1051,7 @@ fn copy_modal(s: &State, k: &Kit, layer: &mut Vec<El>) {
         format!("Copy {source} to {}", short_day(c.preview.target)),
         State::close_copy_day,
     )
-    .description(format!(
+    .subtitle(format!(
         "{ticked} of {} mark(s){scope} ticked. Present and On site are ticked; tick Half day \
          and Absent by hand. Existing marks and leave are never copied.",
         c.preview.rows.len()
@@ -1016,6 +1098,7 @@ fn agency_filter(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
 
 pub fn page(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
     let p = &s.attendance;
+    crate::widgets::legend(s, k, layer);
     let mut page = col()
         .key("attendance")
         .w_full()

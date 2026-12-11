@@ -85,6 +85,8 @@ pub enum Cmd {
     NextMonth,
     ThisMonth,
     PickDate,
+    /// Show or hide what the status codes mean (#80).
+    Legend,
     /// Show the selected row's change history.
     History,
     /// Open the adjustment form for the selected row.
@@ -419,6 +421,7 @@ const ATTENDANCE: &[Binding] = &[
     bind(&["→"], "Next day", Screen, NextDay),
     bind(&["t"], "Today", Screen, Today),
     bind(&["D"], "Pick a date", Screen, PickDate),
+    LEGEND,
     bind(
         &["v"],
         "Show the selected row's change history",
@@ -499,22 +502,62 @@ const COPY: &[Binding] = &[
     bind(&["Esc"], "Cancel the copy", Dialog, Escape),
 ];
 
-/// The monthly grid: Enter opens the selected day in the day view. The grid is a report, so
+/// The monthly grid: Enter (or a double click) opens the selected day in the day view; a click
+/// only moves to it (#78). The grid is a report, so
 /// no `n` or `dd`: records are made and deleted in the day view.
 const MONTHLY: &[Binding] = &[
     bind(
         &["Enter"],
-        "Open the selected day in the day view",
+        "Open the selected day in the day view (or double-click it)",
         List,
         Open,
     ),
-    bind(&["e"], "Open the selected day in the day view", List, Open),
+    bind(
+        &["e"],
+        "Open the selected day in the day view (or double-click it)",
+        List,
+        Open,
+    ),
     bind(&["a"], "Filter by agency", Screen, AgencyFilter),
     bind(&["H"], "Previous month", Screen, PrevMonth),
     bind(&["L"], "Next month", Screen, NextMonth),
     bind(&["t"], "This month", Screen, ThisMonth),
     bind(&["D"], "Pick a month", Screen, PickDate),
     bind(&["x"], "Export to Excel", Screen, Export),
+    LEGEND,
+];
+
+/// `i` (info) on the day view and the grid: the global `?` is the shortcut list (#80).
+const LEGEND: Binding = bind(&["i"], "Show what the codes mean", Screen, Legend);
+
+/// The open code legend.
+const LEGEND_OPEN: &[Binding] = &[
+    bind(&["i"], "Close what the codes mean", Dialog, Legend),
+    bind(&["Esc"], "Close what the codes mean", Dialog, Escape),
+];
+
+/// The monthly grid's month picker (#80): a month and year grid, all from the keys.
+const MONTH_PICKER: &[Binding] = &[
+    bind(&["←"], "Previous month", Dialog, Left),
+    bind(&["→"], "Next month", Dialog, Right),
+    bind(&["↑"], "Three months back", Dialog, Up),
+    bind(&["↓"], "Three months on", Dialog, Down),
+    bind(&["h"], "Previous month", Dialog, Left),
+    bind(&["l"], "Next month", Dialog, Right),
+    bind(&["k"], "Three months back", Dialog, Up),
+    bind(&["j"], "Three months on", Dialog, Down),
+    bind(&["H"], "Previous year", Dialog, PrevYear),
+    bind(&["L"], "Next year", Dialog, NextYear),
+    bind(&["Enter"], "Show the highlighted month", Dialog, Open),
+    bind(&["Esc"], "Close the month picker", Dialog, Escape),
+];
+
+/// The month picker's hint row.
+pub const MONTH_PICKER_HINTS: &[Hint] = &[
+    (&["Enter"], "show"),
+    (&["Esc"], "close"),
+    (&["←", "→", "↑", "↓"], "move"),
+    (&["H", "L"], "year"),
 ];
 
 /// `x` on a list that exports (#21); the monthly grid has it in [`MONTHLY`].
@@ -695,6 +738,10 @@ pub fn active(s: &State) -> Vec<&'static Binding> {
         EXPORT.iter().chain(ZOOM).collect()
     } else if s.exports.ask.is_some() {
         PERIOD.iter().chain(ZOOM).collect()
+    } else if s.monthly.month_picker.open {
+        MONTH_PICKER.iter().chain(ZOOM).collect()
+    } else if s.legend {
+        LEGEND_OPEN.iter().chain(ZOOM).collect()
     } else if s.employees.picker.is_some()
         || s.attendance.popup_open()
         || s.leave.picker
@@ -892,6 +939,7 @@ fn run(s: &mut State, cmd: Cmd, tx: &mut Tx) {
         }
         (Search, _) => s.open_search(tx),
         (ToggleNav, _) => s.nav_open = !s.nav_open,
+        (Legend, _) => s.legend = !s.legend,
         (ZoomIn, _) => s.zoom(1),
         (ZoomOut, _) => s.zoom(-1),
         (ZoomReset, _) => s.zoom(0),
@@ -990,7 +1038,7 @@ fn scroll_help_by(tx: &mut Tx, by: impl FnOnce(f32) -> f32 + 'static) {
 
 /// Esc in normal mode: closes the top dialog, else the screen's open form.
 fn escape(s: &mut State) {
-    if s.overlay.take().is_some() || s.confirm.take().is_some() {
+    if s.overlay.take().is_some() || s.confirm.take().is_some() || std::mem::take(&mut s.legend) {
         return;
     }
     if s.nav_open {
@@ -1045,6 +1093,11 @@ pub fn overlay(s: &State, k: &Kit, layer: &mut Vec<El>) {
             };
             let period = match s.route {
                 Route::Shell(Section::Exports) => PERIOD,
+                Route::Shell(Section::Monthly) => MONTH_PICKER,
+                _ => &[],
+            };
+            let legend = match s.route {
+                Route::Shell(Section::Monthly | Section::Attendance) => LEGEND_OPEN,
                 _ => &[],
             };
             let search = match s.route {
@@ -1060,6 +1113,7 @@ pub fn overlay(s: &State, k: &Kit, layer: &mut Vec<El>) {
                 .chain(DIALOG)
                 .chain(import)
                 .chain(period)
+                .chain(legend)
                 .chain(export)
                 .chain(search)
                 .chain(forms)
@@ -1162,6 +1216,8 @@ pub(crate) mod tests {
         EXPORT_PAGE,
         PERIOD,
         PROFILE,
+        LEGEND_OPEN,
+        MONTH_PICKER,
     ];
 
     /// No key (or sequence) in `set` is another's, or the start of another's.
@@ -1195,6 +1251,7 @@ pub(crate) mod tests {
             (IMPORT_HINTS, IMPORT),
             (IMPORT_HINTS, OPENING),
             (EXPORT_HINTS, EXPORT),
+            (MONTH_PICKER_HINTS, MONTH_PICKER),
         ] {
             for (keys, label) in hints {
                 for key in *keys {
