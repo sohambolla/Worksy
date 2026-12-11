@@ -23,6 +23,10 @@ use crate::ui::{Action, State};
 /// Seconds a toast stays up.
 const TOAST_SECONDS: f64 = 4.0;
 
+/// The widest a tooltip grows before it wraps, in points: narrower than the narrowest
+/// dialog's fields, so a tooltip over a field row stays inside its modal (#79).
+pub const TOOLTIP_W: f32 = 280.0;
+
 /// A short message after a save or an error. It closes itself after a few seconds.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Toast {
@@ -210,6 +214,125 @@ pub fn highlight(s: &State, fill: rune::Color, id: &str) -> El {
         .child(band)
 }
 
+/// A modal's heading (#79): `title` centred in the modal heading style, larger and bolder than
+/// the form's text, and `subtitle`, when given, centred under it in muted text. Both wrap.
+pub fn modal_header(k: &Kit, title: &str, subtitle: Option<&str>) -> El {
+    let centred = |key: &str, t: &str, font: TextStyle, ink| {
+        text(t.to_string())
+            .key(key)
+            .font(font)
+            .color(ink)
+            .align(Align::Center)
+            .wrap()
+            .w_full()
+    };
+    let heading = TextStyle {
+        size: 18.0,
+        weight: 600.0,
+        ..k.ty.ui_medium
+    }
+    .lh(24.0);
+    col()
+        .key("header")
+        .w_full()
+        .padding(DIALOG_MARGIN)
+        .gap(4.0)
+        .child(centred("modal-title", title, heading, k.c.text_base))
+        .children(subtitle.map(|d| centred("modal-subtitle", d, k.ty.ui.lh(20.0), k.c.text_muted)))
+}
+
+/// A centred dialog over the dimmed page: [`modal_header`], then `body` (#79). Esc and the
+/// backdrop run `close`; it pops in and fades out ([`dialog_motion`], #84). rune-kit's `Dialog`
+/// draws a left-aligned header we can't restyle at the pinned rev, so this builds its scrim,
+/// panel and focus trap (`fit()`, no close button) around ours.
+pub struct Modal {
+    key: String,
+    title: String,
+    subtitle: Option<String>,
+    width: f32,
+    blur: bool,
+    close: fn(&mut State),
+}
+
+impl Modal {
+    /// `key` names the panel (`{key}-dialog`) and its scrim (`{key}-scrim`).
+    pub fn new(key: &str, title: impl Into<String>, close: fn(&mut State)) -> Modal {
+        Modal {
+            key: key.into(),
+            title: title.into(),
+            subtitle: None,
+            width: 480.0,
+            blur: false,
+            close,
+        }
+    }
+
+    /// A line under the title, centred like it.
+    pub fn subtitle(mut self, s: impl Into<String>) -> Modal {
+        self.subtitle = Some(s.into());
+        self
+    }
+
+    /// The widest it gets; a narrow window takes less ([`dialog_width`]).
+    pub fn width(mut self, w: f32) -> Modal {
+        self.width = w;
+        self
+    }
+
+    /// Blurs the page behind the scrim.
+    pub fn blur(mut self) -> Modal {
+        self.blur = true;
+        self
+    }
+
+    pub fn build(self, s: &State, k: &Kit, body: El, layer: &mut Vec<El>) {
+        let close = self.close;
+        let header = modal_header(k, &self.title, self.subtitle.as_deref());
+        let panel = col()
+            .key(format!("{}-dialog", self.key))
+            .role("dialog")
+            .label(self.title)
+            .description(self.subtitle.unwrap_or_default())
+            .w_full()
+            .max_w(dialog_width(s, self.width))
+            .shrink()
+            .min_h(0.0)
+            .radius(k.radius.md)
+            .fill(k.c.layer_01)
+            .child(header)
+            .child(col().key("body").w_full().shrink().min_h(0.0).child(body))
+            .token_motion(k.motion.overlay);
+        let panel = k
+            .elevate(panel, &k.elevation.overlay)
+            .modal(true, move |s: &mut State| close(s))
+            .modal_click_outside(true);
+        let at = layer.len();
+        let mut scrim = el()
+            .key(format!("{}-scrim", self.key))
+            .absolute(0.0, 0.0)
+            .w_full()
+            .h_full()
+            .fill(k.c.scrim)
+            .token_motion(k.motion.overlay)
+            .a11y_hidden();
+        if self.blur {
+            scrim = scrim.backdrop_blur(BACKDROP_BLUR);
+        }
+        layer.push(scrim);
+        layer.push(
+            col()
+                .key(format!("{}-layer", self.key))
+                .absolute(0.0, 0.0)
+                .w_full()
+                .h_full()
+                .padding(DIALOG_MARGIN)
+                .center()
+                .child(panel),
+        );
+        dialog_motion(s, layer, at);
+    }
+}
+
 /// What a [`FormModal`]'s Save runs.
 type Save = fn(&mut State, &mut Tx);
 
@@ -217,14 +340,14 @@ type Save = fn(&mut State, &mut Tx);
 const BACKDROP_BLUR: f32 = 6.0;
 
 /// The one modal every create and edit form, and every detail table over a list, opens in: a
-/// centred dialog over the dimmed and blurred page with the title, the fields, the form's error
-/// and its buttons (#61). The page behind doesn't move. Cancel, Esc and the backdrop run
+/// [`Modal`] over the dimmed and blurred page with the centred title and subtitle, the fields,
+/// the form's error and its buttons (#61, #79). The page behind doesn't move. Cancel, Esc and the backdrop run
 /// `cancel`; Save, Ctrl+Enter and Enter in a one-line field run `save`. Without
 /// [`Self::save`] it is a detail panel, closed with Close.
 pub struct FormModal {
     key: String,
     title: String,
-    description: Option<String>,
+    subtitle: Option<String>,
     width: f32,
     cancel_focus: bool,
     body: Vec<El>,
@@ -241,7 +364,7 @@ impl FormModal {
         FormModal {
             key: key.into(),
             title: title.into(),
-            description: None,
+            subtitle: None,
             width: 480.0,
             cancel_focus: false,
             body: Vec::new(),
@@ -253,9 +376,9 @@ impl FormModal {
         }
     }
 
-    /// A line under the title.
-    pub fn description(mut self, d: impl Into<String>) -> FormModal {
-        self.description = Some(d.into());
+    /// A line under the title, centred like it ([`modal_header`]).
+    pub fn subtitle(mut self, d: impl Into<String>) -> FormModal {
+        self.subtitle = Some(d.into());
         self
     }
 
@@ -376,23 +499,11 @@ impl FormModal {
                 room,
             )));
         }
-        let scrim = layer.len();
-        let mut dialog = Dialog::new(self.key, self.title);
-        if let Some(d) = self.description {
-            dialog = dialog.description(d);
-        }
-        dialog
-            .width(dialog_width(s, self.width))
-            .fit()
-            .open(true)
-            .close_button(false)
-            .on_close(move |s: &mut State| cancel(s))
-            .child(body)
-            .build(k, layer);
-        if let Some(e) = layer.get_mut(scrim) {
-            *e = std::mem::replace(e, el()).backdrop_blur(BACKDROP_BLUR);
-        }
-        dialog_motion(s, layer, scrim);
+        let modal = Modal {
+            subtitle: self.subtitle,
+            ..Modal::new(&self.key, self.title, cancel)
+        };
+        modal.width(self.width).blur().build(s, k, body, layer);
         layer.extend(self.popups);
     }
 }
