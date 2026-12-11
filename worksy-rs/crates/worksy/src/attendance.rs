@@ -1098,7 +1098,6 @@ fn agency_filter(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
 
 pub fn page(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
     let p = &s.attendance;
-    crate::widgets::legend(s, k, layer);
     let mut page = col()
         .key("attendance")
         .w_full()
@@ -1128,6 +1127,7 @@ pub fn page(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
                 State::load_day,
             ),
             agency_filter(s, k, layer),
+            crate::widgets::legend(s, k, layer),
         ],
         table(s, k),
     ));

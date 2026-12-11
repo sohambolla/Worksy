@@ -4216,16 +4216,102 @@ mod tests {
         click(&mut rt, "legend-button", 0.9);
         rt.frame(1.3);
         assert!(read(&mut rt, |s| s.legend));
-        // The help button floats at the page's bottom right.
-        let fab = element(&rt, "legend-button").rect;
-        let (w, h) = ui::WINDOW;
+        // The help button sits round in the panel's toolbar, right after Export.
+        let help = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some("legend-button"))
+            .unwrap();
+        assert!(help.path.contains("/monthly-panel/"), "{}", help.path);
         assert!(
-            fab[0] + fab[2] > w - 48.0 && fab[1] + fab[3] > h - 48.0,
-            "{fab:?}"
+            (help.rect[2] - help.rect[3]).abs() < 0.5,
+            "round: {:?}",
+            help.rect
         );
-        assert!((fab[2] - fab[3]).abs() < 0.5, "round: {fab:?}");
+        let export = element(&rt, "monthly-export").rect;
+        assert!(help.rect[0] > export[0] + export[2] - 0.5, "after Export");
         click(&mut rt, "legend-scrim", 1.4);
         assert!(!read(&mut rt, |s| s.legend));
+    }
+
+    /// #80 follow-up: on the grid and the day view, at 100% and 200% zoom and in a 640 pt
+    /// window, the help button sits in the panel's toolbar above the table, never over it, and
+    /// its legend opens anchored to it (under it, or over it on a short window), inside the
+    /// window.
+    #[test]
+    fn help_button_sits_in_the_toolbar_and_its_legend_fits() {
+        fn attendance(d: &std::path::Path) -> State {
+            attendance_state(d, "2026-11-11")
+        }
+        type Screen = (
+            &'static str,
+            fn(&std::path::Path) -> State,
+            &'static str,
+            &'static str,
+        );
+        let screens: [Screen; 2] = [
+            ("monthly", monthly_state, "monthly-panel", "monthly-table"),
+            (
+                "attendance",
+                attendance,
+                "attendance-panel",
+                "attendance-table",
+            ),
+        ];
+        for (what, make, panel, table) in screens {
+            for (zoom, size) in [(100, ui::WINDOW), (200, ui::WINDOW), (100, (640.0, 800.0))] {
+                let how = format!("{what} at {zoom}% in {size:?}");
+                let tmp = tempfile::tempdir().unwrap();
+                let mut s = make(tmp.path());
+                s.settings.zoom = zoom;
+                let mut rt = runtime_at(s, size);
+                press(&mut rt, "i");
+                rt.settle_all();
+                rt.frame(1.0);
+                let els = rt.elements();
+                let get = |key: &str| {
+                    els.iter()
+                        .find(|e| e.key.as_deref() == Some(key))
+                        .unwrap_or_else(|| panic!("{how}: no {key}"))
+                };
+                let window = els.iter().map(|e| e.rect).fold([0.0f32; 2], |w, r| {
+                    if r[0] == 0.0 && r[1] == 0.0 {
+                        [w[0].max(r[2]), w[1].max(r[3])]
+                    } else {
+                        w
+                    }
+                });
+                let help = get("legend-button");
+                assert!(
+                    help.path.contains(&format!("/{panel}/")),
+                    "{how}: {}",
+                    help.path
+                );
+                let t = get(table).rect;
+                let b = help.rect;
+                assert!(
+                    b[1] + b[3] <= t[1] + 0.5,
+                    "{how}: the button {b:?} is over the table {t:?}"
+                );
+                let c = get("legend-content").rect;
+                assert!(
+                    c[0] >= -0.5
+                        && c[1] >= -0.5
+                        && c[0] + c[2] <= window[0] + 0.5
+                        && c[1] + c[3] <= window[1] + 0.5,
+                    "{how}: the legend {c:?} leaves the window {window:?}"
+                );
+                // Under the button, or over it when the window has no room below.
+                assert!(
+                    c[1] >= b[1] + b[3] - 0.5 || c[1] + c[3] <= b[1] + 0.5,
+                    "{how}: the legend {c:?} covers its button {b:?}"
+                );
+                assert!(
+                    (c[0] + c[2] - (b[0] + b[2])).abs() < 1.0 || c[0] + c[2] >= window[0] - 16.0,
+                    "{how}: the legend lines up with its button's right edge"
+                );
+            }
+        }
     }
 
     /// #80: the legend's chips are the grid's chips: the same widget, the same colours.

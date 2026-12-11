@@ -56,16 +56,19 @@ kit-root/root/shell/page/page-body/attendance-scroll/attendance/attendance-panel
 kit-root/root/shell/page/page-body/attendance-scroll/attendance/attendance-panel/panel-head role=group key=Some("panel-head") text=None rect=[280.0, 132.0, 952.0, 28.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
 kit-root/root/shell/page/page-body/attendance-scroll/attendance/attendance-panel/panel-head/panel-title role=heading key=Some("panel-title") text=Some("Wednesday, 11 November 2026 · 19 marked") rect=[280.0, 136.0, 269.54688, 20.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
 kit-root/root/shell/page/page-body/attendance-scroll/attendance/attendance-panel/panel-head/panel-count role=text key=Some("panel-count") text=Some("19") rect=[557.5469, 136.0, 13.359375, 20.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/root/shell/page/page-body/attendance-scroll/attendance/attendance-panel/panel-head/#2 role=group key=None text=None rect=[578.90625, 146.0, 229.54688, 0.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/root/shell/page/page-body/attendance-scroll/attendance/attendance-panel/panel-head/panel-tools role=group key=Some("panel-tools") text=None rect=[816.4531, 132.0, 415.54688, 28.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/root/shell/page/page-body/attendance-scroll/attendance/attendance-panel/panel-head/panel-tools/attendance-search role=textbox key=Some("attendance-search") text=None rect=[816.4531, 132.0, 300.0, 28.0] fill=Color { r: 0.009134057, g: 0.009134057, b: 0.018500218, a: 1.0 }
-kit-root/root/shell/page/page-body/attendance-scroll/attendance/attendance-panel/panel-head/panel-tools/attendance-search/value role=group key=Some("value") text=None rect=[816.4531, 132.0, 292.0, 28.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/root/shell/page/page-body/attendance-scroll/attendance/attendance-panel/panel-head/panel-tools/attendance-search/value/leading role=group key=Some("leading") text=None rect=[816.4531, 138.0, 24.0, 16.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/root/shell/page/page-body/attendance-scroll/attendance/attendance-panel/panel-head/panel-tools/attendance-search/value/leading/#0 role=icon key=None text=None rect=[824.4531, 138.0, 16.0, 16.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/root/shell/page/page-body/attendance-scroll/attendance/attendance-panel/panel-head/panel-tools/attendance-search/value/input role=textbox key=Some("input") text=Some("") rect=[846.4531, 138.0, 262.0, 16.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/root/shell/page/page-body/attendance-scroll/attendance/attendance-panel/panel-head/panel-tools/attendance-agency-filter-trigger role=combobox key=Some("attendance-agency-filter-trigger") text=None rect=[1124.4531, 134.0, 107.546875, 24.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/root/shell/page/page-body/attendance-scroll/attendance/attendance-panel/panel-head/panel-tools/attendance-agency-filter-trigger/value role=text key=Some("value") text=Some("All agencies") rect=[1132.4531, 138.0, 75.546875, 16.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/root/shell/page/page-body/attendance-scroll/attendance/attendance-panel/panel-head/panel-tools/attendance-agency-filter-trigger/chevron role=icon key=Some("chevron") text=None rect=[1212.0, 138.0, 16.0, 16.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/root/shell/page/page-body/attendance-scroll/attendance/attendance-panel/panel-head/#2 role=group key=None text=None rect=[578.90625, 146.0, 197.54688, 0.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/root/shell/page/page-body/attendance-scroll/attendance/attendance-panel/panel-head/panel-tools role=group key=Some("panel-tools") text=None rect=[784.4531, 132.0, 447.54688, 28.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/root/shell/page/page-body/attendance-scroll/attendance/attendance-panel/panel-head/panel-tools/attendance-search role=textbox key=Some("attendance-search") text=None rect=[784.4531, 132.0, 300.0, 28.0] fill=Color { r: 0.009134057, g: 0.009134057, b: 0.018500218, a: 1.0 }
+kit-root/root/shell/page/page-body/attendance-scroll/attendance/attendance-panel/panel-head/panel-tools/attendance-search/value role=group key=Some("value") text=None rect=[784.4531, 132.0, 292.0, 28.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/root/shell/page/page-body/attendance-scroll/attendance/attendance-panel/panel-head/panel-tools/attendance-search/value/leading role=group key=Some("leading") text=None rect=[784.4531, 138.0, 24.0, 16.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/root/shell/page/page-body/attendance-scroll/attendance/attendance-panel/panel-head/panel-tools/attendance-search/value/leading/#0 role=icon key=None text=None rect=[792.4531, 138.0, 16.0, 16.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/root/shell/page/page-body/attendance-scroll/attendance/attendance-panel/panel-head/panel-tools/attendance-search/value/input role=textbox key=Some("input") text=Some("") rect=[814.4531, 138.0, 262.0, 16.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/root/shell/page/page-body/attendance-scroll/attendance/attendance-panel/panel-head/panel-tools/attendance-agency-filter-trigger role=combobox key=Some("attendance-agency-filter-trigger") text=None rect=[1092.4531, 134.0, 107.546875, 24.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/root/shell/page/page-body/attendance-scroll/attendance/attendance-panel/panel-head/panel-tools/attendance-agency-filter-trigger/value role=text key=Some("value") text=Some("All agencies") rect=[1100.4531, 138.0, 75.546875, 16.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/root/shell/page/page-body/attendance-scroll/attendance/attendance-panel/panel-head/panel-tools/attendance-agency-filter-trigger/chevron role=icon key=Some("chevron") text=None rect=[1180.0, 138.0, 16.0, 16.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/root/shell/page/page-body/attendance-scroll/attendance/attendance-panel/panel-head/panel-tools/legend-trigger role=group key=Some("legend-trigger") text=None rect=[1208.0, 134.0, 24.0, 24.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/root/shell/page/page-body/attendance-scroll/attendance/attendance-panel/panel-head/panel-tools/legend-trigger/legend-button role=button key=Some("legend-button") text=None rect=[1208.0, 134.0, 24.0, 24.0] fill=Color { r: 0.012983031, g: 0.012983031, b: 0.027320892, a: 1.0 }
+kit-root/root/shell/page/page-body/attendance-scroll/attendance/attendance-panel/panel-head/panel-tools/legend-trigger/legend-button/label role=text key=Some("label") text=Some("?") rect=[1216.5781, 136.0, 6.859375, 20.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
 kit-root/root/shell/page/page-body/attendance-scroll/attendance/attendance-panel/attendance-table role=group key=Some("attendance-table") text=None rect=[280.0, 172.0, 952.0, 580.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
 kit-root/root/shell/page/page-body/attendance-scroll/attendance/attendance-panel/attendance-table/table role=grid key=Some("table") text=None rect=[282.0, 174.0, 948.0, 576.0] fill=Color { r: 0.009134057, g: 0.009134057, b: 0.018500218, a: 1.0 }
 kit-root/root/shell/page/page-body/attendance-scroll/attendance/attendance-panel/attendance-table/table/viewport role=group key=Some("viewport") text=None rect=[282.0, 174.0, 948.0, 576.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
@@ -497,80 +500,76 @@ kit-root/root/shell/page/page-body/attendance-scroll/attendance/attendance-panel
 kit-root/root/shell/page/page-body/attendance-scroll/attendance/attendance-panel/attendance-table/table/viewport/content/rows/att-9/actions/buttons/delete role=button key=Some("delete") text=None rect=[1156.125, 786.0, 63.875, 24.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
 kit-root/root/shell/page/page-body/attendance-scroll/attendance/attendance-panel/attendance-table/table/viewport/content/rows/att-9/actions/buttons/delete/label role=text key=Some("label") text=Some("Delete") rect=[1168.125, 788.0, 39.875, 20.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
 kit-root/root/shell/page/page-body/attendance-scroll/attendance/attendance-panel/attendance-table/header-rule role=group key=Some("header-rule") text=None rect=[280.0, 203.0, 952.0, 3.0] fill=Color { r: 0.2917707, g: 0.31854683, b: 0.44520125, a: 1.0 }
-kit-root/legend-fab role=group key=Some("legend-fab") text=None rect=[1224.0, 744.0, 32.0, 32.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/legend-fab/legend-trigger role=group key=Some("legend-trigger") text=None rect=[1224.0, 744.0, 32.0, 32.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/legend-fab/legend-trigger/legend-button role=button key=Some("legend-button") text=None rect=[1224.0, 744.0, 32.0, 32.0] fill=Color { r: 0.012983031, g: 0.012983031, b: 0.027320892, a: 1.0 }
-kit-root/legend-fab/legend-trigger/legend-button/label role=text key=Some("label") text=Some("?") rect=[1236.5781, 750.0, 6.859375, 20.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
 kit-root/legend-scrim role=none key=Some("legend-scrim") text=None rect=[0.0, 0.0, 1280.0, 800.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/legend-content role=dialog key=Some("legend-content") text=None rect=[1019.78125, 290.0, 236.21875, 450.0] fill=Color { r: 0.012983031, g: 0.012983031, b: 0.027320892, a: 1.0 }
-kit-root/legend-content/header role=group key=Some("header") text=None rect=[1019.78125, 290.0, 236.21875, 36.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/legend-content/header/title role=text key=Some("title") text=Some("What the codes mean") rect=[1031.7813, 303.5, 145.92188, 21.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/legend-content/header/close role=button key=Some("close") text=None rect=[1220.0, 302.0, 24.0, 24.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/legend-content/header/close/icon role=icon key=Some("icon") text=None rect=[1224.0, 306.0, 16.0, 16.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/legend-content/body role=group key=Some("body") text=None rect=[1019.78125, 326.0, 236.21875, 414.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/legend-content/body/legend-scroll role=group key=Some("legend-scroll") text=None rect=[1031.7813, 338.0, 212.21875, 390.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/legend-content/body/legend-scroll/codes role=group key=Some("codes") text=None rect=[1031.7813, 338.0, 212.21875, 330.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/legend-content/body/legend-scroll/codes/code-0 role=group key=Some("code-0") text=None rect=[1031.7813, 338.0, 212.21875, 22.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/legend-content/body/legend-scroll/codes/code-0/#0 role=group key=None text=None rect=[1031.7813, 338.0, 48.0, 22.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/legend-content/body/legend-scroll/codes/code-0/#0/chip role=group key=Some("chip") text=None rect=[1031.7813, 338.0, 20.984375, 22.0] fill=Color { r: 0.34191445, g: 0.61720663, b: 0.14412849, a: 1.0 }
-kit-root/legend-content/body/legend-scroll/codes/code-0/#0/chip/#0 role=text key=None text=Some("P") rect=[1037.7813, 338.5, 8.984375, 21.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/legend-content/body/legend-scroll/codes/code-0/#1 role=text key=None text=Some("Present") rect=[1087.7813, 339.0, 46.9375, 20.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/legend-content/body/legend-scroll/codes/code-1 role=group key=Some("code-1") text=None rect=[1031.7813, 366.0, 212.21875, 22.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/legend-content/body/legend-scroll/codes/code-1/#0 role=group key=None text=None rect=[1031.7813, 366.0, 48.0, 22.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/legend-content/body/legend-scroll/codes/code-1/#0/chip role=group key=Some("chip") text=None rect=[1031.7813, 366.0, 31.78125, 22.0] fill=Color { r: 0.103765935, g: 0.83443063, b: 0.68546736, a: 1.0 }
-kit-root/legend-content/body/legend-scroll/codes/code-1/#0/chip/#0 role=text key=None text=Some("OS") rect=[1037.7813, 366.5, 19.78125, 21.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/legend-content/body/legend-scroll/codes/code-1/#1 role=text key=None text=Some("On site") rect=[1087.7813, 367.0, 43.0, 20.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/legend-content/body/legend-scroll/codes/code-2 role=group key=Some("code-2") text=None rect=[1031.7813, 394.0, 212.21875, 22.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/legend-content/body/legend-scroll/codes/code-2/#0 role=group key=None text=None rect=[1031.7813, 394.0, 48.0, 22.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/legend-content/body/legend-scroll/codes/code-2/#0/chip role=group key=Some("chip") text=None rect=[1031.7813, 394.0, 22.4375, 22.0] fill=Color { r: 1.0, g: 0.34191445, b: 0.1274377, a: 1.0 }
-kit-root/legend-content/body/legend-scroll/codes/code-2/#0/chip/#0 role=text key=None text=Some("H") rect=[1037.7813, 394.5, 10.4375, 21.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/legend-content/body/legend-scroll/codes/code-2/#1 role=text key=None text=Some("Half day") rect=[1087.7813, 395.0, 50.953125, 20.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/legend-content/body/legend-scroll/codes/code-3 role=group key=Some("code-3") text=None rect=[1031.7813, 422.0, 212.21875, 22.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/legend-content/body/legend-scroll/codes/code-3/#0 role=group key=None text=None rect=[1031.7813, 422.0, 48.0, 22.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/legend-content/body/legend-scroll/codes/code-3/#0/chip role=group key=Some("chip") text=None rect=[1031.7813, 422.0, 49.4375, 22.0] fill=Color { r: 0.004024717, g: 0.48514998, b: 0.67954254, a: 1.0 }
-kit-root/legend-content/body/legend-scroll/codes/code-3/#0/chip/#0 role=text key=None text=Some("HDPL") rect=[1037.7813, 422.5, 37.4375, 21.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/legend-content/body/legend-scroll/codes/code-3/#1 role=text key=None text=Some("Half day + half paid leave") rect=[1087.7813, 423.0, 156.21875, 20.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/legend-content/body/legend-scroll/codes/code-4 role=group key=Some("code-4") text=None rect=[1031.7813, 450.0, 212.21875, 22.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/legend-content/body/legend-scroll/codes/code-4/#0 role=group key=None text=None rect=[1031.7813, 450.0, 48.0, 22.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/legend-content/body/legend-scroll/codes/code-4/#0/chip role=group key=Some("chip") text=None rect=[1031.7813, 450.0, 53.53125, 22.0] fill=Color { r: 0.41788515, g: 0.27049786, b: 0.79129803, a: 1.0 }
-kit-root/legend-content/body/legend-scroll/codes/code-4/#0/chip/#0 role=text key=None text=Some("HDCO") rect=[1037.7813, 450.5, 41.53125, 21.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/legend-content/body/legend-scroll/codes/code-4/#1 role=text key=None text=Some("Half day + half comp off") rect=[1087.7813, 451.0, 148.60938, 20.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/legend-content/body/legend-scroll/codes/code-5 role=group key=Some("code-5") text=None rect=[1031.7813, 478.0, 212.21875, 22.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/legend-content/body/legend-scroll/codes/code-5/#0 role=group key=None text=None rect=[1031.7813, 478.0, 48.0, 22.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/legend-content/body/legend-scroll/codes/code-5/#0/chip role=group key=Some("chip") text=None rect=[1031.7813, 478.0, 28.90625, 22.0] fill=Color { r: 0.19461781, g: 0.36130688, b: 0.9301109, a: 1.0 }
-kit-root/legend-content/body/legend-scroll/codes/code-5/#0/chip/#0 role=text key=None text=Some("PL") rect=[1037.7813, 478.5, 16.90625, 21.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/legend-content/body/legend-scroll/codes/code-5/#1 role=text key=None text=Some("Paid leave") rect=[1087.7813, 479.0, 62.96875, 20.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/legend-content/body/legend-scroll/codes/code-6 role=group key=Some("code-6") text=None rect=[1031.7813, 506.0, 212.21875, 22.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/legend-content/body/legend-scroll/codes/code-6/#0 role=group key=None text=None rect=[1031.7813, 506.0, 48.0, 22.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/legend-content/body/legend-scroll/codes/code-6/#0/chip role=group key=Some("chip") text=None rect=[1031.7813, 506.0, 33.0, 22.0] fill=Color { r: 0.49693304, g: 0.32314324, b: 0.9301109, a: 1.0 }
-kit-root/legend-content/body/legend-scroll/codes/code-6/#0/chip/#0 role=text key=None text=Some("CO") rect=[1037.7813, 506.5, 21.0, 21.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/legend-content/body/legend-scroll/codes/code-6/#1 role=text key=None text=Some("Comp off") rect=[1087.7813, 507.0, 57.21875, 20.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/legend-content/body/legend-scroll/codes/code-7 role=group key=Some("code-7") text=None rect=[1031.7813, 534.0, 212.21875, 22.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/legend-content/body/legend-scroll/codes/code-7/#0 role=group key=None text=None rect=[1031.7813, 534.0, 48.0, 22.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/legend-content/body/legend-scroll/codes/code-7/#0/chip role=group key=Some("chip") text=None rect=[1031.7813, 534.0, 36.65625, 22.0] fill=Color { r: 0.2917707, g: 0.31854683, b: 0.44520125, a: 1.0 }
-kit-root/legend-content/body/legend-scroll/codes/code-7/#0/chip/#0 role=text key=None text=Some("WO") rect=[1037.7813, 534.5, 24.65625, 21.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/legend-content/body/legend-scroll/codes/code-7/#1 role=text key=None text=Some("Weekly off") rect=[1087.7813, 535.0, 65.53125, 20.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/legend-content/body/legend-scroll/codes/code-8 role=group key=Some("code-8") text=None rect=[1031.7813, 562.0, 212.21875, 22.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/legend-content/body/legend-scroll/codes/code-8/#0 role=group key=None text=None rect=[1031.7813, 562.0, 48.0, 22.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/legend-content/body/legend-scroll/codes/code-8/#0/chip role=group key=Some("chip") text=None rect=[1031.7813, 562.0, 33.15625, 22.0] fill=Color { r: 1.0, g: 0.3905688, b: 0.9807917, a: 1.0 }
-kit-root/legend-content/body/legend-scroll/codes/code-8/#0/chip/#0 role=text key=None text=Some("HO") rect=[1037.7813, 562.5, 21.15625, 21.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/legend-content/body/legend-scroll/codes/code-8/#1 role=text key=None text=Some("Holiday") rect=[1087.7813, 563.0, 46.140625, 20.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/legend-content/body/legend-scroll/codes/code-9 role=group key=Some("code-9") text=None rect=[1031.7813, 590.0, 212.21875, 22.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/legend-content/body/legend-scroll/codes/code-9/#0 role=group key=None text=None rect=[1031.7813, 590.0, 48.0, 22.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/legend-content/body/legend-scroll/codes/code-9/#0/chip role=group key=Some("chip") text=None rect=[1031.7813, 590.0, 21.9375, 22.0] fill=Color { r: 0.9301109, g: 0.18116423, b: 0.27049786, a: 1.0 }
-kit-root/legend-content/body/legend-scroll/codes/code-9/#0/chip/#0 role=text key=None text=Some("A") rect=[1037.7813, 590.5, 9.9375, 21.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/legend-content/body/legend-scroll/codes/code-9/#1 role=text key=None text=Some("Absent") rect=[1087.7813, 591.0, 43.3125, 20.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/legend-content/body/legend-scroll/codes/code-10 role=group key=Some("code-10") text=None rect=[1031.7813, 618.0, 212.21875, 22.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/legend-content/body/legend-scroll/codes/code-10/#0 role=group key=None text=None rect=[1031.7813, 618.0, 48.0, 22.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/legend-content/body/legend-scroll/codes/code-10/#0/chip role=group key=Some("chip") text=None rect=[1031.7813, 618.0, 19.0, 22.0] fill=Color { r: 0.74540436, g: 0.42869055, b: 0.13843162, a: 1.0 }
-kit-root/legend-content/body/legend-scroll/codes/code-10/#0/chip/#0 role=text key=None text=Some("–") rect=[1037.7813, 618.5, 7.0, 21.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/legend-content/body/legend-scroll/codes/code-10/#1 role=text key=None text=Some("Not marked") rect=[1087.7813, 619.0, 71.671875, 20.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/legend-content/body/legend-scroll/codes/code-11 role=group key=Some("code-11") text=None rect=[1031.7813, 646.0, 212.21875, 22.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/legend-content/body/legend-scroll/codes/code-11/#0 role=group key=None text=None rect=[1031.7813, 646.0, 48.0, 22.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/legend-content/body/legend-scroll/codes/code-11/#0/chip role=group key=Some("chip") text=None rect=[1031.7813, 646.0, 28.90625, 22.0] fill=Color { r: 0.9301109, g: 0.18116423, b: 0.27049786, a: 1.0 }
-kit-root/legend-content/body/legend-scroll/codes/code-11/#0/chip/#0 role=text key=None text=Some("PL") rect=[1037.7813, 646.5, 16.90625, 21.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/legend-content/body/legend-scroll/codes/code-11/#1 role=text key=None text=Some("Leave past the balance") rect=[1087.7813, 647.0, 142.3125, 20.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/legend-content/body/legend-scroll/rules role=group key=Some("rules") text=None rect=[1031.7813, 676.0, 212.21875, 52.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/legend-content/body/legend-scroll/rules/#0 role=text key=None text=Some("Red leave is loss of pay") rect=[1031.7813, 676.0, 212.21875, 16.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/legend-content/body/legend-scroll/rules/#1 role=text key=None text=Some("– not marked counts as absent") rect=[1031.7813, 694.0, 212.21875, 16.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/legend-content/body/legend-scroll/rules/#2 role=text key=None text=Some("Payable = Total − Absent") rect=[1031.7813, 712.0, 212.21875, 16.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/legend-content role=dialog key=Some("legend-content") text=None rect=[995.78125, 162.0, 236.21875, 450.0] fill=Color { r: 0.012983031, g: 0.012983031, b: 0.027320892, a: 1.0 }
+kit-root/legend-content/header role=group key=Some("header") text=None rect=[995.78125, 162.0, 236.21875, 36.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/legend-content/header/title role=text key=Some("title") text=Some("What the codes mean") rect=[1007.78125, 175.5, 145.92188, 21.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/legend-content/header/close role=button key=Some("close") text=None rect=[1196.0, 174.0, 24.0, 24.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/legend-content/header/close/icon role=icon key=Some("icon") text=None rect=[1200.0, 178.0, 16.0, 16.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/legend-content/body role=group key=Some("body") text=None rect=[995.78125, 198.0, 236.21875, 414.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/legend-content/body/legend-scroll role=group key=Some("legend-scroll") text=None rect=[1007.78125, 210.0, 212.21875, 390.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/legend-content/body/legend-scroll/codes role=group key=Some("codes") text=None rect=[1007.78125, 210.0, 212.21875, 330.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/legend-content/body/legend-scroll/codes/code-0 role=group key=Some("code-0") text=None rect=[1007.78125, 210.0, 212.21875, 22.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/legend-content/body/legend-scroll/codes/code-0/#0 role=group key=None text=None rect=[1007.78125, 210.0, 48.0, 22.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/legend-content/body/legend-scroll/codes/code-0/#0/chip role=group key=Some("chip") text=None rect=[1007.78125, 210.0, 20.984375, 22.0] fill=Color { r: 0.34191445, g: 0.61720663, b: 0.14412849, a: 1.0 }
+kit-root/legend-content/body/legend-scroll/codes/code-0/#0/chip/#0 role=text key=None text=Some("P") rect=[1013.78125, 210.5, 8.984375, 21.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/legend-content/body/legend-scroll/codes/code-0/#1 role=text key=None text=Some("Present") rect=[1063.7813, 211.0, 46.9375, 20.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/legend-content/body/legend-scroll/codes/code-1 role=group key=Some("code-1") text=None rect=[1007.78125, 238.0, 212.21875, 22.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/legend-content/body/legend-scroll/codes/code-1/#0 role=group key=None text=None rect=[1007.78125, 238.0, 48.0, 22.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/legend-content/body/legend-scroll/codes/code-1/#0/chip role=group key=Some("chip") text=None rect=[1007.78125, 238.0, 31.78125, 22.0] fill=Color { r: 0.103765935, g: 0.83443063, b: 0.68546736, a: 1.0 }
+kit-root/legend-content/body/legend-scroll/codes/code-1/#0/chip/#0 role=text key=None text=Some("OS") rect=[1013.78125, 238.5, 19.78125, 21.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/legend-content/body/legend-scroll/codes/code-1/#1 role=text key=None text=Some("On site") rect=[1063.7813, 239.0, 43.0, 20.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/legend-content/body/legend-scroll/codes/code-2 role=group key=Some("code-2") text=None rect=[1007.78125, 266.0, 212.21875, 22.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/legend-content/body/legend-scroll/codes/code-2/#0 role=group key=None text=None rect=[1007.78125, 266.0, 48.0, 22.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/legend-content/body/legend-scroll/codes/code-2/#0/chip role=group key=Some("chip") text=None rect=[1007.78125, 266.0, 22.4375, 22.0] fill=Color { r: 1.0, g: 0.34191445, b: 0.1274377, a: 1.0 }
+kit-root/legend-content/body/legend-scroll/codes/code-2/#0/chip/#0 role=text key=None text=Some("H") rect=[1013.78125, 266.5, 10.4375, 21.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/legend-content/body/legend-scroll/codes/code-2/#1 role=text key=None text=Some("Half day") rect=[1063.7813, 267.0, 50.953125, 20.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/legend-content/body/legend-scroll/codes/code-3 role=group key=Some("code-3") text=None rect=[1007.78125, 294.0, 212.21875, 22.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/legend-content/body/legend-scroll/codes/code-3/#0 role=group key=None text=None rect=[1007.78125, 294.0, 48.0, 22.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/legend-content/body/legend-scroll/codes/code-3/#0/chip role=group key=Some("chip") text=None rect=[1007.78125, 294.0, 49.4375, 22.0] fill=Color { r: 0.004024717, g: 0.48514998, b: 0.67954254, a: 1.0 }
+kit-root/legend-content/body/legend-scroll/codes/code-3/#0/chip/#0 role=text key=None text=Some("HDPL") rect=[1013.78125, 294.5, 37.4375, 21.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/legend-content/body/legend-scroll/codes/code-3/#1 role=text key=None text=Some("Half day + half paid leave") rect=[1063.7813, 295.0, 156.21875, 20.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/legend-content/body/legend-scroll/codes/code-4 role=group key=Some("code-4") text=None rect=[1007.78125, 322.0, 212.21875, 22.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/legend-content/body/legend-scroll/codes/code-4/#0 role=group key=None text=None rect=[1007.78125, 322.0, 48.0, 22.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/legend-content/body/legend-scroll/codes/code-4/#0/chip role=group key=Some("chip") text=None rect=[1007.78125, 322.0, 53.53125, 22.0] fill=Color { r: 0.41788515, g: 0.27049786, b: 0.79129803, a: 1.0 }
+kit-root/legend-content/body/legend-scroll/codes/code-4/#0/chip/#0 role=text key=None text=Some("HDCO") rect=[1013.78125, 322.5, 41.53125, 21.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/legend-content/body/legend-scroll/codes/code-4/#1 role=text key=None text=Some("Half day + half comp off") rect=[1063.7813, 323.0, 148.60938, 20.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/legend-content/body/legend-scroll/codes/code-5 role=group key=Some("code-5") text=None rect=[1007.78125, 350.0, 212.21875, 22.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/legend-content/body/legend-scroll/codes/code-5/#0 role=group key=None text=None rect=[1007.78125, 350.0, 48.0, 22.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/legend-content/body/legend-scroll/codes/code-5/#0/chip role=group key=Some("chip") text=None rect=[1007.78125, 350.0, 28.90625, 22.0] fill=Color { r: 0.19461781, g: 0.36130688, b: 0.9301109, a: 1.0 }
+kit-root/legend-content/body/legend-scroll/codes/code-5/#0/chip/#0 role=text key=None text=Some("PL") rect=[1013.78125, 350.5, 16.90625, 21.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/legend-content/body/legend-scroll/codes/code-5/#1 role=text key=None text=Some("Paid leave") rect=[1063.7813, 351.0, 62.96875, 20.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/legend-content/body/legend-scroll/codes/code-6 role=group key=Some("code-6") text=None rect=[1007.78125, 378.0, 212.21875, 22.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/legend-content/body/legend-scroll/codes/code-6/#0 role=group key=None text=None rect=[1007.78125, 378.0, 48.0, 22.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/legend-content/body/legend-scroll/codes/code-6/#0/chip role=group key=Some("chip") text=None rect=[1007.78125, 378.0, 33.0, 22.0] fill=Color { r: 0.49693304, g: 0.32314324, b: 0.9301109, a: 1.0 }
+kit-root/legend-content/body/legend-scroll/codes/code-6/#0/chip/#0 role=text key=None text=Some("CO") rect=[1013.78125, 378.5, 21.0, 21.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/legend-content/body/legend-scroll/codes/code-6/#1 role=text key=None text=Some("Comp off") rect=[1063.7813, 379.0, 57.21875, 20.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/legend-content/body/legend-scroll/codes/code-7 role=group key=Some("code-7") text=None rect=[1007.78125, 406.0, 212.21875, 22.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/legend-content/body/legend-scroll/codes/code-7/#0 role=group key=None text=None rect=[1007.78125, 406.0, 48.0, 22.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/legend-content/body/legend-scroll/codes/code-7/#0/chip role=group key=Some("chip") text=None rect=[1007.78125, 406.0, 36.65625, 22.0] fill=Color { r: 0.2917707, g: 0.31854683, b: 0.44520125, a: 1.0 }
+kit-root/legend-content/body/legend-scroll/codes/code-7/#0/chip/#0 role=text key=None text=Some("WO") rect=[1013.78125, 406.5, 24.65625, 21.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/legend-content/body/legend-scroll/codes/code-7/#1 role=text key=None text=Some("Weekly off") rect=[1063.7813, 407.0, 65.53125, 20.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/legend-content/body/legend-scroll/codes/code-8 role=group key=Some("code-8") text=None rect=[1007.78125, 434.0, 212.21875, 22.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/legend-content/body/legend-scroll/codes/code-8/#0 role=group key=None text=None rect=[1007.78125, 434.0, 48.0, 22.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/legend-content/body/legend-scroll/codes/code-8/#0/chip role=group key=Some("chip") text=None rect=[1007.78125, 434.0, 33.15625, 22.0] fill=Color { r: 1.0, g: 0.3905688, b: 0.9807917, a: 1.0 }
+kit-root/legend-content/body/legend-scroll/codes/code-8/#0/chip/#0 role=text key=None text=Some("HO") rect=[1013.78125, 434.5, 21.15625, 21.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/legend-content/body/legend-scroll/codes/code-8/#1 role=text key=None text=Some("Holiday") rect=[1063.7813, 435.0, 46.140625, 20.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/legend-content/body/legend-scroll/codes/code-9 role=group key=Some("code-9") text=None rect=[1007.78125, 462.0, 212.21875, 22.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/legend-content/body/legend-scroll/codes/code-9/#0 role=group key=None text=None rect=[1007.78125, 462.0, 48.0, 22.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/legend-content/body/legend-scroll/codes/code-9/#0/chip role=group key=Some("chip") text=None rect=[1007.78125, 462.0, 21.9375, 22.0] fill=Color { r: 0.9301109, g: 0.18116423, b: 0.27049786, a: 1.0 }
+kit-root/legend-content/body/legend-scroll/codes/code-9/#0/chip/#0 role=text key=None text=Some("A") rect=[1013.78125, 462.5, 9.9375, 21.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/legend-content/body/legend-scroll/codes/code-9/#1 role=text key=None text=Some("Absent") rect=[1063.7813, 463.0, 43.3125, 20.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/legend-content/body/legend-scroll/codes/code-10 role=group key=Some("code-10") text=None rect=[1007.78125, 490.0, 212.21875, 22.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/legend-content/body/legend-scroll/codes/code-10/#0 role=group key=None text=None rect=[1007.78125, 490.0, 48.0, 22.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/legend-content/body/legend-scroll/codes/code-10/#0/chip role=group key=Some("chip") text=None rect=[1007.78125, 490.0, 19.0, 22.0] fill=Color { r: 0.74540436, g: 0.42869055, b: 0.13843162, a: 1.0 }
+kit-root/legend-content/body/legend-scroll/codes/code-10/#0/chip/#0 role=text key=None text=Some("–") rect=[1013.78125, 490.5, 7.0, 21.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/legend-content/body/legend-scroll/codes/code-10/#1 role=text key=None text=Some("Not marked") rect=[1063.7813, 491.0, 71.671875, 20.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/legend-content/body/legend-scroll/codes/code-11 role=group key=Some("code-11") text=None rect=[1007.78125, 518.0, 212.21875, 22.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/legend-content/body/legend-scroll/codes/code-11/#0 role=group key=None text=None rect=[1007.78125, 518.0, 48.0, 22.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/legend-content/body/legend-scroll/codes/code-11/#0/chip role=group key=Some("chip") text=None rect=[1007.78125, 518.0, 28.90625, 22.0] fill=Color { r: 0.9301109, g: 0.18116423, b: 0.27049786, a: 1.0 }
+kit-root/legend-content/body/legend-scroll/codes/code-11/#0/chip/#0 role=text key=None text=Some("PL") rect=[1013.78125, 518.5, 16.90625, 21.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/legend-content/body/legend-scroll/codes/code-11/#1 role=text key=None text=Some("Leave past the balance") rect=[1063.7813, 519.0, 142.3125, 20.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/legend-content/body/legend-scroll/rules role=group key=Some("rules") text=None rect=[1007.78125, 548.0, 212.21875, 52.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/legend-content/body/legend-scroll/rules/#0 role=text key=None text=Some("Red leave is loss of pay") rect=[1007.78125, 548.0, 212.21875, 16.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/legend-content/body/legend-scroll/rules/#1 role=text key=None text=Some("– not marked counts as absent") rect=[1007.78125, 566.0, 212.21875, 16.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/legend-content/body/legend-scroll/rules/#2 role=text key=None text=Some("Payable = Total − Absent") rect=[1007.78125, 584.0, 212.21875, 16.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
