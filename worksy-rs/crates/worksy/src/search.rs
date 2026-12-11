@@ -5,9 +5,11 @@ use rune::{Align, El, TextEdit, Tx, col};
 use rune_kit::{Cell, Dialog, Kit, TableState, TextInput};
 use worksy_core::{HitKind, fuzzy_score};
 
-use crate::keymap::{Cmd, Cursor, Overlay};
-use crate::ui::{Section, State, muted};
-use crate::widgets::{DataTable, Toast, row_button_tx};
+use crate::keymap::{Cmd, Cursor, Overlay, SEARCH_HINTS};
+use crate::ui::{Section, State};
+use crate::widgets::{
+    DataTable, Toast, dialog_room, dialog_width, key_hints, row_button_tx, rows_fitting,
+};
 
 /// Where a jump lands: a screen, with the record selected and, for the dashboard's rows, its
 /// form or detail open.
@@ -37,12 +39,25 @@ pub struct Found {
     pub detail: String,
 }
 
-#[derive(Default)]
 pub struct Search {
     pub query: TextEdit,
     pub found: Vec<Found>,
     pub cursor: Cursor,
     pub table: TableState,
+}
+
+impl Default for Search {
+    fn default() -> Search {
+        Search {
+            query: TextEdit::default(),
+            found: Vec::new(),
+            cursor: Cursor::default(),
+            // Its own key: the kit sizes a table's flex columns by the viewport keyed
+            // `{key}/viewport`, and under the default "table" that is the page's table behind
+            // the dialog, which pushed Type and Agency out of view.
+            table: TableState::new().key("search-results"),
+        }
+    }
 }
 
 impl State {
@@ -106,8 +121,21 @@ impl State {
 
     /// The search overlay's keys.
     pub fn search_key(&mut self, cmd: Cmd, tx: &mut Tx) {
+        let page = visible_rows(self);
         let p = &mut self.search;
-        if p.cursor.step(cmd, p.found.len(), 1) {
+        let row = p.cursor.row;
+        let moved = match cmd {
+            Cmd::PageDown => {
+                p.cursor.row = (row + page).min(p.found.len().saturating_sub(1));
+                true
+            }
+            Cmd::PageUp => {
+                p.cursor.row = row.saturating_sub(page);
+                true
+            }
+            _ => p.cursor.step(cmd, p.found.len(), 1),
+        };
+        if moved {
             if let Some(i) = p.cursor.pick(&p.found).map(|_| p.cursor.row) {
                 tx.scroll_into_view_in("search-table", format!("found-{i}"));
             }
@@ -194,6 +222,17 @@ impl State {
     }
 }
 
+const SEARCH_W: f32 = 560.0;
+/// The search dialog's height less its table's: the layer's margins, the dialog's header, the
+/// field, two gaps, the hint row and the bottom padding. `search_hints_fit_on_one_line` checks it.
+const SEARCH_CHROME: f32 = 2.0 * 16.0 + 50.0 + 28.0 + 2.0 * 12.0 + 16.0 + 16.0;
+
+/// The result rows the dialog shows: a full table's, fewer on a short window so the dialog and
+/// its hint row stay in it (#75). PgUp/PgDn move this many.
+pub fn visible_rows(s: &State) -> usize {
+    rows_fitting(s.window.get()[1] - SEARCH_CHROME)
+}
+
 /// The Ctrl+K dialog: the query and its results.
 pub fn overlay(s: &State, k: &Kit, layer: &mut Vec<El>) {
     let table = DataTable::new(
@@ -219,6 +258,7 @@ pub fn overlay(s: &State, k: &Kit, layer: &mut Vec<El>) {
     })
     .selection(s.search.cursor.row, |s, i| s.search.cursor.row = i)
     .empty("Nothing matches. Try fewer letters.")
+    .max_rows(visible_rows(s))
     .build(s, k);
     let body = col()
         .key("search-body")
@@ -239,13 +279,14 @@ pub fn overlay(s: &State, k: &Kit, layer: &mut Vec<El>) {
                 .key("search-query"),
         )
         .child(table)
-        .child(muted(
+        .child(key_hints(
             k,
             "search-keys",
-            "Enter opens the selected result. Ctrl+N / Ctrl+P move; Esc leaves the field, then j / k move.",
+            SEARCH_HINTS,
+            dialog_room(s, SEARCH_W),
         ));
     Dialog::new("search", "Search")
-        .width(crate::widgets::dialog_width(s, 560.0))
+        .width(dialog_width(s, SEARCH_W))
         .fit()
         .open(true)
         .on_close(|s: &mut State| s.overlay = None)

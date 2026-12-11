@@ -1226,6 +1226,10 @@ mod tests {
             "Enter" => KeyEvent::from(Key::Enter),
             "←" => KeyEvent::from(Key::Left),
             "→" => KeyEvent::from(Key::Right),
+            "↑" => KeyEvent::from(Key::Up),
+            "↓" => KeyEvent::from(Key::Down),
+            "PgUp" => KeyEvent::from(Key::PageUp),
+            "PgDn" => KeyEvent::from(Key::PageDown),
             "Space" => KeyEvent {
                 key: Key::Text(" ".into()),
                 mods: Mods::default(),
@@ -3947,6 +3951,138 @@ mod tests {
         assert_snapshot("search", s);
     }
 
+    /// #75: in the search field, ↓ ↓ ↑ moves the selection and Enter opens the second result,
+    /// with no Esc first; PgDn/PgUp move a page and stop at the ends.
+    #[test]
+    fn search_arrows_move_while_typing() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut rt = runtime(dashboard_state(tmp.path()));
+        press(&mut rt, "Ctrl+K");
+        press(&mut rt, "e");
+        let (found, typing) = read(&mut rt, |s| {
+            (s.search.found.clone(), s.search.query.text.clone())
+        });
+        assert_eq!(typing, "e");
+        let page = read(&mut rt, search::visible_rows);
+        assert!(found.len() > page + 1, "{} results", found.len());
+        let row = |rt: &mut Runtime<State>| read(rt, |s| s.search.cursor.row);
+        press(&mut rt, "PgDn");
+        assert_eq!(row(&mut rt), page);
+        press(&mut rt, "PgDn");
+        assert_eq!(row(&mut rt), (2 * page).min(found.len() - 1));
+        press(&mut rt, "PgUp");
+        press(&mut rt, "PgUp");
+        assert_eq!(row(&mut rt), 0);
+        press(&mut rt, "↑");
+        assert_eq!(row(&mut rt), 0, "stops at the top, as the lists do");
+        for k in ["↓", "↓", "↑"] {
+            press(&mut rt, k);
+        }
+        assert_eq!(row(&mut rt), 1);
+        assert_eq!(
+            read(&mut rt, |s| s.search.query.text.clone()),
+            "e",
+            "the arrows typed nothing"
+        );
+        press(&mut rt, "Enter");
+        rt.update(|s, _| {
+            assert_eq!(s.overlay, None);
+            match found[1].jump {
+                search::Jump::Screen(x) => assert_eq!(s.route, Route::Shell(x)),
+                search::Jump::Employee(id) => assert_eq!(
+                    s.employees
+                        .cursor
+                        .pick(&s.employees.list)
+                        .unwrap()
+                        .employee
+                        .id,
+                    id
+                ),
+                search::Jump::Agency(id) => {
+                    assert_eq!(s.agencies.cursor.pick(&s.agencies.agencies).unwrap().id, id)
+                }
+                other => panic!("search never finds {other:?}"),
+            }
+        });
+    }
+
+    /// #75: outside the search, ↑/↓ in a text field are the field's: the list doesn't move.
+    #[test]
+    fn arrows_stay_with_other_text_fields() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut rt = runtime(agencies_state(tmp.path()));
+        press(&mut rt, "/");
+        for k in ["↓", "↓", "PgDn", "↑"] {
+            press(&mut rt, k);
+        }
+        rt.update(|s, _| {
+            assert_eq!(s.agencies.cursor.row, 0);
+            assert_eq!(s.agencies.query.text, "");
+        });
+    }
+
+    /// #75: the search's hint row is one line inside the dialog's padding at 100%, 200% and
+    /// 300%, in a 1280 and a 640 point wide window, dropping hints rather than wrapping.
+    #[test]
+    fn search_hints_fit_on_one_line() {
+        let tmp = tempfile::tempdir().unwrap();
+        for width in [1280.0, 640.0] {
+            for zoom in [100u16, 200, 300] {
+                let dir = tmp.path().join(format!("{width}-{zoom}"));
+                std::fs::create_dir(&dir).unwrap();
+                let mut s = dashboard_state(&dir);
+                s.settings.zoom = zoom;
+                let mut rt = runtime_at(s, (width, 800.0));
+                press(&mut rt, "Ctrl+K");
+                rt.settle_all();
+                let at = |key: &str| rt.presented(key).unwrap().0;
+                let (body, hints) = (at("search-body"), at("search-keys"));
+                let field = at("search-query");
+                let what = format!("{width}pt at {zoom}%");
+                let shown: Vec<_> = rt
+                    .elements()
+                    .iter()
+                    .filter(|e| {
+                        e.path.contains("/search-keys/")
+                            && e.key.as_deref().is_some_and(|k| k.starts_with("hint-"))
+                    })
+                    .map(|e| e.rect)
+                    .collect();
+                assert!(!shown.is_empty(), "{what}: ↑↓ select at least");
+                if (width, zoom) == (1280.0, 100) {
+                    assert_eq!(shown.len(), keymap::SEARCH_HINTS.len(), "every hint fits");
+                }
+                // The field's edges are the body's padding.
+                for r in &shown {
+                    assert!(
+                        r[0] >= field[0] - 0.5 && r[0] + r[2] <= field[0] + field[2] + 0.5,
+                        "{what}: {r:?} outside {field:?}"
+                    );
+                    assert!(
+                        (r[1] - shown[0][1]).abs() < 0.5,
+                        "{what}: {r:?} on another line"
+                    );
+                }
+                assert!(hints[3] <= 16.5, "{what}: {hints:?} is one line");
+                assert!(
+                    hints[1] + hints[3] <= body[1] + body[3] + 0.5,
+                    "{what}: {hints:?} below {body:?}"
+                );
+                // The dialog, hint row included, stays in the window: the table gives up rows.
+                let scale = 100.0 / f32::from(zoom);
+                let dialog = at("search-dialog");
+                assert!(
+                    dialog[1] >= -0.5 && dialog[1] + dialog[3] <= 800.0 * scale + 0.5,
+                    "{what}: {dialog:?} outside the window"
+                );
+                assert!(
+                    hints[1] + hints[3] <= dialog[1] + dialog[3] - 15.5,
+                    "{what}: {hints:?} not inside {dialog:?}'s padding"
+                );
+            }
+        }
+    }
+
     /// The dashboard's counts are the day view's and the flag page's; its keys and Ctrl+K jump
     /// to the screen that deals with a row.
     #[test]
@@ -4131,7 +4267,7 @@ mod tests {
         let out = PathBuf::from(std::env::var_os("SHOTS").expect("SHOTS=<folder>"));
         std::fs::create_dir_all(&out).unwrap();
         type Make = fn(&std::path::Path) -> State;
-        let screens: [(&str, Make); 12] = [
+        let screens: [(&str, Make); 13] = [
             ("login", fresh_state),
             ("dashboard", dashboard_state),
             ("attendance", |d| attendance_state(d, "2026-11-11")),
@@ -4144,6 +4280,13 @@ mod tests {
             ("flags", flags_state),
             ("exports", exports_state),
             ("profile", |d| signed_in(d, Section::Profile)),
+            ("search", |d| {
+                let mut s = dashboard_state(d);
+                s.search.query = TextEdit::new("le");
+                s.update_search();
+                s.overlay = Some(keymap::Overlay::Search);
+                s
+            }),
         ];
         let gpu = Gpu::headless();
         let mut renderer = Renderer::new(&gpu.device, OFFSCREEN_FORMAT);
