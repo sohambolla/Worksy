@@ -433,10 +433,15 @@ impl State {
         self.form_error = None;
         self.nav_open = false;
         self.route = Route::Shell(section);
+        self.dashboard.intro = None;
         if section == Section::Dashboard {
             self.dashboard.focus = dashboard::Focus::default();
             self.dashboard.cursor = keymap::Cursor::default();
+            let first = self.dashboard.data.is_none();
             self.load_dashboard();
+            if first {
+                self.dashboard.intro = Some(dashboard::Intro::default());
+            }
         }
         if section == Section::Calendar {
             self.close_holiday_form();
@@ -548,13 +553,14 @@ impl State {
     }
 }
 
-/// Frame hook: takes a finished import, times out the toast and a half-typed key sequence.
+/// Frame hook: takes a finished import, moves the dashboard's count-up on, times out the toast
+/// and a half-typed key sequence.
 pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
-    let imported = s.poll_import() | keymap::poll(s, now);
+    let changed = s.poll_import() | keymap::poll(s, now) | s.poll_dashboard(now, tx);
     if matches!(s.import, Some(Import::Running(_))) {
         tx.wake_after(Duration::from_millis(100));
     }
-    widgets::poll_toast(&mut s.toast, now, tx) || imported
+    widgets::poll_toast(&mut s.toast, now, tx) || changed
 }
 
 /// The window's size when it opens, in points.

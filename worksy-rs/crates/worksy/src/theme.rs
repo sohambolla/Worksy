@@ -548,6 +548,13 @@ pub mod motion {
     pub const MAX: f64 = 0.2;
     /// Layout and colour changes.
     pub const MOVE: Spring = Spring::new(0.12, 0.0);
+    /// The dashboard's KPI count-up and attendance bar fill on its first load, in seconds.
+    pub const COUNT: f64 = 0.18;
+
+    /// How much of a count-up `t` of the way through (0 to 1) shows.
+    pub fn count(t: f32) -> f32 {
+        Easing::EASE_OUT.eval(t.clamp(0.0, 1.0))
+    }
 
     /// How a closing dialog or toast fades.
     pub fn exit() -> Anim {

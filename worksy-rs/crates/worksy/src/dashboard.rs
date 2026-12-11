@@ -10,8 +10,8 @@ use worksy_core::{Dashboard, DayKind};
 
 use crate::keymap::{Cmd, Cursor};
 use crate::search::Jump;
-use crate::theme::{PANEL_RADIUS, Tone, tokens};
-use crate::ui::{Section, State, heading, muted};
+use crate::theme::{PANEL_RADIUS, Tone, motion, tokens};
+use crate::ui::{Route, Section, State, heading, muted};
 use crate::widgets::{DAYS, DataTable, Toast, panel, row_button_tx};
 
 /// The panels j/k/Enter work in, in page order; `f` moves between them.
@@ -25,9 +25,20 @@ pub enum Focus {
 
 const FOCI: [Focus; 3] = [Focus::Unmarked, Focus::Flags, Focus::Low];
 
+/// The first load's KPI count-up and attendance bar fill (#65).
+#[derive(Debug, Default, Clone, Copy)]
+pub struct Intro {
+    /// The frame clock it started at, once a frame has seen it.
+    at: Option<f64>,
+    /// How far through it is, 0 to 1.
+    t: f32,
+}
+
 #[derive(Default)]
 pub struct Page {
     pub data: Option<Dashboard>,
+    /// Running only on the first load, and never under Reduce Motion.
+    pub intro: Option<Intro>,
     pub focus: Focus,
     pub cursor: Cursor,
     pub unmarked: TableState,
@@ -36,6 +47,11 @@ pub struct Page {
 }
 
 impl Page {
+    /// How much of the KPIs and the bar shows: 1 once landed.
+    fn shown(&self) -> f32 {
+        self.intro.map_or(1.0, |i| motion::count(i.t))
+    }
+
     fn len(&self, f: Focus) -> usize {
         self.data.as_ref().map_or(0, |d| match f {
             Focus::Unmarked => d.unmarked.len(),
@@ -69,6 +85,23 @@ impl State {
             Ok(d) => self.dashboard.data = Some(d),
             Err(e) => self.toast = Some(Toast::error(e.to_string())),
         }
+    }
+
+    /// Frame hook: moves the first load's count-up and bar fill on (#65). It lands at once under
+    /// Reduce Motion, from the desktop or Profile's switch, and when the page is left.
+    pub fn poll_dashboard(&mut self, now: f64, tx: &mut Tx) -> bool {
+        let Some(i) = &mut self.dashboard.intro else {
+            return false;
+        };
+        let at = *i.at.get_or_insert(now);
+        i.t = ((now - at) / motion::COUNT) as f32;
+        if i.t >= 1.0 || self.reduced_motion.get() || self.route != Route::Shell(Section::Dashboard)
+        {
+            self.dashboard.intro = None;
+        } else {
+            tx.wake_after(std::time::Duration::from_millis(16));
+        }
+        true
     }
 
     /// The dashboard's keys: move in the focused panel, `f` to the next one, Enter to jump.
@@ -155,14 +188,14 @@ pub fn page(s: &State, k: &Kit) -> El {
     if let Some(d) = &s.dashboard.data {
         page = page
             .child(header(k, d))
-            .child(tiles(k, d))
+            .child(tiles(k, d, s.dashboard.shown()))
             .child(panel(
                 k,
                 "overview-panel",
                 "Today's attendance overview",
                 None,
                 vec![],
-                overview(k, d),
+                overview(k, d, s.dashboard.shown()),
             ))
             .child(cards(k))
             .child(panel(
@@ -289,8 +322,9 @@ fn tile_label(k: &Kit, label: &str) -> El {
         .color(k.c.text_muted)
 }
 
-/// Total employees, active agencies, today's attendance % and open flags.
-fn tiles(k: &Kit, d: &Dashboard) -> El {
+/// Total employees, active agencies, today's attendance % and open flags, `p` of the way up.
+fn tiles(k: &Kit, d: &Dashboard, p: f32) -> El {
+    let count = |n: usize| (n as f32 * p).round().to_string();
     let tile = |key: &str, label: &str, value: String, foot: El, to: Jump| {
         card(
             k,
@@ -304,7 +338,7 @@ fn tiles(k: &Kit, d: &Dashboard) -> El {
         )
     };
     let percent = match d.attendance_percent() {
-        Some(p) => format!("{p:.0}%"),
+        Some(pc) => format!("{:.0}%", pc * f64::from(p)),
         None => "No work today".into(),
     };
     let marked = groups(d);
@@ -328,14 +362,14 @@ fn tiles(k: &Kit, d: &Dashboard) -> El {
         .child(tile(
             "tile-employees",
             "Total employees",
-            d.day.rows.len().to_string(),
+            count(d.day.rows.len()),
             muted(k, "tile-foot", "Active, across every agency"),
             Jump::Screen(Section::Employees),
         ))
         .child(tile(
             "tile-agencies",
             "Active agencies",
-            d.agencies.to_string(),
+            count(d.agencies),
             muted(k, "tile-foot", "With their leave policies"),
             Jump::Screen(Section::Agencies),
         ))
@@ -349,7 +383,7 @@ fn tiles(k: &Kit, d: &Dashboard) -> El {
         .child(tile(
             "tile-flags",
             "Open flags",
-            (d.flags.open + d.flags.under_review).to_string(),
+            count(d.flags.open + d.flags.under_review),
             muted(
                 k,
                 "tile-foot",
@@ -420,10 +454,11 @@ fn legend(k: &Kit, groups: &[Group], all: bool) -> El {
     )
 }
 
-/// A bar split by group, each part as wide as its count.
-fn stacked_bar(k: &Kit, groups: &[Group]) -> El {
+/// A bar split by group, each part as wide as its count, filled `p` of the way.
+fn stacked_bar(k: &Kit, groups: &[Group], p: f32) -> El {
     let t = tokens(k);
-    row()
+    let total: usize = groups.iter().map(|g| g.2).sum();
+    let bar = row()
         .key("status-bar")
         .w_full()
         .h(14.0)
@@ -433,14 +468,19 @@ fn stacked_bar(k: &Kit, groups: &[Group]) -> El {
             el().key(format!("bar-{label}"))
                 .h_full()
                 .min_w(0.0)
-                .grow(n as f32)
+                .grow(n as f32 * p)
                 .fill(t.hue(tone))
-        }))
+        }));
+    if p < 1.0 {
+        bar.child(el().key("bar-rest").h_full().grow(total as f32 * (1.0 - p)))
+    } else {
+        bar
+    }
 }
 
 /// Not a working day; or who is still unmarked with Mark now, over the marked ones'
 /// breakdown; or, with everyone marked, the full breakdown.
-fn overview(k: &Kit, d: &Dashboard) -> El {
+fn overview(k: &Kit, d: &Dashboard, p: f32) -> El {
     let body = col().key("overview").w_full().gap(12.0);
     let note = |t: String| {
         text(t)
@@ -462,7 +502,7 @@ fn overview(k: &Kit, d: &Dashboard) -> El {
     if d.unmarked.is_empty() {
         return body
             .child(note("Everyone is marked for today.".into()))
-            .child(stacked_bar(k, &g))
+            .child(stacked_bar(k, &g, p))
             .child(legend(k, &g, true));
     }
     let n = d.unmarked.len();
@@ -486,7 +526,9 @@ fn overview(k: &Kit, d: &Dashboard) -> El {
             ),
     );
     if g.iter().any(|g| g.2 > 0) {
-        body = body.child(stacked_bar(k, &g)).child(legend(k, &g, false));
+        body = body
+            .child(stacked_bar(k, &g, p))
+            .child(legend(k, &g, false));
     }
     body
 }

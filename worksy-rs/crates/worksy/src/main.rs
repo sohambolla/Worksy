@@ -183,7 +183,9 @@ mod tests {
     }
 
     /// [`assert_snapshot`] of a `size` window. Returns the runtime for more checks.
-    fn assert_snapshot_at(name: &str, state: State, size: (f32, f32)) -> Runtime<State> {
+    fn assert_snapshot_at(name: &str, mut state: State, size: (f32, f32)) -> Runtime<State> {
+        // Lands the dashboard's count-up (#65), which runs on app state, not Rune's clock.
+        state.dashboard.intro = None;
         let mut rt = runtime_at(state, size);
         // Lands the entrances (#65) on the next frame.
         rt.settle_all();
@@ -4728,14 +4730,23 @@ mod tests {
     }
 
     /// The actions the motion tests run (#65): sections, rows, a form, the help, a confirm,
-    /// the search and a toast.
-    const MOTION_KEYS: [&str; 21] = [
+    /// the search, a toast, and back through three sections to the dashboard's first load.
+    const MOTION_KEYS: [&str; 25] = [
         "J", "K", "j", "j", "G", "n", "Esc", "Esc", "e", "Esc", "Esc", "?", "Esc", "d", "d", "Esc",
-        "Ctrl+k", "Esc", "Esc", "Ctrl+=", "Ctrl+0",
+        "Ctrl+k", "Esc", "Esc", "Ctrl+=", "Ctrl+0", "K", "K", "K", "K",
     ];
 
-    /// Every element's place, fill, opacity and scale, and whether it is leaving.
-    type Pose = Vec<(String, [f32; 4], [f32; 4], f32, f32, bool)>;
+    /// The motion tests' start: agencies, on a day with marks to fill the attendance bar, with
+    /// the dashboard not loaded yet.
+    fn motion_state(dir: &std::path::Path) -> State {
+        let mut s = agencies_state(dir);
+        s.db().set_today(Some("2026-12-02".parse().unwrap()));
+        s.dashboard.data = None;
+        s
+    }
+
+    /// Every element's place, fill, opacity and scale, whether it is leaving, and its text.
+    type Pose = Vec<(String, [f32; 4], [f32; 4], f32, f32, bool, Option<String>)>;
 
     fn pose(rt: &Runtime<State>) -> Pose {
         rt.elements()
@@ -4749,6 +4760,7 @@ mod tests {
                     e.opacity,
                     e.scale,
                     e.exiting,
+                    e.text.clone(),
                 )
             })
             .collect()
@@ -4766,6 +4778,7 @@ mod tests {
                 || !near(&x.2, &y.2, 0.01)
                 || !near(&[x.3, x.4], &[y.3, y.4], 0.01)
                 || x.5 != y.5
+                || x.6 != y.6
             {
                 return Err(format!("{x:?}\nthen {y:?}"));
             }
@@ -4773,32 +4786,49 @@ mod tests {
         Ok(())
     }
 
-    /// Reduce Motion (#65): after any action every element is already where it lands, and
-    /// nothing is leaving. The toast closes at once too.
+    /// Reduce Motion (#65), from the desktop or from Profile's switch (#64): after any action
+    /// every element is already where it lands, and nothing is leaving. The dashboard's KPIs
+    /// and attendance bar show in full on its first load, and the toast closes at once.
     #[test]
     fn reduced_motion_runs_no_animation() {
-        let tmp = tempfile::tempdir().unwrap();
-        let mut rt = runtime(agencies_state(tmp.path()));
-        rt.set_system_reduced_motion(true);
-        rt.settle_all();
-        rt.frame(0.0);
-        let still = |rt: &mut Runtime<State>, what: &str| {
-            let a = pose(rt);
-            rt.frame(0.05);
-            if let Err(e) = poses_match(&a, &pose(rt)) {
-                panic!("after {what} something still moves:\n{e}");
+        for desktop in [true, false] {
+            let how = if desktop {
+                "the desktop"
+            } else {
+                "Profile's switch"
+            };
+            let tmp = tempfile::tempdir().unwrap();
+            let mut rt = runtime(motion_state(tmp.path()));
+            if desktop {
+                rt.set_system_reduced_motion(true);
+            } else {
+                rt.update(|s, _| s.set_reduced_motion(true));
             }
-            assert!(a.iter().all(|e| !e.5), "after {what} something is leaving");
-        };
-        for name in MOTION_KEYS {
-            rt.key(key_event(name));
+            rt.settle_all();
             rt.frame(0.0);
-            still(&mut rt, name);
+            let still = |rt: &mut Runtime<State>, what: &str| {
+                let a = pose(rt);
+                rt.frame(0.05);
+                if let Err(e) = poses_match(&a, &pose(rt)) {
+                    panic!("reduced by {how}, after {what} something still moves:\n{e}");
+                }
+                assert!(
+                    a.iter().all(|e| !e.5),
+                    "reduced by {how}, after {what} something is leaving"
+                );
+            };
+            for name in MOTION_KEYS {
+                rt.key(key_event(name));
+                rt.frame(0.0);
+                still(&mut rt, name);
+            }
+            assert_eq!(read(&mut rt, |s| s.route), Route::Shell(Section::Dashboard));
+            assert!(rt.find("status-bar").is_some() && rt.find("bar-rest").is_none());
+            assert!(rt.find("toast").is_some());
+            rt.frame(5.0);
+            still(&mut rt, "the toast's timeout");
+            assert!(rt.find("toast").is_none());
         }
-        assert!(rt.find("toast").is_some());
-        rt.frame(5.0);
-        still(&mut rt, "the toast's timeout");
-        assert!(rt.find("toast").is_none());
     }
 
     /// Without Reduce Motion things move (#65), and 200 ms after any action everything is
@@ -4806,7 +4836,7 @@ mod tests {
     #[test]
     fn motion_lands_within_200_ms() {
         let tmp = tempfile::tempdir().unwrap();
-        let mut rt = runtime(agencies_state(tmp.path()));
+        let mut rt = runtime(motion_state(tmp.path()));
         rt.settle_all();
         rt.frame(0.0);
         let mut moved = Vec::new();
@@ -4814,8 +4844,16 @@ mod tests {
             rt.key(key_event(name));
             rt.frame(0.0);
             rt.frame(0.05);
+            let dashboard = read(&mut rt, |s| {
+                (s.route == Route::Shell(Section::Dashboard))
+                    .then(|| s.dashboard.data.as_ref().unwrap().day.rows.len())
+            });
             let shown = |key: &str| element(&rt, key);
             match name {
+                "K" if let Some(employees) = dashboard => {
+                    moved.push(shown("tile-value").text != Some(employees.to_string()));
+                    moved.push(rt.find("bar-rest").is_some());
+                }
                 "J" => moved.push(shown("leave-scroll").opacity < 1.0),
                 "n" => moved.push(shown("agency-form-dialog").opacity < 1.0),
                 "Ctrl+=" => moved.push(shown("toast").opacity < 1.0),
@@ -4838,8 +4876,8 @@ mod tests {
             }
         }
         assert_eq!(
-            moved, [true; 5],
-            "the page, the row twice, the form and the toast move"
+            moved, [true; 7],
+            "the page, the row twice, the form, the toast, the KPIs and the bar move"
         );
         // The toast fades out when it times out, and is gone by 200 ms.
         while read(&mut rt, |s| s.toast.is_some()) {
@@ -4873,8 +4911,8 @@ mod tests {
         );
     }
 
-    /// Renders the main transitions (#65) as PNG frames at 60 fps into `$FRAMES`, for a GIF:
-    /// `ffmpeg -framerate 60 -i $FRAMES/%04d.png motion.gif`.
+    /// Renders the main transitions (#65), the dashboard's first load last, as PNG frames at
+    /// 60 fps into `$FRAMES`, for a GIF: `ffmpeg -framerate 60 -i $FRAMES/%04d.png motion.gif`.
     #[test]
     #[ignore = "needs a GPU; writes PNGs"]
     fn motion_frames() {
@@ -4882,7 +4920,7 @@ mod tests {
         let out = PathBuf::from(std::env::var_os("FRAMES").expect("FRAMES=<folder>"));
         std::fs::create_dir_all(&out).unwrap();
         let tmp = tempfile::tempdir().unwrap();
-        let mut rt = runtime(agencies_state(tmp.path()));
+        let mut rt = runtime(motion_state(tmp.path()));
         rt.settle_all();
         let gpu = Gpu::headless();
         let mut renderer = Renderer::new(&gpu.device, OFFSCREEN_FORMAT);
@@ -4917,6 +4955,11 @@ mod tests {
         }
         rt.frame(3.8);
         film(&mut rt, 0.6);
+        // Back to the dashboard's first load: its KPIs count up and its bar fills in.
+        for hold in [0.3, 0.3, 0.3, 0.8] {
+            rt.key(key_event("K"));
+            film(&mut rt, hold);
+        }
     }
 
     /// #64: the profile page with what changes between runs (times, paths, the build) pinned.
