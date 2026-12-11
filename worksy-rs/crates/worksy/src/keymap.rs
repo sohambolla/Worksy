@@ -203,10 +203,14 @@ pub const LIST: &[Binding] = &[
 
 pub const FILTER: &[Binding] = &[bind(&["/"], "Search the list", List, Filter)];
 
-/// Grids move left and right too, on top of [`LIST`]'s moves.
+/// Grids move left and right too, on top of [`LIST`]'s moves, and by the arrow keys (#78).
 pub const GRID: &[Binding] = &[
     bind(&["h"], "Previous column", Grid, Left),
     bind(&["l"], "Next column", Grid, Right),
+    bind(&["←"], "Previous column", Grid, Left),
+    bind(&["→"], "Next column", Grid, Right),
+    bind(&["↑"], "Previous row", Grid, Up),
+    bind(&["↓"], "Next row", Grid, Down),
 ];
 
 pub const DIALOG: &[Binding] = &[
