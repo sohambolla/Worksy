@@ -690,7 +690,9 @@ pub fn page(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
     let month = p.first().0.format("%B %Y");
     let title = match unmarked {
         0 => format!("{month}"),
-        n => format!("{month} · {n} unmarked working day(s), counted absent"),
+        // The legend (? button) explains that unmarked days count as absent.
+        1 => format!("{month} · 1 unmarked day"),
+        n => format!("{month} · {n} unmarked days"),
     };
     let page = col()
         .key("monthly")
