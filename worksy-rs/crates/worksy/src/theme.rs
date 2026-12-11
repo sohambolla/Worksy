@@ -5,7 +5,7 @@
 //! soft-depth shadow pairs.
 
 use rune::color::hex;
-use rune::{Color, Curve, Easing, Shadow};
+use rune::{Anim, Color, Curve, Easing, Shadow};
 use rune_kit::{ButtonMetrics, FieldMetrics, Kit, Radius, StateColors};
 pub use worksy_core::Theme;
 
@@ -510,7 +510,13 @@ pub fn kit(theme: Theme) -> Kit {
     };
     // A short ease into and out of the pressed look; Rune drops it under Reduce Motion.
     let press = Curve::tween(0.15, Easing::EASE_OUT);
-    k.motion = k.motion.press_motion(press, press);
+    k.motion = k
+        .motion
+        .press_motion(press, press)
+        .hover_motion(Anim::INSTANT, motion::exit());
+    k.motion.control = motion::MOVE;
+    k.motion.overlay = motion::MOVE;
+    k.motion.disclosure = motion::MOVE;
     // Buttons are pills.
     let mut buttons = ButtonMetrics::kit(&k);
     for m in [
@@ -530,6 +536,74 @@ pub fn kit(theme: Theme) -> Kit {
     });
     k.metrics.divider_thickness = Some(LINE);
     k
+}
+
+/// Motion (#65): short enough never to hold up the keyboard, and all of it off under Reduce
+/// Motion. Nothing but the dashboard's count-up runs longer than [`motion::MAX`].
+pub mod motion {
+    use rune::{Anim, Beat, Curve, Easing, Sequence, Spring};
+
+    /// The longest anything moves, in seconds: the motion tests hold every animation but the
+    /// dashboard's count-up to it.
+    #[cfg(test)]
+    pub const MAX: f64 = 0.2;
+    /// Layout and colour changes.
+    pub const MOVE: Spring = Spring::new(0.12, 0.0);
+    /// The dashboard's KPI count-up and attendance bar fill on its first load after a sign-in,
+    /// in seconds: slow enough to see settle (#84). The one motion past 200 ms. It runs on app
+    /// state, so keys act at once.
+    pub const COUNT: f64 = 0.9;
+
+    /// How much of a count-up `t` of the way through (0 to 1) shows.
+    pub fn count(t: f32) -> f32 {
+        Easing::EASE_OUT.eval(t.clamp(0.0, 1.0))
+    }
+
+    /// How a closing dialog or toast fades.
+    pub fn exit() -> Anim {
+        Curve::tween(0.12, Easing::EASE_IN).into()
+    }
+
+    /// The selection highlight sliding to the next row.
+    pub fn slide() -> Anim {
+        Curve::tween(0.12, Easing::EASE_OUT).into()
+    }
+
+    const POP: &[Beat] = &[
+        Beat::new(0.0).opacity(0.0).scale(0.96),
+        Beat::new(0.18).easing(Easing::cubic(0.34, 1.4, 0.64, 1.0)),
+    ];
+    /// A dialog springing in: up from 96% with a slight overshoot.
+    pub fn pop() -> Sequence {
+        Sequence::new(POP)
+    }
+
+    const FADE: &[Beat] = &[
+        Beat::new(0.0).opacity(0.0),
+        Beat::new(0.16).easing(Easing::EASE_OUT),
+    ];
+    /// The dimmed backdrop behind a dialog.
+    pub fn fade() -> Sequence {
+        Sequence::new(FADE)
+    }
+
+    const RISE: &[Beat] = &[
+        Beat::new(0.0).opacity(0.0).translate(0.0, 6.0),
+        Beat::new(0.14).easing(Easing::EASE_OUT),
+    ];
+    /// A new page under the sidebar: a short fade up.
+    pub fn rise() -> Sequence {
+        Sequence::new(RISE)
+    }
+
+    const SLIDE_IN: &[Beat] = &[
+        Beat::new(0.0).opacity(0.0).translate(0.0, 16.0),
+        Beat::new(0.18).easing(Easing::EASE_OUT),
+    ];
+    /// A toast sliding up into its corner.
+    pub fn slide_in() -> Sequence {
+        Sequence::new(SLIDE_IN)
+    }
 }
 
 #[cfg(test)]

@@ -183,9 +183,13 @@ mod tests {
     }
 
     /// [`assert_snapshot`] of a `size` window. Returns the runtime for more checks.
-    fn assert_snapshot_at(name: &str, state: State, size: (f32, f32)) -> Runtime<State> {
+    fn assert_snapshot_at(name: &str, mut state: State, size: (f32, f32)) -> Runtime<State> {
+        // Lands the dashboard's count-up (#65), which runs on app state, not Rune's clock.
+        state.dashboard.intro = None;
         let mut rt = runtime_at(state, size);
+        // Lands the entrances (#65) on the next frame.
         rt.settle_all();
+        rt.frame(0.0);
         let tree: String = rt
             .elements()
             .iter()
@@ -1224,8 +1228,14 @@ mod tests {
     /// Presses the key `name` names in the keymap (`j`, `G`, `Esc`, `Ctrl+K`) and draws a
     /// frame 50 ms later.
     fn press(rt: &mut Runtime<State>, name: &str) {
+        rt.key(key_event(name));
+        rt.frame(0.05);
+    }
+
+    /// The key event for a key's name in `press`.
+    fn key_event(name: &str) -> rune::KeyEvent {
         use rune::{Key, KeyEvent, Mods};
-        let ev = match name {
+        match name {
             "Esc" => KeyEvent::from(Key::Escape),
             "Enter" => KeyEvent::from(Key::Enter),
             "←" => KeyEvent::from(Key::Left),
@@ -1261,9 +1271,7 @@ mod tests {
                     ..Mods::default()
                 },
             },
-        };
-        rt.key(ev);
-        rt.frame(0.05);
+        }
     }
 
     fn signed_in(dir: &std::path::Path, section: Section) -> State {
@@ -1776,7 +1784,9 @@ mod tests {
             let (w, h) = (1280.0 * scale, 800.0 * scale);
             let mut rt = runtime(s);
             press(&mut rt, "?");
+            // Past the dialog's entrance (#65).
             rt.settle_all();
+            rt.frame(0.0);
             let rect = |rt: &Runtime<State>, key: &str| rt.presented(key).unwrap().0;
             let inside =
                 |r: [f32; 4], o: [f32; 4]| r[1] >= o[1] - 0.5 && r[1] + r[3] <= o[1] + o[3] + 0.5;
@@ -2006,12 +2016,14 @@ mod tests {
             let id = read(rt, |s| s.holidays.list[i].id);
             format!("holiday-{id}")
         };
-        // The fill once its transition has run.
+        // The row's look once its motion has run: the selection's highlight (#65) over the row.
         let fill = |rt: &mut Runtime<State>, key: &str, t: f64| {
             rt.frame(t);
-            rt.elements()
-                .iter()
-                .find(|e| e.key.as_deref() == Some(key))
+            let els = rt.elements();
+            let mark = format!("/{key}/highlight/selection");
+            els.iter()
+                .find(|e| e.path.ends_with(&mark))
+                .or_else(|| els.iter().find(|e| e.key.as_deref() == Some(key)))
                 .map(|e| e.fill)
         };
 
@@ -3578,7 +3590,9 @@ mod tests {
         widgets::FITTED.with(|f| f.borrow_mut().clear());
         press(&mut rt, "e");
         press(&mut rt, "j");
+        // Lands the dialog's pop (#65) on the next frame.
         rt.settle_all();
+        rt.frame(0.0);
         assert_eq!(read(&mut rt, |s| s.leave.ledger), Some(24));
         assert_eq!(read(&mut rt, |s| s.leave.ledger_cursor.row), 1);
         let (cut, seen) = cut_cells(&rt);
@@ -4101,7 +4115,9 @@ mod tests {
             .chain([("", "mark-now", Section::Attendance)])
         {
             rt.update(|_, tx| tx.scroll_into_view_in("dashboard-scroll", el));
+            // Lands the page's rise (#65) first: the button has not been drawn yet.
             rt.settle_all();
+            rt.frame(0.0);
             click(&mut rt, el, 0.1);
             check(&mut rt, el, want);
         }
@@ -4201,7 +4217,9 @@ mod tests {
                 s.settings.zoom = zoom;
                 let mut rt = runtime_at(s, (width, 800.0));
                 press(&mut rt, "Ctrl+K");
+                // Lands the dialog's pop (#65) on the next frame.
                 rt.settle_all();
+                rt.frame(0.0);
                 let at = |key: &str| rt.presented(key).unwrap().0;
                 let (body, hints) = (at("search-body"), at("search-keys"));
                 let field = at("search-query");
@@ -4711,6 +4729,365 @@ mod tests {
         }
     }
 
+    /// The actions the motion tests run (#65): sections, rows, a form, the help, a confirm,
+    /// the search, a toast, and back through three sections to the dashboard's first load.
+    const MOTION_KEYS: [&str; 25] = [
+        "J", "K", "j", "j", "G", "n", "Esc", "Esc", "e", "Esc", "Esc", "?", "Esc", "d", "d", "Esc",
+        "Ctrl+k", "Esc", "Esc", "Ctrl+=", "Ctrl+0", "K", "K", "K", "K",
+    ];
+
+    /// The motion tests' start: agencies, on a day with marks to fill the attendance bar, with
+    /// the dashboard not loaded yet.
+    fn motion_state(dir: &std::path::Path) -> State {
+        let mut s = agencies_state(dir);
+        s.db().set_today(Some("2026-12-02".parse().unwrap()));
+        s.dashboard.data = None;
+        s
+    }
+
+    /// Every element's place, fill, opacity and scale, whether it is leaving, and its text.
+    type Pose = Vec<(String, [f32; 4], [f32; 4], f32, f32, bool, Option<String>)>;
+
+    fn pose(rt: &Runtime<State>) -> Pose {
+        rt.elements()
+            .iter()
+            .map(|e| {
+                let c = e.fill;
+                (
+                    e.path.clone(),
+                    e.rect,
+                    [c.r, c.g, c.b, c.a],
+                    e.opacity,
+                    e.scale,
+                    e.exiting,
+                    e.text.clone(),
+                )
+            })
+            .collect()
+    }
+
+    /// The same elements, each within half a point and 1% of the other's look.
+    fn poses_match(a: &Pose, b: &Pose) -> Result<(), String> {
+        if a.len() != b.len() {
+            return Err(format!("{} elements, then {}", a.len(), b.len()));
+        }
+        let near = |p: &[f32], q: &[f32], d: f32| p.iter().zip(q).all(|(p, q)| (p - q).abs() <= d);
+        for (x, y) in a.iter().zip(b) {
+            if x.0 != y.0
+                || !near(&x.1, &y.1, 0.5)
+                || !near(&x.2, &y.2, 0.01)
+                || !near(&[x.3, x.4], &[y.3, y.4], 0.01)
+                || x.5 != y.5
+                || x.6 != y.6
+            {
+                return Err(format!("{x:?}\nthen {y:?}"));
+            }
+        }
+        Ok(())
+    }
+
+    /// Reduce Motion (#65), from the desktop or from Profile's switch (#64): after any action
+    /// every element is already where it lands, and nothing is leaving. The dashboard's KPIs
+    /// and attendance bar show in full on its first load, and the toast closes at once.
+    #[test]
+    fn reduced_motion_runs_no_animation() {
+        for desktop in [true, false] {
+            let how = if desktop {
+                "the desktop"
+            } else {
+                "Profile's switch"
+            };
+            let tmp = tempfile::tempdir().unwrap();
+            let mut rt = runtime(motion_state(tmp.path()));
+            if desktop {
+                rt.set_system_reduced_motion(true);
+            } else {
+                rt.update(|s, _| s.set_reduced_motion(true));
+            }
+            rt.settle_all();
+            rt.frame(0.0);
+            let still = |rt: &mut Runtime<State>, what: &str| {
+                let a = pose(rt);
+                rt.frame(0.05);
+                if let Err(e) = poses_match(&a, &pose(rt)) {
+                    panic!("reduced by {how}, after {what} something still moves:\n{e}");
+                }
+                assert!(
+                    a.iter().all(|e| !e.5),
+                    "reduced by {how}, after {what} something is leaving"
+                );
+            };
+            for name in MOTION_KEYS {
+                rt.key(key_event(name));
+                rt.frame(0.0);
+                still(&mut rt, name);
+            }
+            assert_eq!(read(&mut rt, |s| s.route), Route::Shell(Section::Dashboard));
+            assert!(rt.find("status-bar").is_some() && rt.find("bar-rest").is_none());
+            assert!(rt.find("toast").is_some());
+            rt.frame(5.0);
+            still(&mut rt, "the toast's timeout");
+            assert!(rt.find("toast").is_none());
+        }
+    }
+
+    /// Without Reduce Motion things move (#65), and 200 ms after any action everything is
+    /// where it lands, so no key waits on an animation; the dashboard's count-up by
+    /// [`theme::motion::COUNT`] (#84).
+    #[test]
+    fn motion_lands_within_200_ms() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut rt = runtime(motion_state(tmp.path()));
+        rt.settle_all();
+        rt.frame(0.0);
+        let mut moved = Vec::new();
+        for name in MOTION_KEYS {
+            rt.key(key_event(name));
+            rt.frame(0.0);
+            rt.frame(0.05);
+            let dashboard = read(&mut rt, |s| {
+                (s.route == Route::Shell(Section::Dashboard))
+                    .then(|| s.dashboard.data.as_ref().unwrap().day.rows.len())
+            });
+            let shown = |key: &str| element(&rt, key);
+            match name {
+                "K" if let Some(employees) = dashboard => {
+                    moved.push(shown("tile-value").text != Some(employees.to_string()));
+                    moved.push(rt.find("bar-rest").is_some());
+                }
+                "J" => moved.push(shown("leave-scroll").opacity < 1.0),
+                "n" => moved.push(shown("agency-form-dialog").opacity < 1.0),
+                "Ctrl+=" => moved.push(shown("toast").opacity < 1.0),
+                "j" => {
+                    let mark = rt
+                        .elements()
+                        .into_iter()
+                        .find(|e| e.key.as_deref() == Some("selection"))
+                        .expect("the selected row's highlight");
+                    moved.push(mark.rect[1] < mark.target[1]);
+                }
+                _ => {}
+            }
+            // The dashboard's first load counts up for longer (#84).
+            let lands = if read(&mut rt, |s| s.dashboard.intro.is_some()) {
+                theme::motion::COUNT
+            } else {
+                theme::motion::MAX
+            };
+            rt.frame(lands - 0.05);
+            let a = pose(&rt);
+            rt.settle_all();
+            rt.frame(0.0);
+            if let Err(e) = poses_match(&a, &pose(&rt)) {
+                panic!("{name} still moves at 200 ms:\n{e}");
+            }
+        }
+        assert_eq!(
+            moved, [true; 7],
+            "the page, the row twice, the form, the toast, the KPIs and the bar move"
+        );
+        // The toast fades out when it times out, and is gone by 200 ms.
+        while read(&mut rt, |s| s.toast.is_some()) {
+            rt.frame(0.01);
+        }
+        let toast = |rt: &Runtime<State>| {
+            rt.elements()
+                .into_iter()
+                .find(|e| e.key.as_deref() == Some("toast"))
+        };
+        assert!(toast(&rt).is_some_and(|e| e.exiting && e.opacity > 0.0));
+        rt.frame(theme::motion::MAX);
+        assert!(toast(&rt).is_none());
+    }
+
+    /// #84: the dashboard's first load after a sign-in counts up for [`theme::motion::COUNT`],
+    /// still going at 500 ms, while keys act at once. Leaving the page lands it, coming back
+    /// shows the final values, and the next sign-in counts up again.
+    #[test]
+    fn dashboard_counts_up_once_per_sign_in() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut rt = runtime(motion_state(tmp.path()));
+        rt.settle_all();
+        let total = |rt: &mut Runtime<State>| {
+            read(rt, |s| {
+                s.dashboard
+                    .data
+                    .as_ref()
+                    .unwrap()
+                    .day
+                    .rows
+                    .len()
+                    .to_string()
+            })
+        };
+        let value = |rt: &Runtime<State>| element(rt, "tile-value").text.unwrap();
+        let counting = |rt: &mut Runtime<State>| read(rt, |s| s.dashboard.intro.is_some());
+        rt.update(|s, _| s.go(Section::Dashboard));
+        rt.frame(0.0);
+        rt.frame(0.5);
+        assert!(counting(&mut rt), "still counting at 500 ms");
+        assert_ne!(value(&rt), total(&mut rt));
+        press(&mut rt, "f");
+        assert_eq!(
+            read(&mut rt, |s| s.dashboard.focus),
+            dashboard::Focus::Flags,
+            "a key acts at once"
+        );
+        assert!(counting(&mut rt), "and the count goes on");
+        rt.frame(theme::motion::COUNT);
+        assert!(!counting(&mut rt));
+        assert_eq!(value(&rt), total(&mut rt));
+
+        press(&mut rt, "J");
+        press(&mut rt, "K");
+        assert!(!counting(&mut rt), "once per sign-in");
+
+        rt.update(|s, _| {
+            s.run(ui::Action::Logout);
+            s.username = TextEdit::new("admin");
+            s.password = TextEdit::new("fixture");
+            s.login();
+        });
+        rt.frame(0.0);
+        rt.frame(0.3);
+        assert!(counting(&mut rt), "the next sign-in counts up again");
+        press(&mut rt, "J");
+        assert!(!counting(&mut rt), "leaving the page lands it");
+        press(&mut rt, "K");
+        assert!(!counting(&mut rt));
+        assert_eq!(value(&rt), total(&mut rt), "back: the final values");
+    }
+
+    /// Holding j moves the selection, and its sliding highlight (#65), without falling behind:
+    /// on a plain list and on the monthly grid with its frozen cells' highlights (#84).
+    #[test]
+    fn held_j_keeps_up() {
+        let tmp = tempfile::tempdir().unwrap();
+        // What, the state, how many j and where the selection is.
+        type List = (
+            &'static str,
+            fn(&std::path::Path) -> State,
+            u32,
+            fn(&State) -> usize,
+        );
+        let lists: [List; 2] = [
+            ("j", holiday_state, 24, |s| s.holidays.cursor.row),
+            ("monthly j", monthly_state, 22, |s| s.monthly.cursor.row),
+        ];
+        for (what, state, n, row) in lists {
+            let dir = tmp.path().join(what);
+            std::fs::create_dir(&dir).unwrap();
+            let mut rt = runtime(state(&dir));
+            let start = std::time::Instant::now();
+            for _ in 0..n {
+                press(&mut rt, "j");
+            }
+            let per_key = start.elapsed() / n;
+            assert_eq!(read(&mut rt, row), n as usize, "{what}");
+            eprintln!("{what}: {per_key:?} per key");
+            assert!(
+                per_key < std::time::Duration::from_millis(250),
+                "{what}: {per_key:?} per key"
+            );
+        }
+    }
+
+    /// Films `rt` as PNG frames at 60 fps into `$FRAMES`, for a GIF
+    /// (`ffmpeg -framerate 60 -i $FRAMES/%04d.png out.gif`): after `lead` seconds, each key
+    /// then `hold` seconds; "" holds with no key, and "skip" lets `hold` pass unfilmed. Needs a
+    /// GPU.
+    fn film(rt: &mut Runtime<State>, lead: f64, script: &[(&str, f64)]) {
+        use rune::render::{Gpu, OFFSCREEN_FORMAT, Offscreen, Renderer, write_png};
+        let out = PathBuf::from(std::env::var_os("FRAMES").expect("FRAMES=<folder>"));
+        std::fs::create_dir_all(&out).unwrap();
+        let gpu = Gpu::headless();
+        let mut renderer = Renderer::new(&gpu.device, OFFSCREEN_FORMAT);
+        let (w, h) = ui::WINDOW;
+        let target = Offscreen::new(&gpu.device, w as u32, h as u32);
+        let mut n = 0;
+        let mut shoot = |rt: &mut Runtime<State>, seconds: f64| {
+            for _ in 0..(seconds * 60.0).round() as usize {
+                rt.frame(1.0 / 60.0);
+                renderer.render_runtime_to_offscreen(&gpu.device, &gpu.queue, &target, rt);
+                let file = out.join(format!("{n:04}.png"));
+                write_png(&file, w as u32, h as u32, &target.read(&gpu.device)).unwrap();
+                n += 1;
+            }
+        };
+        shoot(rt, lead);
+        for &(key, hold) in script {
+            match key {
+                "skip" => {
+                    rt.frame(hold);
+                    continue;
+                }
+                "" => {}
+                key => rt.key(key_event(key)),
+            }
+            shoot(rt, hold);
+        }
+    }
+
+    /// Renders the main transitions (#65), the dashboard's first load last, into `$FRAMES`
+    /// (see [`film`]).
+    #[test]
+    #[ignore = "needs a GPU; writes PNGs"]
+    fn motion_frames() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut rt = runtime(motion_state(tmp.path()));
+        rt.settle_all();
+        film(
+            &mut rt,
+            0.4,
+            &[
+                ("j", 0.25),
+                ("j", 0.25),
+                ("j", 0.25),
+                ("k", 0.4),
+                ("J", 0.5),
+                ("K", 0.5),
+                ("e", 0.6),
+                ("Esc", 0.15),
+                ("Esc", 0.5),
+                ("Ctrl+=", 0.6),
+                ("Ctrl+0", 0.6),
+                ("skip", 3.8),
+                ("", 0.6),
+                // Back to the dashboard's first load: its KPIs count up and its bar fills in.
+                ("K", 0.3),
+                ("K", 0.3),
+                ("K", 0.3),
+                ("K", 1.4),
+            ],
+        );
+    }
+
+    /// The monthly grid's highlight (#84) moving down and up, then with the days scrolled
+    /// under the frozen Name and Agency, into `$FRAMES` (see [`film`]).
+    #[test]
+    #[ignore = "needs a GPU; writes PNGs"]
+    fn monthly_frames() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut rt = runtime(monthly_state(tmp.path()));
+        rt.settle_all();
+        let mut script = vec![("j", 0.3), ("j", 0.3), ("j", 0.3), ("k", 0.3), ("k", 0.4)];
+        script.extend([("l", 0.02); 25]);
+        script.extend([("", 0.3), ("j", 0.3), ("j", 0.3), ("k", 0.5)]);
+        film(&mut rt, 0.3, &script);
+    }
+
+    /// The dashboard's first load after a sign-in (#84): its KPIs count up and its bar fills
+    /// in, into `$FRAMES` (see [`film`]).
+    #[test]
+    #[ignore = "needs a GPU; writes PNGs"]
+    fn dashboard_frames() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut rt = runtime(motion_state(tmp.path()));
+        rt.settle_all();
+        rt.update(|s, _| s.go(Section::Dashboard));
+        film(&mut rt, 1.5, &[]);
+    }
+
     /// #64: the profile page with what changes between runs (times, paths, the build) pinned.
     fn profile_state(dir: &std::path::Path) -> State {
         let mut s = signed_in(dir, Section::Profile);
@@ -4886,5 +5263,142 @@ mod tests {
         );
         let restored = State::new(PathBuf::new(), None).with_settings(Some(file));
         assert!(restored.settings.reduced_motion, "kept across a restart");
+    }
+
+    /// Steps through `key` on `table` frame by frame (#84). On every frame each part of the
+    /// selected row's `parts`-piece highlight (the row's own and each frozen cell's) stays inside that row
+    /// and they share one top and height, so the frozen and scrolling columns move as one row,
+    /// and every text in the table is drawn over them. Returns whether the highlight moved.
+    fn step_highlight(rt: &mut Runtime<State>, table: &str, key: &str, parts: usize) -> bool {
+        let area = |a: [f32; 4], b: [f32; 4]| {
+            let w = (a[0] + a[2]).min(b[0] + b[2]) - a[0].max(b[0]);
+            let h = (a[1] + a[3]).min(b[1] + b[3]) - a[1].max(b[1]);
+            w.max(0.0) * h.max(0.0)
+        };
+        // The row and the row's child (a cell, or the row's highlight) an element is in.
+        let cell = |p: &str| {
+            let rest = &p[p.find("/rows/")? + 6..];
+            let mut parts = rest.split('/');
+            Some((parts.next()?.to_owned(), parts.next()?.to_owned()))
+        };
+        let mut moved = false;
+        rt.key(key_event(key));
+        rt.frame(0.0);
+        for f in 0..=15 {
+            let what = format!("{table}, {key}, frame {f}");
+            let els = rt.elements();
+            let root = element(rt, table).path;
+            let mine: Vec<_> = els
+                .iter()
+                .filter(|e| !e.exiting && e.path.starts_with(&format!("{root}/")))
+                .collect();
+            let header = mine
+                .iter()
+                .find(|e| e.key.as_deref() == Some("header"))
+                .expect("the header row")
+                .rect;
+            let rows: Vec<_> = mine.iter().filter(|e| e.role == "row").collect();
+            let marks: Vec<_> = mine
+                .iter()
+                .filter(|e| e.key.as_deref() == Some("selection"))
+                .collect();
+            assert_eq!(marks.len(), parts, "{what}: the highlight's parts");
+            for m in &marks {
+                let v = m.visible;
+                if v[2] * v[3] < 0.5 {
+                    continue;
+                }
+                let over: Vec<_> = rows
+                    .iter()
+                    .filter(|r| area(r.visible, v) > 0.5)
+                    .map(|r| r.path.as_str())
+                    .collect();
+                assert!(
+                    over.len() == 1 && m.path.starts_with(&format!("{}/", over[0])),
+                    "{what}: {} at {v:?} over rows {over:?}",
+                    m.path
+                );
+                assert!(area(header, v) < 0.5, "{what}: {} over the header", m.path);
+                let first = marks[0].visible;
+                assert!(
+                    (v[1] - first[1]).abs() < 0.5 && (v[3] - first[3]).abs() < 0.5,
+                    "{what}: {} at {v:?}, {} at {first:?}: not one row",
+                    m.path,
+                    marks[0].path
+                );
+                moved |= m.rect[1] != m.target[1];
+            }
+            for t in mine.iter().filter(|e| e.role == "text") {
+                let v = t.visible;
+                if v[2] * v[3] < 0.5 {
+                    continue;
+                }
+                let at = rt.elements_at(v[0] + v[2] / 2.0, v[1] + v[3] / 2.0);
+                let text = at
+                    .iter()
+                    .position(|p| p.path() == t.path)
+                    .unwrap_or_else(|| panic!("{what}: {} {:?} not drawn", t.path, t.text));
+                let above = &at[..text];
+                // Under a frozen cell: hidden by it, as it should be.
+                let mine = cell(&t.path);
+                if above.iter().any(|p| {
+                    cell(p.path()).is_some_and(|c| Some(&c) != mine.as_ref() && c.1 != "highlight")
+                }) {
+                    continue;
+                }
+                assert!(
+                    above.iter().all(|p| p.key() != Some("selection")),
+                    "{what}: {:?} in {:?} under the highlight",
+                    t.text,
+                    mine
+                );
+            }
+            rt.frame(1.0 / 60.0);
+        }
+        moved
+    }
+
+    /// #84: the selected row's highlight slides under the cells and inside its row, on the
+    /// monthly grid with its frozen Name and Agency, scrolled sideways too, and on a plain table.
+    #[test]
+    fn highlight_slides_inside_its_row() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut rt = runtime(monthly_state(tmp.path()));
+        rt.settle_all();
+        rt.frame(0.0);
+        for key in ["j", "j", "k"] {
+            assert!(
+                step_highlight(&mut rt, "monthly-table", key, 3),
+                "{key} slides"
+            );
+        }
+        // Far enough right that the days scroll under the frozen columns.
+        for _ in 0..25 {
+            press(&mut rt, "l");
+        }
+        rt.settle_all();
+        let stuck = rt
+            .elements()
+            .into_iter()
+            .any(|e| e.key.as_deref() == Some("name") && e.stuck > 0.0);
+        assert!(stuck, "the grid scrolled under its frozen columns");
+        for key in ["j", "k"] {
+            assert!(
+                step_highlight(&mut rt, "monthly-table", key, 3),
+                "{key} slides"
+            );
+        }
+
+        let plain = tmp.path().join("plain");
+        std::fs::create_dir(&plain).unwrap();
+        let mut rt = runtime(employees_state(&plain));
+        rt.settle_all();
+        rt.frame(0.0);
+        for key in ["j", "j", "k"] {
+            assert!(
+                step_highlight(&mut rt, "employee-table", key, 1),
+                "{key} slides"
+            );
+        }
     }
 }

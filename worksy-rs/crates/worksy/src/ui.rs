@@ -169,6 +169,11 @@ pub struct State {
     pub window: std::cell::Cell<[f32; 2]>,
     /// The height of the screen's scrolling body, which its main list fills.
     pub page_h: std::cell::Cell<f32>,
+    /// Reduce Motion (the desktop's setting) as the view last saw it: no motion at all (#65).
+    pub reduced_motion: std::cell::Cell<bool>,
+    /// The section the view last drew, and whether its page rose in: only a page moved to
+    /// from another does, never the first one (#65).
+    page_shown: std::cell::Cell<Option<(Section, bool)>>,
     /// The sidebar overlay on a narrow window (Ctrl+B).
     pub nav_open: bool,
 }
@@ -222,6 +227,8 @@ impl State {
             // The window's first size, so the first frame is already laid out for it.
             window: std::cell::Cell::new([WINDOW.0, WINDOW.1]),
             page_h: std::cell::Cell::new(WINDOW.1 - 2.0 * PAGE_PAD),
+            reduced_motion: std::cell::Cell::new(false),
+            page_shown: std::cell::Cell::new(None),
             nav_open: false,
         }
     }
@@ -426,10 +433,15 @@ impl State {
         self.form_error = None;
         self.nav_open = false;
         self.route = Route::Shell(section);
+        self.dashboard.intro = None;
         if section == Section::Dashboard {
             self.dashboard.focus = dashboard::Focus::default();
             self.dashboard.cursor = keymap::Cursor::default();
+            let first = self.dashboard.data.is_none();
             self.load_dashboard();
+            if first {
+                self.dashboard.intro = Some(dashboard::Intro::default());
+            }
         }
         if section == Section::Calendar {
             self.close_holiday_form();
@@ -527,6 +539,8 @@ impl State {
             Action::Logout => {
                 self.session = None;
                 self.profile = profile::Page::default();
+                // The next sign-in's dashboard counts up again (#84).
+                self.dashboard = dashboard::Page::default();
                 self.form_error = None;
                 self.clear_passwords();
                 self.route = Route::Login;
@@ -541,13 +555,14 @@ impl State {
     }
 }
 
-/// Frame hook: takes a finished import, times out the toast and a half-typed key sequence.
+/// Frame hook: takes a finished import, moves the dashboard's count-up on, times out the toast
+/// and a half-typed key sequence.
 pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
-    let imported = s.poll_import() | keymap::poll(s, now);
+    let changed = s.poll_import() | keymap::poll(s, now) | s.poll_dashboard(now, tx);
     if matches!(s.import, Some(Import::Running(_))) {
         tx.wake_after(Duration::from_millis(100));
     }
-    widgets::poll_toast(&mut s.toast, now, tx) || imported
+    widgets::poll_toast(&mut s.toast, now, tx) || changed
 }
 
 /// The window's size when it opens, in points.
@@ -573,6 +588,8 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     if let Some([_, h]) = cx.layout_size("page-body") {
         s.page_h.set(h);
     }
+    let reduced = cx.is_reduced_motion();
+    s.reduced_motion.set(reduced);
     let k = theme::kit(s.settings.theme);
     let t = theme::tokens_of(s.settings.theme);
     let mut layer = Vec::new();
@@ -596,7 +613,16 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     widgets::confirm(s, &k, &mut layer);
     keymap::overlay(s, &k, &mut layer);
     widgets::toast(s, &k, &mut layer);
-    rune_kit::root(base, layer)
+    // Motion is opt-in (#65): everything lands at once and only what `widgets` animates moves,
+    // so nothing runs past `theme::motion::MAX`. Colours change on a short spring, or at once
+    // under Reduce Motion.
+    let root = rune_kit::root(base, layer).instant_changes();
+    if reduced {
+        root.motion(rune::Spring::NONE)
+            .hover_motion_within(rune::Anim::INSTANT, rune::Anim::INSTANT)
+    } else {
+        root.motion(theme::motion::MOVE)
+    }
 }
 
 /// The window was resized: keep the selected row in view, and drop the sidebar overlay once
@@ -929,7 +955,9 @@ fn shell(s: &State, k: &Kit, current: Section, layer: &mut Vec<El>) -> El {
             .selected(section == current)
             .on_select(move |s: &mut State, _: &mut Tx| s.go(section))
             .build(k)
-            .key(section.key());
+            .key(section.key())
+            // Its own highlight spring would outlast `theme::motion::MAX`.
+            .motion(widgets::spring(s));
         // The active section stands raised off the sidebar.
         if section == current {
             item = item.fill(t.page);
@@ -980,6 +1008,18 @@ fn shell(s: &State, k: &Kit, current: Section, layer: &mut Vec<El>) -> El {
         Section::Monthly => monthly::page(s, k, layer),
         Section::Dashboard => dashboard::page(s, k),
         Section::Exports => crate::export::page(s, k),
+    };
+    // Each section's page is keyed apart, so one moved to fades up as it mounts (#65). Its
+    // sequence stays the same while it shows: a changed one would replay.
+    let rises = match s.page_shown.get() {
+        Some((shown, rises)) if shown == current => rises,
+        shown => shown.is_some(),
+    };
+    s.page_shown.set(Some((current, rises)));
+    let page = if rises {
+        widgets::entrance(s, page, theme::motion::rise())
+    } else {
+        page
     };
     let bp = s.breakpoint();
     let pad = match bp {

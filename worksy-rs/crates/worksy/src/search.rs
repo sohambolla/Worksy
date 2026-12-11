@@ -290,6 +290,7 @@ pub fn overlay(s: &State, k: &Kit, layer: &mut Vec<El>) {
             SEARCH_HINTS,
             dialog_room(s, SEARCH_W),
         ));
+    let at = layer.len();
     Dialog::new("search", "Search")
         .width(dialog_width(s, SEARCH_W))
         .fit()
@@ -297,4 +298,5 @@ pub fn overlay(s: &State, k: &Kit, layer: &mut Vec<El>) {
         .on_close(|s: &mut State| s.overlay = None)
         .child(body)
         .build(k, layer);
+    crate::widgets::dialog_motion(s, layer, at);
 }
