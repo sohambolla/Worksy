@@ -10,7 +10,7 @@ use crate::keymap::{Cmd, Cursor};
 use crate::theme::Tone;
 use crate::ui::{Action, State, heading, muted};
 use crate::widgets::{
-    Confirm, DataTable, DatePicker, FormModal, Toast, chip, date_picker, panel, row_button,
+    Confirm, DataTable, DatePicker, FormModal, SECOND, Toast, chip, date_picker, panel, row_button,
     row_button_tx, search,
 };
 
@@ -122,6 +122,28 @@ fn status_cell(k: &Kit, rec: &worksy_core::models::AttendanceRecord) -> Cell {
         label.to_owned()
     };
     Cell::el(chip(k, status_tone(rec.status, rec.loss_of_pay), label))
+}
+
+/// Every status's label, and the dash of none: what a history's Before and After show.
+fn statuses() -> impl Iterator<Item = &'static str> {
+    AttendanceStatus::ALL
+        .iter()
+        .map(|&s| status_label(s))
+        .chain(["—"])
+}
+
+/// Every label the day's Status column shows: each status's chip, with loss of pay where a
+/// status takes leave, and the unmarked row's default.
+fn chip_labels(default: &DayKind) -> Vec<String> {
+    let mut labels = vec![default_label(default)];
+    for &st in AttendanceStatus::ALL {
+        let label = status_label(st);
+        if worksy_core::paid_leave_days(st) + worksy_core::comp_off_days(st) > 0.0 {
+            labels.push(format!("{label} · 0.5 LOP"));
+        }
+        labels.push(label.to_owned());
+    }
+    labels
 }
 
 fn type_label(t: AttendanceType) -> &'static str {
@@ -738,8 +760,13 @@ fn table(s: &State, k: &Kit) -> El {
     .column("name", "Name", 0.0, Align::Start)
     .column("agency", "Agency", 140.0, Align::Start)
     .low()
-    .column("status", "Status", 150.0, Align::Start)
-    .column("type", "Type", 130.0, Align::Start)
+    .fit("status", "Status", chip_labels(&p.default), Align::Start)
+    .fit(
+        "type",
+        "Type",
+        AttendanceType::ALL.iter().map(|&t| type_label(t)),
+        Align::Start,
+    )
     .column("remarks", "Remarks", 0.0, Align::Start)
     .cells(move |s, i, col| {
         let p = &s.attendance;
@@ -796,11 +823,16 @@ fn history_modal(s: &State, k: &Kit, employee_id: i64, layer: &mut Vec<El>) {
         |s| s.attendance.changes.len(),
         |s, i| format!("change-{}", s.attendance.changes[i].id),
     )
-    .column("when", "When (UTC)", 170.0, Align::End)
-    .column("action", "Action", 100.0, Align::Start)
+    .fit("when", "When (UTC)", [SECOND], Align::End)
+    .fit(
+        "action",
+        "Action",
+        ["Marked", "Changed", "Deleted"],
+        Align::Start,
+    )
     .low()
-    .column("before", "Before", 120.0, Align::Start)
-    .column("after", "After", 120.0, Align::Start)
+    .fit("before", "Before", statuses(), Align::Start)
+    .fit("after", "After", statuses(), Align::Start)
     .column("by", "By", 110.0, Align::Start)
     .low()
     .column("remarks", "Remarks", 0.0, Align::Start)
@@ -867,9 +899,19 @@ fn copy_modal(s: &State, k: &Kit, layer: &mut Vec<El>) {
     .column("name", "Name", 0.0, Align::Start)
     .column("agency", "Agency", 120.0, Align::Start)
     .low()
-    .column("source", "Source", 100.0, Align::End)
-    .column("status", "Status", 120.0, Align::Start)
-    .column("type", "Type", 120.0, Align::Start)
+    .fit("source", "Source", [&source], Align::End)
+    .fit(
+        "status",
+        "Status",
+        AttendanceStatus::ALL.iter().map(|&s| status_label(s)),
+        Align::Start,
+    )
+    .fit(
+        "type",
+        "Type",
+        AttendanceType::ALL.iter().map(|&t| type_label(t)),
+        Align::Start,
+    )
     .low()
     .column("remarks", "Remarks", 0.0, Align::Start)
     .cells(move |s, i, col| {

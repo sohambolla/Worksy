@@ -138,6 +138,7 @@ fn main() -> ExitCode {
 mod tests {
     use super::*;
     use rune::{Env, FileDialogKind, Runtime, TextEdit};
+    use std::collections::BTreeSet;
     use ui::{Import, Route, Section, State};
     use worksy_core::models::{AttendanceStatus, AttendanceType};
     use worksy_core::{DayKind, Db, MigrateReport};
@@ -3421,6 +3422,168 @@ mod tests {
             // hidden, and short, so the table is down to its few rows.
             let least = if zoom == 100 { 2 * 12 } else { 3 };
             assert!(names >= least, "names and agencies checked at {zoom}%");
+        }
+    }
+
+    /// The fixed-format cells (`DataTable::fit` and `date` columns: dates, numbers, phones,
+    /// codes, and their headers) `rt` shows that cut their text: an ellipsis, or text wider
+    /// than its cell. Returns them and every `(table, column)` with a cell checked.
+    fn cut_cells(rt: &Runtime<State>) -> (Vec<String>, BTreeSet<(String, String)>) {
+        let fitted = widgets::FITTED.with(|f| f.borrow().clone());
+        let els = rt.elements();
+        let (mut cut, mut seen) = (Vec::new(), BTreeSet::new());
+        for e in &els {
+            let (Some(t), Some([w, _])) = (&e.text, e.text_size) else {
+                continue;
+            };
+            if t.is_empty() || e.exiting {
+                continue;
+            }
+            // Its cell: the nearest gridcell or column header above it.
+            let mut up = e.parent;
+            let cell = loop {
+                let Some(i) = up else { break None };
+                if matches!(els[i].role, "gridcell" | "columnheader") {
+                    break Some(&els[i]);
+                }
+                up = els[i].parent;
+            };
+            let Some(cell) = cell else { continue };
+            let Some(col) = cell.key.as_deref() else {
+                continue;
+            };
+            let Some((table, _)) = fitted
+                .iter()
+                .find(|(table, c)| c == col && cell.path.contains(&format!("/{table}/")))
+            else {
+                continue;
+            };
+            seen.insert((table.clone(), col.to_owned()));
+            let [cx, _, cw, _] = cell.rect;
+            let inside = e.rect[0] >= cx - 0.5 && e.rect[0] + w <= cx + cw + 0.5;
+            if e.text_cut || w > e.rect[2] + 0.5 || !inside {
+                cut.push(format!(
+                    "{table}/{col} {t:?}: {w} points in {:?}, cell {:?}, cut {}",
+                    e.rect, cell.rect, e.text_cut
+                ));
+            }
+        }
+        (cut, seen)
+    }
+
+    /// #73: on every list screen, its detail panels and the Ctrl+K and copy-day dialogs, in a
+    /// 1280×800 window at 100% and 200%, every date, number, phone and code cell shows its
+    /// full text: no ellipsis, and its text within its cell.
+    #[test]
+    fn fixed_format_cells_never_cut_off() {
+        type Open = fn(&std::path::Path) -> State;
+        let screens: [(&str, Open); 16] = [
+            ("dashboard", dashboard_state),
+            ("attendance", |d| attendance_state(d, "2026-11-11")),
+            ("attendance history", |d| {
+                let mut s = attendance_state(d, "2026-11-11");
+                s.show_history(24);
+                s
+            }),
+            ("copy preview", |d| {
+                let mut s = copy_state(d);
+                s.open_copy_day();
+                s
+            }),
+            ("monthly", monthly_state),
+            ("employees", employees_state),
+            ("agencies", agencies_state),
+            ("policy history", |d| {
+                let mut s = agencies_state(d);
+                let id = s.agencies.agencies[0].id;
+                s.show_policy_history(id);
+                s
+            }),
+            ("leave", leave_state),
+            ("leave ledger", |d| {
+                let mut s = leave_state(d);
+                s.open_ledger(24);
+                s
+            }),
+            ("comp offs", comp_off_state),
+            ("comp-off history", |d| {
+                let mut s = comp_off_state(d);
+                s.show_comp_off_history(3);
+                s
+            }),
+            ("holidays", |d| {
+                let mut s = agencies_state(d);
+                s.holidays.year = 2026;
+                s.go(Section::Calendar);
+                s
+            }),
+            ("flags", flags_state),
+            ("exports", exports_state),
+            ("search", |d| {
+                let mut s = dashboard_state(d);
+                s.search.query = TextEdit::new("le");
+                s.update_search();
+                s.overlay = Some(keymap::Overlay::Search);
+                s
+            }),
+        ];
+        let mut checked = 0;
+        for zoom in [100u16, 200] {
+            for (name, open) in screens {
+                let tmp = tempfile::tempdir().unwrap();
+                let mut s = open(tmp.path());
+                s.settings.zoom = zoom;
+                let mut rt = runtime(s);
+                rt.settle_all();
+                // Only the columns of the settled layout, not of the first frame's.
+                widgets::FITTED.with(|f| f.borrow_mut().clear());
+                rt.invalidate();
+                rt.frame(1.0);
+                rt.settle_all();
+                let (cut, seen) = cut_cells(&rt);
+                assert!(cut.is_empty(), "{name} at {zoom}%:\n{}", cut.join("\n"));
+                let fitted = widgets::FITTED.with(|f| f.borrow().clone());
+                assert_eq!(
+                    seen, fitted,
+                    "{name} at {zoom}%: every fitted column checked"
+                );
+                // At 200% the window is narrow: low-priority columns (Employees' Phone) hide.
+                assert!(
+                    zoom == 200 || name == "exports" || !seen.is_empty(),
+                    "{name} at {zoom}%: no fixed-format column"
+                );
+                checked += seen.len();
+            }
+        }
+        eprintln!("{checked} fixed-format columns checked");
+    }
+
+    /// #73 by keyboard at 200%: search an employee, open their ledger with e, step through it
+    /// with j; every date and day count in it shows whole.
+    #[test]
+    fn ledger_by_keyboard_shows_whole_dates_at_200_percent() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut s = leave_state(tmp.path());
+        s.settings.zoom = 200;
+        let mut rt = runtime(s);
+        press(&mut rt, "/");
+        for c in "Employee 24".chars() {
+            press(&mut rt, &c.to_string());
+        }
+        press(&mut rt, "Esc");
+        widgets::FITTED.with(|f| f.borrow_mut().clear());
+        press(&mut rt, "e");
+        press(&mut rt, "j");
+        rt.settle_all();
+        assert_eq!(read(&mut rt, |s| s.leave.ledger), Some(24));
+        assert_eq!(read(&mut rt, |s| s.leave.ledger_cursor.row), 1);
+        let (cut, seen) = cut_cells(&rt);
+        assert!(cut.is_empty(), "{}", cut.join("\n"));
+        for col in ["date", "amount"] {
+            assert!(
+                seen.contains(&("ledger-table".into(), col.into())),
+                "ledger {col} checked: {seen:?}"
+            );
         }
     }
 

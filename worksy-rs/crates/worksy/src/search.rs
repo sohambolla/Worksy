@@ -242,7 +242,12 @@ pub fn overlay(s: &State, k: &Kit, layer: &mut Vec<El>) {
         |_, i| format!("found-{i}"),
     )
     .column("name", "Name", 0.0, Align::Start)
-    .column("kind", "Type", 90.0, Align::Start)
+    .fit(
+        "kind",
+        "Type",
+        ["Screen", "Employee", "Agency"],
+        Align::Start,
+    )
     .column("detail", "Agency / number", 150.0, Align::Start)
     .cells(|s, i, col| {
         let f = &s.search.found[i];
