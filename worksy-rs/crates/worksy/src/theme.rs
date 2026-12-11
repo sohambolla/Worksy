@@ -154,14 +154,6 @@ fn mix(a: Color, b: Color, t: f32) -> Color {
     Color::from_oklab(std::array::from_fn(|i| a[i] + (b[i] - a[i]) * t))
 }
 
-/// `c` see-through, as opaque as it must be to look as light over `base` as `mix(base, c, t)`
-/// (#78): the renderer blends in linear light, which an alpha of `t` would overshoot on dark
-/// flavours and undershoot on Latte.
-fn tint(base: Color, c: Color, t: f32) -> Color {
-    let (b, target) = (base.luminance(), mix(base, c, t).luminance());
-    c.alpha((target - b) / (c.luminance() - b))
-}
-
 /// `c` with its OKLab lightness moved by `dl`.
 fn lighten(c: Color, dl: f32) -> Color {
     let [l, a, b, alpha] = c.to_oklab();
@@ -289,14 +281,9 @@ pub struct Tokens {
     pub stripe: Color,
     pub header_bg: Color,
     pub selected: Color,
-    /// The monthly grid's selected column, see-through over the cells' shades (#78).
-    pub column: Color,
-    /// The monthly grid's selected cell, see-through over its row's and column's tints.
-    pub cross: Color,
-    /// A weekly-off or holiday column in a day grid, see-through so a selected row shows under
-    /// it.
+    /// A weekly-off or holiday column in a day grid.
     pub off_day: Color,
-    /// Today's column in a day grid, see-through as [`Self::off_day`].
+    /// Today's column in a day grid.
     pub today: Color,
     /// The highlight (top left) and shade (bottom right) of the soft-depth pair.
     pub light: Color,
@@ -338,6 +325,17 @@ impl Tokens {
         self.pair((self.near.0 * 0.75, self.near.1), true)
     }
 
+    /// `under` tinted as the selected row is: the monthly grid's crosshair over a cell's own
+    /// fill (#78). Opaque, so text contrast on it is exact and no renderer's blending changes it.
+    pub fn select(&self, under: Color) -> Color {
+        mix(under, self.accent, SELECTED)
+    }
+
+    /// The crosshair's selected cell over `under`: tinted further than [`Self::select`].
+    pub fn cross(&self, under: Color) -> Color {
+        mix(under, self.accent, CROSS)
+    }
+
     /// A status's own colour (dots and swatches).
     pub fn hue(&self, tone: Tone) -> Color {
         let p = &self.p;
@@ -369,6 +367,8 @@ impl Tokens {
 
 /// How far the selected row (and the grid's selected column) is tinted towards the accent.
 const SELECTED: f32 = 0.3;
+/// How far the monthly grid's selected cell is.
+const CROSS: f32 = 0.5;
 
 pub fn tokens_of(theme: Theme) -> Tokens {
     let p = colours(theme);
@@ -388,10 +388,8 @@ pub fn tokens_of(theme: Theme) -> Tokens {
         stripe: mix(p.base, p.mantle, 0.4),
         header_bg: p.mantle,
         selected: mix(p.base, accent, SELECTED),
-        column: tint(p.base, accent, SELECTED),
-        cross: tint(p.base, accent, 0.45),
-        off_day: tint(p.base, p.overlay1, 0.14),
-        today: tint(p.base, p.yellow, 0.16),
+        off_day: mix(p.base, p.overlay1, 0.14),
+        today: mix(p.base, p.yellow, 0.16),
         light: lighten(p.base, d.light).alpha(d.light_alpha),
         shade: lighten(p.base, d.dark).alpha(d.dark_alpha),
         far: d.far,
@@ -628,18 +626,13 @@ pub mod motion {
 mod tests {
     use super::*;
 
-    /// `top` painted over the opaque `bg`, blended in linear light as the renderer does.
-    fn over(bg: Color, top: Color) -> Color {
-        bg.mix(top.alpha(1.0), top.a).alpha(1.0)
-    }
-
     /// How far apart two colours look: their distance in OKLab.
     fn apart(a: Color, b: Color) -> f32 {
         let (a, b) = (a.to_oklab(), b.to_oklab());
         (0..3).map(|i| (a[i] - b[i]).powi(2)).sum::<f32>().sqrt()
     }
 
-    /// #78: on a plain or striped row, under a plain, weekly-off/holiday or today column, each
+    /// #78: on a plain or striped row, in a plain, weekly-off/holiday or today column, each
     /// part of the monthly grid's crosshair (the selected row, the selected column and their
     /// intersection) looks apart from every day shade, and the intersection from the rest of
     /// the crosshair, in every flavour.
@@ -651,19 +644,18 @@ mod tests {
         for theme in Theme::ALL {
             let t = tokens_of(theme);
             for (row_name, bg) in [("row", t.row), ("stripe", t.stripe)] {
-                let shades = [
-                    ("plain", None),
-                    ("off day", Some(t.off_day)),
-                    ("today", Some(t.today)),
-                ];
-                let shade = |under: Color, s: Option<Color>| s.map_or(under, |s| over(under, s));
-                for (name, s) in shades {
-                    let row = shade(t.selected, s);
-                    let column = over(shade(bg, s), t.column);
-                    let cross = over(over(row, t.column), t.cross);
+                let shades = [("plain", bg), ("off day", t.off_day), ("today", t.today)];
+                for (name, cell) in shades {
+                    // As the grid draws them: a plain cell shows the row's band.
+                    let row = if cell == bg {
+                        t.selected
+                    } else {
+                        t.select(cell)
+                    };
+                    let (column, cross) = (t.select(cell), t.cross(cell));
                     let mut pairs: Vec<_> = [("row", row), ("column", column), ("cross", cross)]
                         .into_iter()
-                        .flat_map(|part| shades.map(|(n, o)| (part, (n, shade(bg, o)))))
+                        .flat_map(|part| shades.map(|other| (part, other)))
                         .collect();
                     pairs.push((("cross", cross), ("row", row)));
                     pairs.push((("cross", cross), ("column", column)));
@@ -703,23 +695,8 @@ mod tests {
                 ("text", c.text_base, "stripe", t.stripe),
                 ("text", c.text_base, "header", t.header_bg),
                 ("text", c.text_base, "selected", t.selected),
-                // The day shades are see-through (#78): text on them over a plain and a
-                // striped row. A day cell shows only a chip, on its own fill, so the shades
-                // over the selected row carry no text.
-                ("text", c.text_base, "today", over(t.row, t.today)),
-                (
-                    "text",
-                    c.text_base,
-                    "today, striped",
-                    over(t.stripe, t.today),
-                ),
-                ("text", c.text_base, "off day", over(t.row, t.off_day)),
-                (
-                    "text",
-                    c.text_base,
-                    "off day, striped",
-                    over(t.stripe, t.off_day),
-                ),
+                ("text", c.text_base, "today", t.today),
+                ("text", c.text_base, "off day", t.off_day),
                 ("muted", c.text_muted, "page", t.page),
                 ("muted", c.text_muted, "sidebar", t.sidebar),
                 ("muted", c.text_muted, "field", c.bg_base),

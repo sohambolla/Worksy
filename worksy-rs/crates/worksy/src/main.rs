@@ -3611,14 +3611,7 @@ mod tests {
     fn monthly_grid_shades_today_and_days_off() {
         for flavour in worksy_core::Theme::ALL {
             let t = theme::tokens_of(flavour);
-            let shades = [
-                t.today,
-                t.off_day,
-                t.selected,
-                t.column,
-                t.cross,
-                theme::NONE,
-            ];
+            let shades = [t.today, t.off_day, t.selected, theme::NONE];
             for (i, a) in shades.iter().enumerate() {
                 for b in &shades[i + 1..] {
                     assert_ne!(a, b, "{flavour:?}");
@@ -3695,6 +3688,15 @@ mod tests {
                 assert_eq!(b.fill, t.selected, "{what}: {}", b.path);
             }
 
+            // A shaded day in the row (Sunday the 1st) carries its own part of the band.
+            let tints = keyed("row-tint");
+            let sunday = tints
+                .iter()
+                .find(|e| e.path.contains(&format!("{}d1/", row(1))))
+                .expect("the row's band over Sunday's shade");
+            assert_eq!(sunday.fill, t.select(t.off_day), "{what}");
+            assert!(tints.iter().all(|e| e.path.contains(&row(1))), "{what}");
+
             let columns = keyed("column");
             let drawn = (0..ids.len())
                 .filter(|&i| {
@@ -3705,13 +3707,18 @@ mod tests {
             assert!(drawn > 3, "{what}: rows drawn");
             assert_eq!(
                 columns.len(),
-                drawn,
-                "{what}: one column tint in each row drawn"
+                drawn - 1,
+                "{what}: a column tint in each other row drawn"
             );
-            for c in &columns {
-                assert!(c.path.contains("/d3/"), "{what}: {} off day 3", c.path);
-                assert_eq!(c.fill, t.column, "{what}: {}", c.path);
+            for (i, &id) in ids.iter().enumerate() {
+                let at = format!("/emp-{id}/d3/");
+                let Some(c) = columns.iter().find(|c| c.path.contains(&at)) else {
+                    continue;
+                };
+                let under = if i % 2 == 1 { t.stripe } else { t.row };
+                assert_eq!(c.fill, t.select(under), "{what}: {}", c.path);
             }
+            assert!(columns.iter().all(|c| c.path.contains("/d3/")), "{what}");
 
             let cross = keyed("cross");
             assert_eq!(cross.len(), 1, "{what}: one intersection");
@@ -3721,7 +3728,7 @@ mod tests {
                 "{what}: {}",
                 x.path
             );
-            assert_eq!(x.fill, t.cross, "{what}");
+            assert_eq!(x.fill, t.cross(t.stripe), "{what}");
             // Rune reports a border's colour only when it has width; the width itself
             // (theme::LINE, 2 pt) isn't in the headless tree.
             assert_eq!(x.border_color, Some(t.accent), "{what}: the accent border");
@@ -5423,8 +5430,8 @@ mod tests {
     /// selected row's `parts`-piece highlight (the row's own and each frozen cell's) stays inside that row
     /// and they share one top and height, so the frozen and scrolling columns move as one row,
     /// and every text in the table is drawn over them. On the monthly grid (#78) the same holds
-    /// for the crosshair: each column tint stays inside its own cell, all of them in one column
-    /// at one left and width, and the intersection inside its cell, level with the row's band.
+    /// for the crosshair: the shaded days' parts of the row's band and the intersection move
+    /// level with it, each column tint stays inside its own cell, all in one column at one left and width.
     /// Returns whether any of it moved.
     fn step_highlight(rt: &mut Runtime<State>, table: &str, key: &str, parts: usize) -> bool {
         let area = |a: [f32; 4], b: [f32; 4]| {
@@ -5497,7 +5504,8 @@ mod tests {
                     );
                 }
             }
-            for m in marks.iter().chain(&cross) {
+            let shaded = tint("row-tint");
+            for m in marks.iter().chain(&cross).chain(&shaded) {
                 let v = m.visible;
                 if v[2] * v[3] < 0.5 {
                     continue;
@@ -5541,9 +5549,10 @@ mod tests {
                     continue;
                 }
                 assert!(
-                    above
-                        .iter()
-                        .all(|p| !matches!(p.key(), Some("selection" | "column" | "cross"))),
+                    above.iter().all(|p| !matches!(
+                        p.key(),
+                        Some("selection" | "row-tint" | "column" | "cross")
+                    )),
                     "{what}: {:?} in {:?} under the highlight",
                     t.text,
                     mine

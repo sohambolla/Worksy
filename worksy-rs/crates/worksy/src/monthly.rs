@@ -245,7 +245,8 @@ fn bold(k: &Kit) -> TextStyle {
 /// What a day cell shows: its code as a status chip, over the column's shade. In the selected
 /// day's column the crosshair's tint lies over the shade, and in the selected row's cell the
 /// stronger tint with the accent border (#78); both slide to the next cell as the row's band
-/// does, so the cell lands with the band.
+/// does, so the cell lands with the band. All of them opaque, mixed with what they cover:
+/// renderers blend see-through colours differently, and contrast on them stays exact.
 fn day_cell(s: &State, k: &Kit, t: &Tokens, i: usize, day: usize) -> Cell {
     let p = &s.monthly;
     let code = match &p.rows[i].days[day] {
@@ -262,21 +263,29 @@ fn day_cell(s: &State, k: &Kit, t: &Tokens, i: usize, day: usize) -> Cell {
         .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
         .center()
         .on_press(move |s: &mut State| s.open_grid_day(i, day));
-    if let Some(f) = column_fill(s, t, day) {
+    let shade = column_fill(s, t, day);
+    if let Some(f) = shade {
         cell = cell.fill(f);
     }
-    if day == p.cursor.col {
+    // What the crosshair tints: the column's shade, else the row's stripe.
+    let under = shade.unwrap_or(if i % 2 == 1 { t.stripe } else { t.row });
+    let selected = i == selected_row(p);
+    if selected && let Some(f) = shade {
+        // Its shade covers the row's band, so it carries its own, as a frozen cell does.
+        let id = format!("monthly-row-d{}", day + 1);
+        cell = cell.child(slide(s, el().key("row-tint").fill(t.select(f)), &id));
+    }
+    if day == p.cursor.col && selected {
+        let band = el()
+            .key("cross")
+            .fill(t.cross(under))
+            .border(LINE, t.accent)
+            .radius(CHIP_RADIUS);
+        cell = cell.child(slide(s, band, "monthly-cross"));
+    } else if day == p.cursor.col {
         // Each row's tint slides along its own row.
         let id = format!("monthly-column-{}", p.rows[i].employee_id);
-        cell = cell.child(slide(s, el().key("column").fill(t.column), &id));
-        if i == selected_row(p) {
-            let band = el()
-                .key("cross")
-                .fill(t.cross)
-                .border(LINE, t.accent)
-                .radius(CHIP_RADIUS);
-            cell = cell.child(slide(s, band, "monthly-cross"));
-        }
+        cell = cell.child(slide(s, el().key("column").fill(t.select(under)), &id));
     }
     if let Some((code, tone)) = code {
         cell = cell.child(chip(k, tone, code));
