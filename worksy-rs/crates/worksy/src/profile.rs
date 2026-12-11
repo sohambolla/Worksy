@@ -58,7 +58,7 @@ pub struct Info {
     pub data_dir: String,
     pub size: String,
     pub counts: Vec<(&'static str, i64)>,
-    /// The newest backup's time (UTC), if there is one.
+    /// The newest backup's time (local, as `local` shows it), if there is one.
     pub last_backup: Option<String>,
     pub version: String,
     pub git_rev: String,
@@ -122,8 +122,7 @@ impl State {
                     data_dir: self.data_dir.display().to_string(),
                     size: size(bytes),
                     counts,
-                    last_backup: worksy_core::last_backup(&self.data_dir)
-                        .map(|t| format!("{t} UTC")),
+                    last_backup: worksy_core::last_backup(&self.data_dir).map(local),
                     version: worksy_core::version().into(),
                     git_rev: env!("WORKSY_GIT_REV").into(),
                     rune_rev: env!("WORKSY_RUNE_REV").into(),
@@ -189,7 +188,7 @@ impl State {
     pub fn back_up_now(&mut self) {
         match worksy_core::backup(&self.data_dir) {
             Ok(path) => {
-                let last = worksy_core::last_backup(&self.data_dir).map(|t| format!("{t} UTC"));
+                let last = worksy_core::last_backup(&self.data_dir).map(local);
                 if let Some(i) = &mut self.profile.info {
                     i.last_backup = last;
                 }
@@ -298,17 +297,13 @@ fn account(s: &State, k: &Kit) -> El {
                 k,
                 "profile-last-sign-in",
                 "Last sign-in",
-                value(
-                    k,
-                    p.last_sign_in
-                        .map_or("This is the first".into(), |t| format!("{t} UTC")),
-                ),
+                value(k, p.last_sign_in.map_or("This is the first".into(), local)),
             ))
             .child(line(
                 k,
                 "profile-updated",
                 "Password changed",
-                value(k, format!("{} UTC", p.updated_at)),
+                value(k, local(p.updated_at)),
             ));
     }
     card(
@@ -583,6 +578,32 @@ pub fn page(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         .child(keyboard(s, k))
 }
 
+/// A stored UTC time in the local zone, e.g. `Fri 11 Dec 09:49`; the year is added when it
+/// isn't this year. Tests use UTC so snapshots don't depend on the machine's zone.
+pub(crate) fn local(t: worksy_core::models::DateTime) -> String {
+    use chrono::{Datelike, Local, Offset, TimeZone, Utc};
+    let (offset, year) = if cfg!(test) {
+        (Utc.fix(), t.0.year())
+    } else {
+        (
+            Local.offset_from_utc_datetime(&t.0).fix(),
+            Local::now().year(),
+        )
+    };
+    show(t, offset, year)
+}
+
+fn show(t: worksy_core::models::DateTime, offset: chrono::FixedOffset, this_year: i32) -> String {
+    use chrono::Datelike;
+    let at = t.0 + offset;
+    let fmt = if at.year() == this_year {
+        "%a %-d %b %H:%M"
+    } else {
+        "%a %-d %b %Y %H:%M"
+    };
+    at.format(fmt).to_string()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -595,5 +616,16 @@ mod tests {
         assert_eq!(size(3 * 1024 * 1024 + 512 * 1024), "3.5 MB");
         assert_eq!(table_label("leave_transactions"), "Leave transactions");
         assert_eq!(table_label("users"), "Users");
+    }
+
+    #[test]
+    fn times_in_the_local_zone() {
+        let ist = chrono::FixedOffset::east_opt(5 * 3600 + 1800).unwrap();
+        let t = "2026-12-11 04:19:00".parse().unwrap();
+        assert_eq!(show(t, ist, 2026), "Fri 11 Dec 09:49");
+        assert_eq!(show(t, ist, 2027), "Fri 11 Dec 2026 09:49");
+        // Late UTC evening is the next day in IST.
+        let t = "2026-12-10 20:00:00".parse().unwrap();
+        assert_eq!(show(t, ist, 2026), "Fri 11 Dec 01:30");
     }
 }

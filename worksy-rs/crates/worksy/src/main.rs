@@ -4141,7 +4141,7 @@ mod tests {
         a.last_sign_in = Some("2026-12-02 08:30:00".parse().unwrap());
         let i = s.profile.info.as_mut().unwrap();
         i.data_dir = "/home/admin/.local/share/worksy".into();
-        i.last_backup = Some("2026-12-03 07:15:42 UTC".into());
+        i.last_backup = Some("Thu 3 Dec 07:15".into());
         i.version = "0.1.0".into();
         i.git_rev = "0123456789".into();
         i.rune_rev = "e3e98b7d72e963ada34c47f5640b8115ba0d5866".into();
@@ -4238,7 +4238,7 @@ mod tests {
         let shown = read(&mut rt, |s| {
             s.profile.info.as_ref().unwrap().last_backup.clone()
         });
-        let want = format!("{} UTC", worksy_core::last_backup(tmp.path()).unwrap());
+        let want = crate::profile::local(worksy_core::last_backup(tmp.path()).unwrap());
         assert_eq!(shown.as_deref(), Some(want.as_str()));
         assert!(toast_text(&mut rt).unwrap().starts_with("Backed up to "));
 
