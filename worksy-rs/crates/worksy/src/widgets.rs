@@ -410,6 +410,7 @@ pub struct FormModal {
     note: Option<String>,
     width: f32,
     cancel_focus: bool,
+    split: bool,
     body: Vec<El>,
     popups: Vec<El>,
     actions: Vec<El>,
@@ -428,6 +429,7 @@ impl FormModal {
             note: None,
             width: 480.0,
             cancel_focus: false,
+            split: false,
             body: Vec::new(),
             popups: Vec::new(),
             actions: Vec::new(),
@@ -453,6 +455,13 @@ impl FormModal {
     /// without a field to type in work at once, and Return doesn't save.
     pub fn focus_cancel(mut self) -> FormModal {
         self.cancel_focus = true;
+        self
+    }
+
+    /// A step that goes ahead or not (#81): Cancel in soft red at the bottom left, Save in
+    /// green at the bottom right with the focus.
+    pub fn split(mut self) -> FormModal {
+        self.split = true;
         self
     }
 
@@ -503,7 +512,11 @@ impl FormModal {
         } else {
             "Close"
         })
-        .variant(ButtonVariant::Ghost)
+        .variant(if self.split {
+            ButtonVariant::Danger
+        } else {
+            ButtonVariant::Ghost
+        })
         .on_press_tx(move |s: &mut State, tx: &mut Tx| {
             cancel(s);
             tx.blur();
@@ -518,19 +531,28 @@ impl FormModal {
             .w_full()
             .px(16.0)
             .gap(8.0)
-            .justify_end()
             .child(close)
             .children(self.actions);
+        buttons = if self.split {
+            buttons.justify_between()
+        } else {
+            buttons.justify_end()
+        };
         if let Some((label, save)) = self.save {
-            let save = Button::new(label)
+            let go = self.split.then(|| crate::theme::go(k));
+            let mut save = Button::new(label)
                 .variant(ButtonVariant::Contrast)
                 .control_size(ControlSize::Large)
                 .on_press_tx(save)
-                .build(k)
+                .build(go.as_ref().unwrap_or(k))
                 .key("form-save");
+            if self.split {
+                save = save.autofocus();
+            }
             // Return presses it once no field has the focus (after Esc); never in a dialog
-            // that opens on Cancel, where Return mustn't commit.
-            buttons = buttons.child(if self.cancel_focus {
+            // that opens on Cancel, where Return mustn't commit, nor in a split one, where
+            // the keymap binds Enter and a focused Cancel keeps it.
+            buttons = buttons.child(if self.cancel_focus || self.split {
                 save
             } else {
                 save.default_button()
@@ -566,11 +588,11 @@ impl FormModal {
                 room,
             )));
         }
-        let modal = Modal {
-            subtitle: self.subtitle,
-            note: self.note,
-            ..Modal::new(&self.key, self.title, cancel)
-        };
+        let mut modal = Modal::new(&self.key, self.title, cancel);
+        modal.note = self.note;
+        if let Some(sub) = self.subtitle {
+            modal = modal.subtitle(sub);
+        }
         modal.width(self.width).blur().build(s, k, body, layer);
         layer.extend(self.popups);
     }

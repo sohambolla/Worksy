@@ -573,13 +573,14 @@ const EXPORT: &[Binding] = &[
     bind(&["s"], "Next scope", Dialog, NextFilter),
     bind(&["f"], "Next format (attendance)", Dialog, NextFormat),
     bind(&["/"], "Search the list", Dialog, Filter),
+    bind(&["Enter"], "Export", Dialog, Confirm),
     bind(&["y"], "Export", Dialog, Confirm),
     bind(&["Esc"], "Cancel the export", Dialog, Escape),
 ];
 
 /// The export dialog's hint row.
 pub const EXPORT_HINTS: &[Hint] = &[
-    (&["y"], "export"),
+    (&["Enter"], "export"),
     (&["Esc"], "cancel"),
     (&["j", "k"], "move"),
     (&["x"], "pick"),
@@ -593,10 +594,20 @@ const EXPORT_PAGE: &[Binding] = &[
     bind(&["x"], "Export the selected kind", Screen, Export),
 ];
 
+/// The month or year step's hint row.
+pub const PERIOD_HINTS: &[Hint] = &[
+    (&["Enter"], "continue"),
+    (&["Esc"], "cancel"),
+    (&["←", "→"], "step"),
+];
+
 /// The month or year asked before an attendance or leave export.
 const PERIOD: &[Binding] = &[
+    bind(&["←"], "Previous month or year", Dialog, PrevMonth),
+    bind(&["→"], "Next month or year", Dialog, NextMonth),
     bind(&["H"], "Previous month or year", Dialog, PrevMonth),
     bind(&["L"], "Next month or year", Dialog, NextMonth),
+    bind(&["Enter"], "Continue to the scope", Dialog, Confirm),
     bind(&["y"], "Continue to the scope", Dialog, Confirm),
     bind(&["Esc"], "Cancel the export", Dialog, Escape),
 ];
@@ -736,6 +747,8 @@ pub fn active(s: &State) -> Vec<&'static Binding> {
         COPY.iter().chain(ZOOM).collect()
     } else if s.export.what.is_some() {
         EXPORT.iter().chain(ZOOM).collect()
+    } else if s.exports.picking {
+        PICKER.iter().chain(ZOOM).collect()
     } else if s.exports.ask.is_some() {
         PERIOD.iter().chain(ZOOM).collect()
     } else if s.monthly.month_picker.open {
@@ -854,6 +867,14 @@ pub fn on_key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
         if !name.starts_with("Ctrl+") && !typing {
             return false;
         }
+    }
+    // The export steps bind Enter to go ahead, but on their focused Cancel it cancels (#81).
+    if name == "Enter"
+        && (s.exports.ask.is_some() || s.export.what.is_some())
+        && tx.focused() == Some("form-cancel")
+    {
+        run(s, Escape, tx);
+        return true;
     }
     // A focused button takes its own Enter, unless the keys in play bind Enter: a row's
     // button left focused by a click must not steal the list's Enter (#61), and in the search
@@ -1048,8 +1069,11 @@ fn escape(s: &mut State) {
     if s.export.what.is_some() {
         return s.close_export();
     }
-    if s.exports.ask.take().is_some() {
+    if std::mem::take(&mut s.exports.picking) {
         return;
+    }
+    if s.exports.ask.is_some() {
+        return s.close_period();
     }
     match s.route {
         Route::Shell(Section::Agencies) => s.agency_escape(),
@@ -1248,6 +1272,7 @@ pub(crate) mod tests {
             (IMPORT_HINTS, IMPORT),
             (IMPORT_HINTS, OPENING),
             (EXPORT_HINTS, EXPORT),
+            (PERIOD_HINTS, PERIOD),
             (MONTH_PICKER_HINTS, MONTH_PICKER),
         ] {
             for (keys, label) in hints {
