@@ -539,6 +539,8 @@ impl State {
             Action::Logout => {
                 self.session = None;
                 self.profile = profile::Page::default();
+                // The next sign-in's dashboard counts up again (#84).
+                self.dashboard = dashboard::Page::default();
                 self.form_error = None;
                 self.clear_passwords();
                 self.route = Route::Login;

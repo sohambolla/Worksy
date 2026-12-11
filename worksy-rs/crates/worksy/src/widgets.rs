@@ -184,6 +184,31 @@ pub fn dialog_motion(s: &State, layer: &mut [El], at: usize) {
     }
 }
 
+/// The selected row's highlight (#65), for a row or one of its cells: `fill` under what they
+/// show and clipped to them. It slides in from where the last one with `id` was, so a row's,
+/// and each frozen cell's, move as one. Clipped, it never draws over another row: a band that
+/// isn't, flying in its destination's paint order, covers the row it leaves (#84).
+pub fn highlight(s: &State, fill: rune::Color, id: &str) -> El {
+    let mut band = el()
+        .key("selection")
+        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+        .fill(fill)
+        .a11y_hidden();
+    if !s.reduced_motion.get() {
+        band = band
+            .matched(id)
+            .matched_in_place()
+            .matched_motion(motion::slide())
+            .animated_changes();
+    }
+    el().key("highlight")
+        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+        .clip_soft(0.0)
+        .paint_order(-1)
+        .a11y_hidden()
+        .child(band)
+}
+
 /// What a [`FormModal`]'s Save runs.
 type Save = fn(&mut State, &mut Tx);
 
@@ -875,22 +900,7 @@ impl DataTable {
             .row(move |s: &State, i, r| {
                 let mut r = r.fill(if i % 2 == 1 { stripe } else { bg });
                 if selected == Some(i) {
-                    // One highlight that slides from row to row as the selection moves (#65),
-                    // under the cells.
-                    let mut mark = el()
-                        .key("selection")
-                        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-                        .fill(pick)
-                        .paint_order(-1)
-                        .a11y_hidden();
-                    if !s.reduced_motion.get() {
-                        mark = mark
-                            .matched(slide.clone())
-                            .matched_in_place()
-                            .matched_motion(motion::slide())
-                            .animated_changes();
-                    }
-                    r = r.child(mark);
+                    r = r.child(highlight(s, pick, &slide));
                 }
                 if i + 1 == len {
                     return r;

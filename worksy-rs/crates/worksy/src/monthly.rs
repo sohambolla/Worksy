@@ -15,7 +15,8 @@ use crate::leave::days;
 use crate::theme::{Tone, tokens};
 use crate::ui::{Section, State, heading, muted};
 use crate::widgets::{
-    DataTable, DatePicker, Toast, WEEKDAYS, chip, date_picker, fit, panel, search, text_width,
+    CELL_PAD, DataTable, DatePicker, Toast, WEEKDAYS, chip, date_picker, fit, highlight, panel,
+    search, text_width,
 };
 
 /// The filter option for every agency.
@@ -249,6 +250,32 @@ fn day_cell(s: &State, k: &Kit, i: usize, day: usize) -> Cell {
     Cell::el(cell)
 }
 
+/// A frozen Name or Agency cell. rune-kit paints frozen cells opaque, over the row's
+/// highlight, so the selected row's carry their own, which moves with the row's (#84).
+fn frozen_cell(s: &State, k: &Kit, i: usize, col: &str, t: &str) -> Cell {
+    let p = &s.monthly;
+    let mut cell = rune::row()
+        .key("frozen")
+        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+        .px(CELL_PAD)
+        .center_y();
+    if p.cursor.row.min(p.rows.len().saturating_sub(1)) == i {
+        let id = format!("monthly-table-selection-{col}");
+        cell = cell.child(highlight(s, tokens(k).selected, &id));
+    }
+    Cell::el(
+        cell.child(
+            rune::text(t)
+                .font(k.ty.body)
+                .color(TableStyle::from_kit(k).text)
+                .truncate()
+                .shrink()
+                .min_w(0.0)
+                .help_when_truncated(t),
+        ),
+    )
+}
+
 /// The shade of day `day`'s whole column: today, or a weekly off or holiday.
 fn column_fill(s: &State, k: &Kit, day: usize) -> Option<rune::Color> {
     let t = tokens(k);
@@ -308,8 +335,8 @@ fn grid(s: &State, k: &Kit) -> El {
         .cells(move |s, i, col| {
             let r = &s.monthly.rows[i];
             match col {
-                "name" => Cell::text(&r.name),
-                "agency" => Cell::text(&r.agency_name),
+                "name" => frozen_cell(s, &kit, i, col, &r.name),
+                "agency" => frozen_cell(s, &kit, i, col, &r.agency_name),
                 c if c.starts_with('d') => match c[1..].parse::<usize>() {
                     Ok(day) => day_cell(s, &kit, i, day - 1),
                     Err(_) => Cell::text(""),

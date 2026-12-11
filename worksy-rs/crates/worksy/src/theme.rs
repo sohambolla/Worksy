@@ -539,17 +539,20 @@ pub fn kit(theme: Theme) -> Kit {
 }
 
 /// Motion (#65): short enough never to hold up the keyboard, and all of it off under Reduce
-/// Motion. Nothing runs longer than [`motion::MAX`].
+/// Motion. Nothing but the dashboard's count-up runs longer than [`motion::MAX`].
 pub mod motion {
     use rune::{Anim, Beat, Curve, Easing, Sequence, Spring};
 
-    /// The longest anything moves, in seconds: the motion tests hold every animation to it.
+    /// The longest anything moves, in seconds: the motion tests hold every animation but the
+    /// dashboard's count-up to it.
     #[cfg(test)]
     pub const MAX: f64 = 0.2;
     /// Layout and colour changes.
     pub const MOVE: Spring = Spring::new(0.12, 0.0);
-    /// The dashboard's KPI count-up and attendance bar fill on its first load, in seconds.
-    pub const COUNT: f64 = 0.18;
+    /// The dashboard's KPI count-up and attendance bar fill on its first load after a sign-in,
+    /// in seconds: slow enough to see settle (#84). The one motion past 200 ms. It runs on app
+    /// state, so keys act at once.
+    pub const COUNT: f64 = 0.9;
 
     /// How much of a count-up `t` of the way through (0 to 1) shows.
     pub fn count(t: f32) -> f32 {
