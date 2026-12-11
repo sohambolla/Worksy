@@ -3773,6 +3773,218 @@ mod tests {
         assert_eq!(fill(working), theme::NONE);
     }
 
+    /// #78: after l l j the crosshair is on row 1, day 3, in a dark flavour and in Latte: the
+    /// row's band and its frozen cells' (the Name in bold), the column's tint in every row and
+    /// nowhere else, and the intersection's stronger tint with its 2 pt accent border. Frozen
+    /// cells keep their row's stripe under it.
+    #[test]
+    fn crosshair_after_l_l_j() {
+        for flavour in [worksy_core::Theme::Mocha, worksy_core::Theme::Latte] {
+            let tmp = tempfile::tempdir().unwrap();
+            let mut s = monthly_state(tmp.path());
+            s.settings.theme = flavour;
+            let ids: Vec<i64> = s.monthly.rows.iter().map(|r| r.employee_id).collect();
+            let mut rt = runtime(s);
+            for key in ["l", "l", "j"] {
+                press(&mut rt, key);
+            }
+            rt.settle_all();
+            rt.frame(0.0);
+            assert_eq!(
+                read(&mut rt, |s| s.monthly.cursor),
+                keymap::Cursor { row: 1, col: 2 }
+            );
+            let t = theme::tokens_of(flavour);
+            let els = rt.elements();
+            let keyed = |k: &str| -> Vec<&rune::ElementInfo> {
+                els.iter()
+                    .filter(|e| e.key.as_deref() == Some(k) && !e.exiting)
+                    .collect()
+            };
+            let row = |i: usize| format!("/emp-{}/", ids[i]);
+            let what = format!("{flavour:?}");
+
+            let bands = keyed("selection");
+            assert_eq!(
+                bands.len(),
+                3,
+                "{what}: the row's band and two frozen cells'"
+            );
+            for b in &bands {
+                assert!(b.path.contains(&row(1)), "{what}: {} off the row", b.path);
+                assert_eq!(b.fill, t.selected, "{what}: {}", b.path);
+            }
+
+            // A shaded day in the row (Sunday the 1st) carries its own part of the band.
+            let tints = keyed("row-tint");
+            let sunday = tints
+                .iter()
+                .find(|e| e.path.contains(&format!("{}d1/", row(1))))
+                .expect("the row's band over Sunday's shade");
+            assert_eq!(sunday.fill, t.select(t.off_day), "{what}");
+            assert!(tints.iter().all(|e| e.path.contains(&row(1))), "{what}");
+
+            let columns = keyed("column");
+            let drawn = (0..ids.len())
+                .filter(|&i| {
+                    let at = format!("/emp-{}", ids[i]);
+                    els.iter().any(|e| e.path.ends_with(&at) && e.role == "row")
+                })
+                .count();
+            assert!(drawn > 3, "{what}: rows drawn");
+            assert_eq!(
+                columns.len(),
+                drawn - 1,
+                "{what}: a column tint in each other row drawn"
+            );
+            for (i, &id) in ids.iter().enumerate() {
+                let at = format!("/emp-{id}/d3/");
+                let Some(c) = columns.iter().find(|c| c.path.contains(&at)) else {
+                    continue;
+                };
+                let under = if i % 2 == 1 { t.stripe } else { t.row };
+                assert_eq!(c.fill, t.select(under), "{what}: {}", c.path);
+            }
+            assert!(columns.iter().all(|c| c.path.contains("/d3/")), "{what}");
+
+            let cross = keyed("cross");
+            assert_eq!(cross.len(), 1, "{what}: one intersection");
+            let x = cross[0];
+            assert!(
+                x.path.contains(&format!("{}d3/", row(1))),
+                "{what}: {}",
+                x.path
+            );
+            assert_eq!(x.fill, t.cross(t.stripe), "{what}");
+            // Rune reports a border's colour only when it has width; the width itself
+            // (theme::LINE, 2 pt) isn't in the headless tree.
+            assert_eq!(x.border_color, Some(t.accent), "{what}: the accent border");
+            assert!(x.radius > 0.0, "{what}: rounded");
+
+            let frozen = |i: usize| {
+                let at = format!("{}name/frozen", row(i));
+                els.iter().find(|e| e.path.ends_with(&at)).unwrap()
+            };
+            assert_eq!(
+                frozen(0).fill,
+                t.row,
+                "{what}: frozen cells keep the rows' fill"
+            );
+            assert_eq!(frozen(1).fill, t.stripe, "{what}: and their stripes");
+            assert_eq!(frozen(2).fill, t.row, "{what}");
+            let weight = |i: usize| {
+                let at = format!("{}name/", row(i));
+                let name = els
+                    .iter()
+                    .find(|e| e.path.contains(&at) && e.role == "text");
+                name.unwrap().text_style.as_ref().unwrap().weight
+            };
+            assert!(weight(1) > weight(0), "{what}: the selected Name is bold");
+        }
+    }
+
+    /// #78: a single click on a grid cell moves the crosshair there and stays on the grid; a
+    /// double click opens that employee on that day in the day view, as Enter does.
+    #[test]
+    fn crosshair_click_moves_double_click_opens() {
+        let tmp = tempfile::tempdir().unwrap();
+        let s = monthly_state(tmp.path());
+        let row = first_active(&s);
+        let id = s.monthly.rows[row].employee_id;
+        let mut rt = runtime(s);
+        rt.settle_all();
+        rt.frame(0.0);
+        let at = format!("/emp-{id}/d5/cell");
+        let r = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.path.ends_with(&at))
+            .unwrap_or_else(|| panic!("no {at}"))
+            .visible;
+        let (x, y) = (r[0] + r[2] / 2.0, r[1] + r[3] / 2.0);
+        rt.pointer_move(x, y);
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(0.05);
+        assert_eq!(
+            read(&mut rt, |s| (s.route, s.monthly.cursor)),
+            (
+                Route::Shell(Section::Monthly),
+                keymap::Cursor { row, col: 4 }
+            ),
+            "a click moves the crosshair only"
+        );
+        rt.frame(1.0);
+        for _ in 0..2 {
+            rt.pointer_down(x, y);
+            rt.pointer_up(x, y);
+        }
+        rt.frame(0.05);
+        assert_eq!(
+            read(&mut rt, |s| s.route),
+            Route::Shell(Section::Attendance)
+        );
+        assert_eq!(
+            read(&mut rt, |s| (
+                s.attendance.date.to_string(),
+                s.attendance.form
+            )),
+            ("2026-11-05".to_owned(), Some(id)),
+            "a double click opens the day"
+        );
+    }
+
+    /// #78: the crosshair's cell scrolls into view, whole and clear of the frozen Name and
+    /// Agency: out to the last day, back across the frozen boundary, and to the first day.
+    #[test]
+    fn crosshair_cell_scrolls_into_view() {
+        let tmp = tempfile::tempdir().unwrap();
+        let s = monthly_state(tmp.path());
+        let (id, days) = (s.monthly.rows[0].employee_id, s.monthly.calendar.len());
+        let mut rt = runtime(s);
+        let check = |rt: &mut Runtime<State>, what: &str| {
+            rt.settle_all();
+            rt.frame(0.0);
+            let day = read(rt, |s| s.monthly.cursor.col);
+            let els = rt.elements();
+            let at = |col: &str| {
+                let at = format!("/emp-{id}/{col}");
+                els.iter()
+                    .find(|e| e.path.ends_with(&at))
+                    .unwrap_or_else(|| panic!("{what}: no {at}"))
+            };
+            let cell = at(&format!("d{}", day + 1));
+            let frozen = at("agency").visible;
+            let (v, r) = (cell.visible, cell.rect);
+            assert!(
+                (0..4).all(|i| (v[i] - r[i]).abs() < 0.5),
+                "{what}: day {} cut off: {r:?} shows {v:?}",
+                day + 1
+            );
+            assert!(
+                r[0] >= frozen[0] + frozen[2] - 0.5,
+                "{what}: day {} at {r:?} under the frozen columns ending at {}",
+                day + 1,
+                frozen[0] + frozen[2]
+            );
+        };
+        check(&mut rt, "the first day");
+        for _ in 1..days {
+            press(&mut rt, "l");
+        }
+        assert_eq!(read(&mut rt, |s| s.monthly.cursor.col), days - 1);
+        check(&mut rt, "the last day");
+        for _ in 0..days / 2 {
+            press(&mut rt, "h");
+        }
+        check(&mut rt, "back halfway");
+        for _ in 0..days {
+            press(&mut rt, "←");
+        }
+        assert_eq!(read(&mut rt, |s| s.monthly.cursor.col), 0);
+        check(&mut rt, "back to the first day");
+    }
+
     #[test]
     fn monthly_keys_move_change_month_filter_and_open_the_day() {
         let tmp = tempfile::tempdir().unwrap();
@@ -5665,7 +5877,10 @@ mod tests {
     /// Steps through `key` on `table` frame by frame (#84). On every frame each part of the
     /// selected row's `parts`-piece highlight (the row's own and each frozen cell's) stays inside that row
     /// and they share one top and height, so the frozen and scrolling columns move as one row,
-    /// and every text in the table is drawn over them. Returns whether the highlight moved.
+    /// and every text in the table is drawn over them. On the monthly grid (#78) the same holds
+    /// for the crosshair: the shaded days' parts of the row's band and the intersection move
+    /// level with it, each column tint stays inside its own cell, all in one column at one left and width.
+    /// Returns whether any of it moved.
     fn step_highlight(rt: &mut Runtime<State>, table: &str, key: &str, parts: usize) -> bool {
         let area = |a: [f32; 4], b: [f32; 4]| {
             let w = (a[0] + a[2]).min(b[0] + b[2]) - a[0].max(b[0]);
@@ -5700,7 +5915,45 @@ mod tests {
                 .filter(|e| e.key.as_deref() == Some("selection"))
                 .collect();
             assert_eq!(marks.len(), parts, "{what}: the highlight's parts");
-            for m in &marks {
+            let tint = |k: &str| -> Vec<&&rune::ElementInfo> {
+                mine.iter()
+                    .filter(|e| e.key.as_deref() == Some(k))
+                    .collect()
+            };
+            let (columns, cross) = (tint("column"), tint("cross"));
+            assert!(cross.len() <= 1, "{what}: {} intersections", cross.len());
+            // Each tint inside the grid cell it is drawn in, never over the header.
+            for m in columns.iter().chain(&cross) {
+                let v = m.visible;
+                moved |= m.rect != m.target;
+                if v[2] * v[3] < 0.5 {
+                    continue;
+                }
+                let home = &m.path[..m.path.find("/cell/").expect("in a day cell")];
+                let cell = mine.iter().find(|e| e.path == home).expect("its cell");
+                assert!(
+                    area(cell.rect, v) > v[2] * v[3] - 0.5,
+                    "{what}: {} at {v:?} outside its cell {:?}",
+                    m.path,
+                    cell.rect
+                );
+                assert!(area(header, v) < 0.5, "{what}: {} over the header", m.path);
+            }
+            let day = |p: &str| cell(p).map(|c| c.1);
+            if let Some(first) = columns.first() {
+                for c in &columns {
+                    let (a, b) = (c.visible, first.visible);
+                    assert_eq!(day(&c.path), day(&first.path), "{what}: one column");
+                    assert!(
+                        (a[0] - b[0]).abs() < 0.5 && (a[2] - b[2]).abs() < 0.5,
+                        "{what}: {} at {a:?}, {} at {b:?}: not one column",
+                        c.path,
+                        first.path
+                    );
+                }
+            }
+            let shaded = tint("row-tint");
+            for m in marks.iter().chain(&cross).chain(&shaded) {
                 let v = m.visible;
                 if v[2] * v[3] < 0.5 {
                     continue;
@@ -5723,7 +5976,7 @@ mod tests {
                     m.path,
                     marks[0].path
                 );
-                moved |= m.rect[1] != m.target[1];
+                moved |= m.rect != m.target;
             }
             for t in mine.iter().filter(|e| e.role == "text") {
                 let v = t.visible;
@@ -5744,7 +5997,10 @@ mod tests {
                     continue;
                 }
                 assert!(
-                    above.iter().all(|p| p.key() != Some("selection")),
+                    above.iter().all(|p| !matches!(
+                        p.key(),
+                        Some("selection" | "row-tint" | "column" | "cross")
+                    )),
                     "{what}: {:?} in {:?} under the highlight",
                     t.text,
                     mine
@@ -5757,13 +6013,14 @@ mod tests {
 
     /// #84: the selected row's highlight slides under the cells and inside its row, on the
     /// monthly grid with its frozen Name and Agency, scrolled sideways too, and on a plain table.
+    /// #78: on the grid j and k, and h and l, move the crosshair the same way.
     #[test]
     fn highlight_slides_inside_its_row() {
         let tmp = tempfile::tempdir().unwrap();
         let mut rt = runtime(monthly_state(tmp.path()));
         rt.settle_all();
         rt.frame(0.0);
-        for key in ["j", "j", "k"] {
+        for key in ["j", "j", "k", "l", "l", "h"] {
             assert!(
                 step_highlight(&mut rt, "monthly-table", key, 3),
                 "{key} slides"
@@ -5779,7 +6036,7 @@ mod tests {
             .into_iter()
             .any(|e| e.key.as_deref() == Some("name") && e.stuck > 0.0);
         assert!(stuck, "the grid scrolled under its frozen columns");
-        for key in ["j", "k"] {
+        for key in ["j", "k", "l", "h"] {
             assert!(
                 step_highlight(&mut rt, "monthly-table", key, 3),
                 "{key} slides"
