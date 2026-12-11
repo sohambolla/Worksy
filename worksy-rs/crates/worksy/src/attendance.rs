@@ -2,9 +2,9 @@
 //! marks, delete, the change history, and moving through days. The rules live in core.
 
 use rune::{Align, El, TextEdit, Tx, col, row};
-use rune_kit::{Button, ButtonVariant, Cell, Field, Kit, Select, TableState, TextInput};
-use worksy_core::models::{AttendanceHistory, AttendanceStatus, AttendanceType, Date};
-use worksy_core::{DayKind, DayRow, Mark};
+use rune_kit::{Button, ButtonVariant, Cell, Checkbox, Field, Kit, Select, TableState, TextInput};
+use worksy_core::models::{Agency, AttendanceHistory, AttendanceStatus, AttendanceType, Date};
+use worksy_core::{CopyPreview, CopySkip, DayKind, DayRow, Mark};
 
 use crate::keymap::{Cmd, Cursor};
 use crate::theme::Tone;
@@ -38,6 +38,43 @@ const TYPES: [AttendanceType; 6] = [
 ];
 
 const NO_TYPE: &str = "No type";
+
+/// The agency filter option for every agency.
+const ALL: &str = "All agencies";
+
+/// `Fri 4 Dec`, as the copy preview and its toast write a day.
+fn short_day(d: Date) -> String {
+    d.0.format("%a %-d %b").to_string()
+}
+
+fn skip_label(skip: CopySkip) -> &'static str {
+    match skip {
+        CopySkip::AlreadyMarked => "Already marked",
+        CopySkip::Leave => "Leave isn't copied",
+        CopySkip::DayOff => "A day off isn't copied",
+        CopySkip::JoinedLater => "Joined after that day",
+    }
+}
+
+/// The open copy preview (#72): the previous working day's marks and which are ticked.
+pub struct Copying {
+    pub preview: CopyPreview,
+    /// One per preview row.
+    pub ticked: Vec<bool>,
+    pub cursor: Cursor,
+}
+
+impl Copying {
+    fn ticked_ids(&self) -> Vec<i64> {
+        self.preview
+            .rows
+            .iter()
+            .zip(&self.ticked)
+            .filter(|(_, t)| **t)
+            .map(|(r, _)| r.employee_id)
+            .collect()
+    }
+}
 
 pub fn status_label(s: AttendanceStatus) -> &'static str {
     match s {
@@ -112,6 +149,8 @@ fn default_label(kind: &DayKind) -> String {
 pub enum Picker {
     Status,
     Type,
+    /// The day view's agency filter.
+    Agency,
 }
 
 pub struct Page {
@@ -120,6 +159,10 @@ pub struct Page {
     /// The rows the `/` search keeps.
     pub list: Vec<DayRow>,
     pub query: TextEdit,
+    /// The agency filter; `None` is every agency. The copy preview follows it.
+    pub agency: Option<i64>,
+    /// Active agencies, for the filter.
+    pub agencies: Vec<Agency>,
     pub calendar: DatePicker,
     /// The employee whose record the form edits.
     pub form: Option<i64>,
@@ -138,6 +181,11 @@ pub struct Page {
     pub cursor: Cursor,
     pub table: TableState,
     pub history_table: TableState,
+    /// The open copy preview.
+    pub copy: Option<Copying>,
+    pub copy_table: TableState,
+    /// Why the shown day can't take a copy; `None` when it can.
+    pub copy_blocked: Option<String>,
 }
 
 impl Default for Page {
@@ -147,6 +195,8 @@ impl Default for Page {
             default: DayKind::Working,
             list: Vec::new(),
             query: TextEdit::default(),
+            agency: None,
+            agencies: Vec::new(),
             calendar: DatePicker::default(),
             form: None,
             status: AttendanceStatus::Present,
@@ -161,6 +211,9 @@ impl Default for Page {
             cursor: Cursor::default(),
             table: TableState::default(),
             history_table: TableState::default(),
+            copy: None,
+            copy_table: TableState::default(),
+            copy_blocked: None,
         }
     }
 }
@@ -174,6 +227,14 @@ impl Page {
     fn row(&self, employee_id: i64) -> Option<&DayRow> {
         self.list.iter().find(|r| r.employee_id == employee_id)
     }
+
+    fn agency_name(&self, id: Option<i64>) -> Option<&str> {
+        let id = id?;
+        self.agencies
+            .iter()
+            .find(|a| a.id == id)
+            .map(|a| a.name.as_str())
+    }
 }
 
 impl State {
@@ -181,13 +242,21 @@ impl State {
     pub fn load_day(&mut self) {
         let p = &self.attendance;
         let query = p.query.text.trim().to_lowercase();
-        match self.db().attendance_by_date(p.date) {
-            Ok(day) => {
+        let agency = p.agency;
+        let loaded = self.db().attendance_by_date(p.date).and_then(|day| {
+            let db = self.db();
+            Ok((day, db.agencies("")?, db.copy_blocked(p.date)?))
+        });
+        match loaded {
+            Ok((day, agencies, blocked)) => {
                 let p = &mut self.attendance;
                 p.default = day.default;
+                p.agencies = agencies;
+                p.copy_blocked = blocked;
                 p.list = day
                     .rows
                     .into_iter()
+                    .filter(|r| agency.is_none_or(|a| r.agency_id == a))
                     .filter(|r| {
                         query.is_empty()
                             || r.name.to_lowercase().contains(&query)
@@ -196,6 +265,107 @@ impl State {
                     .collect();
             }
             Err(e) => self.toast = Some(Toast::error(e.to_string())),
+        }
+    }
+
+    pub fn filter_attendance(&mut self, agency: Option<i64>) {
+        self.attendance.agency = agency;
+        self.attendance.picker = None;
+        self.load_day();
+    }
+
+    /// Opens the copy preview of the previous working day's marks for the agency filter, or
+    /// toasts why the shown day can't take one.
+    pub fn open_copy_day(&mut self) {
+        let p = &self.attendance;
+        if let Some(why) = &p.copy_blocked {
+            self.toast = Some(Toast::info(why.clone()));
+            return;
+        }
+        match self.db().copy_preview(p.date, p.agency) {
+            Ok(preview) => {
+                let ticked = preview.rows.iter().map(|r| r.ticked()).collect();
+                self.form_error = None;
+                self.attendance.copy = Some(Copying {
+                    preview,
+                    ticked,
+                    cursor: Cursor::default(),
+                });
+                self.attendance.copy_table = TableState::default();
+            }
+            Err(e) => self.toast = Some(Toast::error(e.to_string())),
+        }
+    }
+
+    pub fn close_copy_day(&mut self) {
+        self.attendance.copy = None;
+        self.form_error = None;
+    }
+
+    /// Ticks or unticks row `i` of the copy preview; a skipped row stays unticked.
+    fn toggle_copy(&mut self, i: usize) {
+        if let Some(c) = &mut self.attendance.copy
+            && c.preview.rows.get(i).is_some_and(|r| r.skip.is_none())
+        {
+            c.ticked[i] = !c.ticked[i];
+        }
+    }
+
+    /// Ticks every row that can be copied.
+    fn tick_all_copy(&mut self) {
+        if let Some(c) = &mut self.attendance.copy {
+            for (t, r) in c.ticked.iter_mut().zip(&c.preview.rows) {
+                *t = r.skip.is_none();
+            }
+        }
+    }
+
+    /// Copies the ticked rows in one go, then toasts how many and from when.
+    pub fn finish_copy_day(&mut self) {
+        let Some(c) = &self.attendance.copy else {
+            return;
+        };
+        let ids = c.ticked_ids();
+        if ids.is_empty() {
+            self.form_error = Some("Tick at least one row to copy".into());
+            return;
+        }
+        let by = self
+            .session
+            .as_ref()
+            .map_or("admin", |s| s.username.as_str());
+        let p = &self.attendance;
+        match self.db().copy_previous_day(p.date, p.agency, &ids, by) {
+            Ok(report) => {
+                self.close_copy_day();
+                self.load_day();
+                let n = report.copied.len();
+                self.toast = Some(Toast::info(format!(
+                    "Copied {n} mark{} from {}",
+                    if n == 1 { "" } else { "s" },
+                    short_day(report.source)
+                )));
+            }
+            Err(e) => self.form_error = Some(e.to_string()),
+        }
+    }
+
+    /// The copy preview's keys.
+    fn copy_key(&mut self, cmd: Cmd, tx: &mut Tx) {
+        let Some(c) = &mut self.attendance.copy else {
+            return;
+        };
+        if c.cursor.step(cmd, c.preview.rows.len(), 1) {
+            if let Some(r) = c.cursor.pick(&c.preview.rows) {
+                tx.scroll_into_view_in("copy-table", format!("copy-{}", r.employee_id));
+            }
+            return;
+        }
+        let row = c.cursor.row;
+        match cmd {
+            Cmd::Toggle => self.toggle_copy(row),
+            Cmd::TickAll => self.tick_all_copy(),
+            _ => {}
         }
     }
 
@@ -361,6 +531,9 @@ impl State {
 
     /// The day view's keys.
     pub fn attendance_key(&mut self, cmd: Cmd, tx: &mut Tx) {
+        if self.attendance.copy.is_some() {
+            return self.copy_key(cmd, tx);
+        }
         let p = &mut self.attendance;
         if p.history.is_some() {
             if p.history_cursor.step(cmd, p.changes.len(), 1)
@@ -389,6 +562,7 @@ impl State {
                 };
             }
             (Cmd::Filter, _) => tx.focus("attendance-search", true),
+            (Cmd::CopyDay, _) => self.open_copy_day(),
             (Cmd::Mark(status), _) => self.quick_mark(status),
             (Cmd::Open, Some(id)) => {
                 self.open_attendance_form(id);
@@ -400,10 +574,12 @@ impl State {
         }
     }
 
-    /// Esc: the date picker, a drop-down, the form, then the history panel.
+    /// Esc: the copy preview, the date picker, a drop-down, the form, then the history panel.
     pub fn attendance_escape(&mut self) {
         let p = &mut self.attendance;
-        if p.calendar.open {
+        if p.copy.is_some() {
+            self.close_copy_day();
+        } else if p.calendar.open {
             p.calendar.open = false;
         } else if p.picker.is_some() {
             p.picker = None;
@@ -445,6 +621,19 @@ fn day_bar(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         ))
         .child(tool("Next day ›", "next-day", |s| s.step_day(1)))
         .child(tool("Today", "today", |s| s.show_day(worksy_core::today())))
+        .child(
+            Button::new("Copy previous day")
+                .variant(ButtonVariant::Neutral)
+                .disabled(p.copy_blocked.is_some())
+                .help(
+                    p.copy_blocked
+                        .clone()
+                        .unwrap_or_else(|| "Copy the previous working day's marks".into()),
+                )
+                .on_press(State::open_copy_day)
+                .build(k)
+                .key("copy-day"),
+        )
         .children(note)
 }
 
@@ -584,7 +773,7 @@ fn table(s: &State, k: &Kit) -> El {
         b
     })
     .selection(p.cursor.row, |s, i| s.attendance.cursor.row = i)
-    .empty(if p.query.text.trim().is_empty() {
+    .empty(if p.query.text.trim().is_empty() && p.agency.is_none() {
         "No active employees."
     } else {
         "No employees match the search."
@@ -645,6 +834,144 @@ fn history_modal(s: &State, k: &Kit, employee_id: i64, layer: &mut Vec<El>) {
     .build(s, k, layer);
 }
 
+/// The open copy preview's rows, or none.
+fn copy_rows(s: &State) -> &[worksy_core::CopyRow] {
+    s.attendance
+        .copy
+        .as_ref()
+        .map_or(&[], |c| c.preview.rows.as_slice())
+}
+
+/// The copy preview's table width; the dialog is this plus its padding.
+const COPY_TABLE_W: f32 = 960.0;
+
+/// The copy preview (#72): the previous working day's marks, a tick per row that can be
+/// copied, and the skipped ones greyed out with why.
+fn copy_modal(s: &State, k: &Kit, layer: &mut Vec<El>) {
+    let Some(c) = &s.attendance.copy else {
+        return;
+    };
+    let source = short_day(c.preview.source);
+    let ticked = c.ticked.iter().filter(|&&t| t).count();
+    let kit = k.clone();
+    let table = DataTable::new(
+        "copy-table",
+        (
+            |s| &s.attendance.copy_table,
+            |s| &mut s.attendance.copy_table,
+        ),
+        |s| copy_rows(s).len(),
+        |s, i| format!("copy-{}", copy_rows(s).get(i).map_or(0, |r| r.employee_id)),
+    )
+    .column("pick", "", 44.0, Align::Center)
+    .column("name", "Name", 0.0, Align::Start)
+    .column("agency", "Agency", 120.0, Align::Start)
+    .low()
+    .column("source", "Source", 100.0, Align::End)
+    .column("status", "Status", 120.0, Align::Start)
+    .column("type", "Type", 120.0, Align::Start)
+    .low()
+    .column("remarks", "Remarks", 0.0, Align::Start)
+    .cells(move |s, i, col| {
+        let Some(c) = &s.attendance.copy else {
+            return Cell::text("");
+        };
+        let Some(r) = c.preview.rows.get(i) else {
+            return Cell::text("");
+        };
+        let cell = match (col, r.skip) {
+            ("pick", Some(_)) => return Cell::text(""),
+            ("pick", None) => {
+                return Cell::el(
+                    Checkbox::new(c.ticked[i])
+                        .label(r.name.clone())
+                        .hide_label()
+                        .on_toggle(move |s: &mut State| s.toggle_copy(i))
+                        .build(&kit)
+                        .key("pick"),
+                );
+            }
+            ("name", _) => Cell::text(&r.name),
+            ("agency", _) => Cell::text(&r.agency_name),
+            ("source", _) => Cell::text(short_day(c.preview.source)),
+            ("status", None) => {
+                return Cell::el(chip(
+                    &kit,
+                    status_tone(r.status, 0.0),
+                    status_label(r.status),
+                ));
+            }
+            ("status", Some(_)) => Cell::text(status_label(r.status)),
+            // The type the copy saves: none takes the status's default (#74).
+            ("type", _) => Cell::text(
+                worksy_core::resolve_type(r.status, None, r.attendance_type).map_or("", type_label),
+            ),
+            (_, Some(skip)) => Cell::text(skip_label(skip)),
+            _ => Cell::text(r.remarks.clone().unwrap_or_default()),
+        };
+        if r.skip.is_some() { cell.muted() } else { cell }
+    })
+    .selection(c.cursor.row, |s, i| {
+        if let Some(c) = &mut s.attendance.copy {
+            c.cursor.row = i;
+        }
+    })
+    .empty(format!("Nobody was marked on {source}."))
+    .build(s, k);
+    let scope = s
+        .attendance
+        .agency_name(s.attendance.agency)
+        .map_or(String::new(), |a| format!(" in {a}"));
+    let mut modal = FormModal::new(
+        "copy-day",
+        format!("Copy {source} to {}", short_day(c.preview.target)),
+        State::close_copy_day,
+    )
+    .description(format!(
+        "{ticked} of {} mark(s){scope} ticked. Present and On site are ticked; tick Half day \
+         and Absent by hand. Existing marks and leave are never copied.",
+        c.preview.rows.len()
+    ))
+    .width(COPY_TABLE_W + 32.0)
+    .focus_cancel()
+    .child(col().key("copy-table-box").w(COPY_TABLE_W).child(table));
+    if ticked > 0 {
+        modal = modal.save(format!("Copy {ticked} mark(s)"), |s, _| s.finish_copy_day());
+    }
+    modal.build(s, k, layer);
+}
+
+/// The day view's agency filter.
+fn agency_filter(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
+    let p = &s.attendance;
+    let mut names = vec![ALL];
+    names.extend(p.agencies.iter().map(|a| a.name.as_str()));
+    Select::new("attendance-agency-filter", &names)
+        .label("Filter by agency")
+        .current(Some(p.agency_name(p.agency).unwrap_or(ALL)))
+        .width(200.0)
+        .open(p.picker == Some(Picker::Agency))
+        .on_toggle(|s: &mut State| {
+            let p = &mut s.attendance.picker;
+            *p = if *p == Some(Picker::Agency) {
+                None
+            } else {
+                Some(Picker::Agency)
+            };
+        })
+        .on_close(|s: &mut State| s.attendance.picker = None)
+        .on_choose(|s: &mut State, v: &str, _: &mut Tx| {
+            let id = s
+                .attendance
+                .agencies
+                .iter()
+                .find(|a| a.name == v)
+                .map(|a| a.id);
+            s.filter_attendance(id);
+        })
+        .build(k, layer)
+}
+
 pub fn page(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
     let p = &s.attendance;
     let mut page = col()
@@ -659,20 +986,24 @@ pub fn page(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
     if let Some(id) = p.form {
         form_modal(s, k, id, layer);
     }
+    copy_modal(s, k, layer);
     let marked = p.list.iter().filter(|r| r.record.is_some()).count();
     page = page.child(panel(
         k,
         "attendance-panel",
         format!("{} · {marked} marked", p.date.0.format("%A, %-d %B %Y")),
         Some(p.list.len()),
-        vec![search(
-            k,
-            "attendance-search",
-            "Search name or agency",
-            &p.query,
-            |s| &mut s.attendance.query,
-            State::load_day,
-        )],
+        vec![
+            search(
+                k,
+                "attendance-search",
+                "Search name or agency",
+                &p.query,
+                |s| &mut s.attendance.query,
+                State::load_day,
+            ),
+            agency_filter(s, k, layer),
+        ],
         table(s, k),
     ));
     crate::widgets::screen(s, "attendance-scroll", page)
