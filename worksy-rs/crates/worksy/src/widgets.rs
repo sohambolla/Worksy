@@ -6,7 +6,7 @@ use std::borrow::Cow;
 use std::rc::Rc;
 
 use chrono::{Datelike, NaiveDate};
-use rune::{Align, El, ScrollSpec, TextEdit, Tx, col, el, row, text};
+use rune::{Align, El, ScrollSpec, TextEdit, TextStyle, Tx, col, el, row, text};
 use rune_kit::{
     Button, ButtonVariant, Cell, ControlSize, Dialog, Keybind, KeybindMetrics, Kit, Placement,
     Popover, SegmentedControl, Table, TableColumn, TableState, TableStyle, TextInput,
@@ -518,6 +518,49 @@ pub fn rows_fitting(h: f32) -> usize {
 /// A table cell's padding on each side (rune-kit's default).
 pub const CELL_PAD: f32 = 10.0;
 
+/// The widest date the app shows: every date column is as wide as it (#73).
+pub const DATE: &str = "2026-12-31";
+/// The widest timestamp to the minute, and to the second.
+pub const MINUTE: &str = "2026-12-31 23:59";
+pub const SECOND: &str = "2026-12-31 23:59:59";
+/// The widest day counts a table shows: a sign, three digits and two decimals.
+pub const DAYS: [&str; 2] = ["-000.25", "+000.25"];
+/// A weekday's three letters, as the Day columns show them.
+pub const WEEKDAYS: [&str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+
+/// The most a [`DataTable::fit`] column takes. Its texts are short formats; one fitted to row
+/// data (phones, codes, an unchecked import row) never grows past this on a long value, which
+/// then cuts off with an ellipsis and shows whole on hover.
+const FIT_CAP: f32 = 240.0;
+
+/// `text`'s width in `font`, in points at 100% (zoom scales the window, not the points). Of
+/// text on several lines, its widest line.
+pub fn text_width(text: &str, font: TextStyle) -> f32 {
+    rune::text::measure(text, &[], font, None).0
+}
+
+/// A column wide enough for content `widest` points wide plus the cell padding, rounded up so
+/// a zoomed layout never cuts it by a fraction of a point.
+pub fn fit(widest: f32) -> f32 {
+    (widest + 2.0 * CELL_PAD + 2.0).ceil()
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Every `(table key, column id)` built with [`DataTable::fit`] on this thread: the
+    /// columns the no-cut-off check reads.
+    pub static FITTED: std::cell::RefCell<std::collections::BTreeSet<(String, String)>> =
+        Default::default();
+}
+
+/// A table column: rune-kit's, whether it is low priority (hidden below
+/// [`Breakpoint::Wide`]), and for a fixed-format column the widest texts it shows.
+struct Column {
+    column: TableColumn,
+    low: bool,
+    fit: Option<Vec<String>>,
+}
+
 /// Finds a table's [`TableState`] in the app state.
 type Lens = (fn(&State) -> &TableState, fn(&mut State) -> &mut TableState);
 /// Moves the keymap's selection to row `i`.
@@ -534,8 +577,7 @@ pub struct DataTable {
     get_mut: fn(&mut State) -> &mut TableState,
     len: fn(&State) -> usize,
     row_id: fn(&State, usize) -> String,
-    /// Each column, and whether it is low priority (hidden below [`Breakpoint::Wide`]).
-    columns: Vec<(TableColumn, bool)>,
+    columns: Vec<Column>,
     cells: Option<Cells>,
     actions: Option<(f32, Actions)>,
     selection: Option<(usize, Pick)>,
@@ -574,24 +616,52 @@ impl DataTable {
     }
 
     /// A column `w` points wide, or sharing the free width when `w` is 0 (at least 140, past
-    /// which the table scrolls sideways). Numbers and dates take [`Align::End`].
-    pub fn column(mut self, id: &str, title: &str, w: f32, align: Align) -> DataTable {
+    /// which the table scrolls sideways). Text in it cuts off with an ellipsis and shows whole
+    /// on hover; dates, numbers, phones and codes take [`Self::date`] or [`Self::fit`] instead.
+    pub fn column(self, id: &str, title: &str, w: f32, align: Align) -> DataTable {
         let c = TableColumn::new(id, title).align(align).resizable(false);
-        self.columns.push((
-            if w > 0.0 {
-                c.width(w)
-            } else {
-                c.flex(1.0).min(140.0)
-            },
-            false,
-        ));
+        self.push(if w > 0.0 {
+            c.width(w)
+        } else {
+            c.flex(1.0).min(140.0)
+        })
+    }
+
+    /// A column sharing the free width, at least `min` points wide. Its text cuts off with an
+    /// ellipsis and shows whole on hover.
+    pub fn flex(self, id: &str, title: &str, min: f32, align: Align) -> DataTable {
+        let c = TableColumn::new(id, title).align(align).resizable(false);
+        self.push(c.flex(1.0).min(min))
+    }
+
+    /// A fixed-format column (numbers, phones, codes) that never cuts off: as wide as the
+    /// widest of `widest` and its title, in the header font and the body faces, plus the cell
+    /// padding.
+    pub fn fit<S: AsRef<str>>(
+        mut self,
+        id: &str,
+        title: &str,
+        widest: impl IntoIterator<Item = S>,
+        align: Align,
+    ) -> DataTable {
+        self = self.push(TableColumn::new(id, title).align(align).resizable(false));
+        if let Some(c) = self.columns.last_mut() {
+            c.fit = Some(widest.into_iter().map(|t| t.as_ref().to_owned()).collect());
+        }
         self
     }
 
-    /// A column sharing the free width, at least `min` points wide.
-    pub fn flex(mut self, id: &str, title: &str, min: f32, align: Align) -> DataTable {
-        let c = TableColumn::new(id, title).align(align).resizable(false);
-        self.columns.push((c.flex(1.0).min(min), false));
+    /// A date column, [`Self::fit`] to [`DATE`].
+    pub fn date(self, id: &str, title: &str) -> DataTable {
+        self.fit(id, title, [DATE], Align::End)
+    }
+
+    fn push(mut self, column: TableColumn) -> DataTable {
+        self.columns.push(Column {
+            column,
+            low: false,
+            fit: None,
+        });
         self
     }
 
@@ -599,7 +669,7 @@ impl DataTable {
     /// [`Breakpoint::Wide`]. Its value stays in the row's edit form.
     pub fn low(mut self) -> DataTable {
         if let Some(c) = self.columns.last_mut() {
-            c.1 = true;
+            c.low = true;
         }
         self
     }
@@ -663,11 +733,13 @@ impl DataTable {
         let (len_fn, row_id) = (self.len, self.row_id);
         let len = len_fn(s);
         let wide = s.breakpoint() == Breakpoint::Wide;
-        let shown = |c: &(TableColumn, bool)| wide || !c.1;
+        let shown = |c: &Column| wide || !c.low;
         let frozen = self.columns[..self.frozen.min(self.columns.len())]
             .iter()
             .filter(|c| shown(c))
             .count();
+        let header = TableStyle::from_kit(k).header_font;
+        let faces = [header, k.ty.body, k.ty.body.features("'tnum' 1")];
         let mut table = Table::new(self.get, self.get_mut, len_fn, move |s: &State, i| {
             Cow::Owned(row_id(s, i))
         })
@@ -680,14 +752,27 @@ impl DataTable {
             cell_pad: CELL_PAD,
             font: k.ty.body,
             // `Cell::mono` keeps the body face, with tabular digits so numbers line up.
-            mono: k.ty.body.features("'tnum' 1"),
+            mono: faces[2],
             header_text: k.c.text_base,
             rule: t.border,
             selected: NONE,
             ..TableStyle::from_kit(k)
         });
-        for (c, _) in self.columns.into_iter().filter(shown) {
-            table = table.column(c);
+        for c in self.columns.into_iter().filter(shown) {
+            let Some(widest) = c.fit else {
+                table = table.column(c.column);
+                continue;
+            };
+            #[cfg(test)]
+            FITTED.with(|f| {
+                f.borrow_mut()
+                    .insert((self.key.clone(), c.column.id().to_owned()))
+            });
+            let w = widest
+                .iter()
+                .flat_map(|t| faces.map(|f| text_width(t, f)))
+                .fold(text_width(c.column.title(), header), f32::max);
+            table = table.column(c.column.width(fit(w).min(FIT_CAP)));
         }
         if let Some((w, _)) = &self.actions {
             table = table.column(

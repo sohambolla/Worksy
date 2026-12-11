@@ -12,7 +12,7 @@ use worksy_core::models::{Agency, Date, LeaveTransaction, LeaveTransactionType a
 use crate::keymap::{Cmd, Cursor};
 use crate::ui::{State, heading, muted};
 use crate::widgets::{
-    DataTable, FormModal, Toast, panel, row_button, row_button_tx, search, year_bar,
+    DAYS, DataTable, FormModal, Toast, panel, row_button, row_button_tx, search, year_bar,
 };
 
 /// The filter option for every agency.
@@ -481,16 +481,16 @@ fn balance_table(s: &State, k: &Kit) -> El {
     )
     .column("name", "Name", 0.0, Align::Start)
     .column("agency", "Agency", 130.0, Align::Start)
-    .column("per-month", "Per month", 80.0, Align::End)
+    .fit("per-month", "Per month", DAYS, Align::End)
     .low()
-    .column("carry", "Carried", 70.0, Align::End)
-    .column("accrued", "Accrued", 70.0, Align::End)
+    .fit("carry", "Carried", DAYS, Align::End)
+    .fit("accrued", "Accrued", DAYS, Align::End)
     .low()
-    .column("taken", "Taken", 60.0, Align::End)
-    .column("adjusted", "Adjusted", 76.0, Align::End)
-    .column("lapsed", "Lapsed", 66.0, Align::End)
-    .column("balance", "Balance", 70.0, Align::End)
-    .column("projected", "Year end", 76.0, Align::End)
+    .fit("taken", "Taken", DAYS, Align::End)
+    .fit("adjusted", "Adjusted", DAYS, Align::End)
+    .fit("lapsed", "Lapsed", DAYS, Align::End)
+    .fit("balance", "Balance", DAYS, Align::End)
+    .fit("projected", "Year end", DAYS, Align::End)
     .cells(|s, i, col| {
         let b = &s.leave.list[i];
         let n = |v: f64| Cell::text(days(v)).mono();
@@ -530,9 +530,9 @@ fn ledger_table(s: &State, k: &Kit) -> El {
         |s| s.leave.rows.len(),
         |s, i| format!("ledger-{}", s.leave.rows[i].id),
     )
-    .column("date", "Date", 110.0, Align::End)
+    .date("date", "Date")
     .column("kind", "Type", 130.0, Align::Start)
-    .column("amount", "Days", 70.0, Align::End)
+    .fit("amount", "Days", DAYS, Align::End)
     .column("remarks", "Reason", 0.0, Align::Start)
     .column("by", "By", 100.0, Align::Start)
     .cells(|s, i, col| {

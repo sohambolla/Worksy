@@ -745,7 +745,7 @@ fn first_run(s: &State, k: &Kit) -> El {
                 |s, i| format!("count-{}", counts(s)[i].0),
             )
             .column("table", "Table", 0.0, Align::Start)
-            .column("rows", "Rows", 90.0, Align::End)
+            .fit("rows", "Rows", ["0000000"], Align::End)
             .cells(|s, i, col| {
                 let (table, n) = counts(s)[i];
                 match col {
