@@ -66,8 +66,6 @@ static FONTS: &[&[u8]] = &[
     include_bytes!("../assets/fonts/JetBrainsMonoNerdFont-Medium.ttf"),
     include_bytes!("../assets/fonts/JetBrainsMonoNerdFont-SemiBold.ttf"),
     include_bytes!("../assets/fonts/JetBrainsMonoNerdFont-Bold.ttf"),
-    include_bytes!("../assets/fonts/JetBrainsMonoNerdFont-Italic.ttf"),
-    include_bytes!("../assets/fonts/JetBrainsMonoNerdFont-BoldItalic.ttf"),
 ];
 
 fn spec() -> AppSpec<ui::State> {
@@ -6958,33 +6956,25 @@ mod tests {
         );
         let sample = "↑ ↓ ‹ › – · — … → ← × − + P OS H HDPL HDCO PL CO WO HO A";
         for weight in [400.0, 500.0, 600.0, 700.0] {
-            for italic in [false, true] {
-                let mut style = TextStyle::new(14.0, weight);
-                if italic {
-                    style = style.italic();
-                }
-                let layout = ts.layout_rich(sample, &[], style, 1.0, None);
-                let mut glyphs = 0usize;
-                for line in layout.lines() {
-                    for item in line.items() {
-                        if let rune::text::parley::PositionedLayoutItem::GlyphRun(gr) = item {
-                            for g in gr.glyphs() {
-                                assert_ne!(
-                                    g.id, 0,
-                                    "missing glyph (.notdef) at weight {weight} italic={italic}"
-                                );
-                                glyphs += 1;
-                            }
+            let style = TextStyle::new(14.0, weight);
+            let layout = ts.layout_rich(sample, &[], style, 1.0, None);
+            let mut glyphs = 0usize;
+            for line in layout.lines() {
+                for item in line.items() {
+                    if let rune::text::parley::PositionedLayoutItem::GlyphRun(gr) = item {
+                        for g in gr.glyphs() {
+                            assert_ne!(g.id, 0, "missing glyph (.notdef) at weight {weight}");
+                            glyphs += 1;
                         }
                     }
                 }
-                assert!(glyphs > 0);
-                assert_eq!(
-                    resolved_family_of(&TextLayout::Single(layout)).as_deref(),
-                    Some(theme::FONT_FAMILY),
-                    "weight {weight} italic={italic} resolved outside bundled font"
-                );
             }
+            assert!(glyphs > 0);
+            assert_eq!(
+                resolved_family_of(&TextLayout::Single(layout)).as_deref(),
+                Some(theme::FONT_FAMILY),
+                "weight {weight} resolved outside bundled font"
+            );
         }
     }
 }
