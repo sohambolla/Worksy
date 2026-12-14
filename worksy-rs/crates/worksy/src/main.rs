@@ -2028,6 +2028,182 @@ mod tests {
         assert_snapshot("holidays_empty", s);
     }
 
+    /// #102: go to 2027, check the button visibility rules, open the preview with C, verify its
+    /// dates, cancel with Esc (nothing saved), reopen, press Enter to copy, and verify the copied
+    /// list, toast, and hidden button.
+    #[test]
+    fn copy_holidays_by_keyboard() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut rt = runtime(holiday_state(tmp.path()));
+
+        // 2026 already has holidays: button is hidden and C does nothing.
+        assert!(rt.find("copy-holidays").is_none());
+        press(&mut rt, "C");
+        assert!(read(&mut rt, |s| s.holidays.copy.is_none()));
+
+        // 2028 is empty and 2027 is empty: button is hidden and C does nothing.
+        press(&mut rt, "L");
+        press(&mut rt, "L");
+        assert_eq!(read(&mut rt, |s| s.holidays.year), 2028);
+        assert!(rt.find("copy-holidays").is_none());
+        press(&mut rt, "C");
+        assert!(read(&mut rt, |s| s.holidays.copy.is_none()));
+
+        // Back to 2027: empty year, 2026 has holidays -> button shows.
+        press(&mut rt, "H");
+        assert_eq!(read(&mut rt, |s| s.holidays.year), 2027);
+        assert!(rt.find("copy-holidays").is_some());
+        assert_eq!(
+            rt.elements()
+                .iter()
+                .find(|e| e.path.ends_with("/copy-holidays/label"))
+                .and_then(|e| e.text.as_deref()),
+            Some("Copy from 2026")
+        );
+
+        // C opens the preview; Esc cancels without saving anything.
+        press(&mut rt, "C");
+        assert!(rt.find("copy-holidays-dialog").is_some());
+        rt.update(|s, _| {
+            keymap::tests::assert_no_clash("copy holidays", &keymap::active(s));
+            let c = s.holidays.copy.as_ref().expect("preview open");
+            assert_eq!(c.year, 2027);
+            assert_eq!(c.rows.len(), 25);
+            assert_eq!(c.rows[0].source_date.to_string(), "2026-01-01");
+            assert_eq!(c.rows[0].date.to_string(), "2027-01-01");
+            assert_eq!(c.rows[3].source_date.to_string(), "2026-01-26");
+            assert_eq!(c.rows[3].date.to_string(), "2027-01-26");
+        });
+        let row0_texts: Vec<String> = rt
+            .elements()
+            .iter()
+            .filter(|e| e.path.contains("/copy-holiday-0/"))
+            .filter_map(|e| e.text.clone())
+            .collect();
+        assert!(
+            row0_texts.iter().any(|t| t == "2026-01-01 → 2027-01-01"),
+            "{row0_texts:?}"
+        );
+        assert!(row0_texts.iter().any(|t| t == "Fri"), "{row0_texts:?}");
+        assert!(
+            row0_texts.iter().any(|t| t == "New Year's Day"),
+            "{row0_texts:?}"
+        );
+        assert!(row0_texts.iter().any(|t| t == "Holiday"), "{row0_texts:?}");
+
+        press(&mut rt, "j");
+        assert_eq!(
+            read(&mut rt, |s| s.holidays.copy.as_ref().unwrap().cursor.row),
+            1
+        );
+        press(&mut rt, "Esc");
+        rt.update(|s, _| {
+            assert!(s.holidays.copy.is_none());
+            assert!(s.holidays.list.is_empty());
+            assert!(s.db().holidays(2027).unwrap().is_empty());
+        });
+
+        // Reopen, focus Cancel and press Enter -> cancels without saving.
+        press(&mut rt, "C");
+        assert!(rt.find("copy-holidays-dialog").is_some());
+        rt.update(|_, tx| tx.focus("form-cancel", false));
+        press(&mut rt, "Enter");
+        rt.update(|s, _| {
+            assert!(s.holidays.copy.is_none());
+            assert!(s.db().holidays(2027).unwrap().is_empty());
+        });
+
+        // Reopen and press Enter -> copies all 25 holidays, updates the list, hides the button.
+        press(&mut rt, "C");
+        press(&mut rt, "Enter");
+        rt.update(|s, _| {
+            assert!(s.holidays.copy.is_none());
+            assert_eq!(s.holidays.list.len(), 25);
+            assert_eq!(s.holidays.list[0].date.to_string(), "2027-01-01");
+            assert_eq!(s.holidays.list[0].name, "New Year's Day");
+            assert_eq!(s.holidays.list[24].date.to_string(), "2027-12-25");
+            assert_eq!(s.holidays.list[24].name, "Christmas");
+            assert!(!s.holidays.can_copy);
+        });
+        assert_eq!(
+            toast_text(&mut rt).as_deref(),
+            Some("Copied 25 holidays from 2026. Check festival dates.")
+        );
+        assert!(rt.find("copy-holidays").is_none());
+
+        // Copied holidays can be edited as usual.
+        press(&mut rt, "e");
+        assert!(read(&mut rt, |s| s.holidays.form.is_some()));
+        press(&mut rt, "Esc");
+        press(&mut rt, "Esc");
+    }
+
+    /// #102: snapshots of the empty 2027 year with the Copy from 2026 button, the preview modal,
+    /// and the list after copying, in Mocha and Latte.
+    #[test]
+    fn copy_holidays_snapshots() {
+        use worksy_core::Theme;
+        let tmp = tempfile::tempdir().unwrap();
+        for theme in [Theme::Mocha, Theme::Latte] {
+            let suffix = if theme == Theme::Latte { "_latte" } else { "" };
+            let state_for = |step: &str| {
+                let dir = tmp.path().join(format!("{theme:?}-{step}"));
+                std::fs::create_dir(&dir).unwrap();
+                let mut s = holiday_state(&dir);
+                s.settings.theme = theme;
+                s.show_holidays(2027);
+                s
+            };
+
+            let s = state_for("empty");
+            assert!(s.holidays.list.is_empty());
+            assert!(s.holidays.can_copy);
+            let rt = assert_snapshot_at(&format!("holidays_copy_empty{suffix}"), s, ui::WINDOW);
+            assert!(rt.find("copy-holidays").is_some());
+
+            let mut s = state_for("preview");
+            s.open_copy_holidays();
+            let rt = assert_snapshot_at(&format!("holidays_copy_preview{suffix}"), s, ui::WINDOW);
+            assert!(
+                rt.elements().iter().any(|e| e.backdrop_blur > 0.0),
+                "preview blurs the page behind it"
+            );
+            assert_eq!(
+                element(&rt, "modal-title").text.as_deref(),
+                Some("Copy 2026's holidays to 2027")
+            );
+            assert_eq!(
+                element(&rt, "modal-subtitle").text.as_deref(),
+                Some("25 holidays")
+            );
+            assert_eq!(
+                element(&rt, "copy-holiday-warning").text.as_deref(),
+                Some(
+                    "Festival dates such as Diwali, Holi and Eid change every year. Check them after copying."
+                )
+            );
+            assert!(rt.find("form-keys").is_some(), "key-hint row shown");
+            let panel = element(&rt, "copy-holidays-dialog").rect;
+            let cancel = element(&rt, "form-cancel").rect;
+            let copy = element(&rt, "form-save").rect;
+            assert!(
+                (cancel[0] - panel[0] - 16.0).abs() < 1.0,
+                "Cancel {cancel:?} not at left of {panel:?}"
+            );
+            assert!(
+                (panel[0] + panel[2] - (copy[0] + copy[2]) - 16.0).abs() < 1.0,
+                "Copy {copy:?} not at right of {panel:?}"
+            );
+
+            let mut s = state_for("copied");
+            s.open_copy_holidays();
+            s.finish_copy_holidays(&mut rune::Tx::default());
+            assert_eq!(s.holidays.list.len(), 25);
+            let rt = assert_snapshot_at(&format!("holidays_copied{suffix}"), s, ui::WINDOW);
+            assert!(rt.find("copy-holidays").is_none());
+        }
+    }
+
     /// j/k, G and gg move the highlighted row, scrolling it into the table's view; a click on
     /// a row moves the keymap's selection too.
     #[test]

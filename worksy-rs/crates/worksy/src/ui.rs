@@ -448,6 +448,7 @@ impl State {
             }
         }
         if section == Section::Calendar {
+            self.close_copy_holidays();
             self.close_holiday_form();
             self.show_holidays(self.holidays.year);
         }

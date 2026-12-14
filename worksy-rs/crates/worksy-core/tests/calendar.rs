@@ -172,3 +172,124 @@ fn refusals() {
     assert_eq!(msg(db.remove_holiday(9999)), "Holiday not found");
     assert_eq!(db.all::<Holiday>().unwrap().len(), 25);
 }
+
+#[test]
+fn copy_year_keeps_names_kinds_and_shifts_dates() {
+    let (_t, db) = fixture();
+    let src = db.holidays(2026).unwrap();
+    assert_eq!(src.len(), 25);
+
+    let preview = db.preview_copy_holidays(2027).unwrap();
+    assert_eq!(preview.len(), 25);
+    assert!(
+        db.holidays(2027).unwrap().is_empty(),
+        "preview saves nothing"
+    );
+    for (p, s) in preview.iter().zip(&src) {
+        assert_eq!(p.source_date, s.date);
+        assert_eq!(p.date.year(), 2027);
+        assert_eq!(p.date.0.month(), s.date.0.month());
+        assert_eq!(p.date.0.day(), s.date.0.day());
+        assert_eq!(p.name, s.name);
+        assert_eq!(p.kind, s.kind);
+    }
+
+    let copied = db.copy_holidays(2027).unwrap();
+    assert_eq!(copied.len(), 25);
+    let got = db.holidays(2027).unwrap();
+    assert_eq!(got, copied);
+    for (g, s) in got.iter().zip(&src) {
+        assert_eq!(g.date.year(), 2027);
+        assert_eq!(g.date.0.month(), s.date.0.month());
+        assert_eq!(g.date.0.day(), s.date.0.day());
+        assert_eq!(g.name, s.name);
+        assert_eq!(g.kind, s.kind);
+    }
+    assert_eq!(
+        db.day_kind(d("2027-01-26")).unwrap(),
+        holiday("Republic Day")
+    );
+    assert_eq!(db.day_kind(d("2027-11-10")).unwrap(), DayKind::Working);
+}
+
+#[test]
+fn copy_year_handles_leap_day() {
+    let (_t, db) = fixture();
+    db.add_holiday(d("2024-01-01"), "New Year", HolidayKind::Standard)
+        .unwrap();
+    db.add_holiday(d("2024-02-29"), "Leap Day", HolidayKind::Optional)
+        .unwrap();
+
+    let copied = db.copy_holidays(2025).unwrap();
+    assert_eq!(copied.len(), 2);
+    assert_eq!(copied[0].date, d("2025-01-01"));
+    assert_eq!(copied[0].name, "New Year");
+    assert_eq!(copied[0].kind, HolidayKind::Standard);
+    assert_eq!(copied[1].date, d("2025-02-28"));
+    assert_eq!(copied[1].name, "Leap Day");
+    assert_eq!(copied[1].kind, HolidayKind::Optional);
+}
+
+#[test]
+fn copy_year_is_atomic_on_partway_failure() {
+    // Collision when both Feb 28 and Feb 29 exist in a leap year and are copied to a non-leap year.
+    let (_t, db) = fixture();
+    db.add_holiday(d("2024-01-26"), "Republic Day", HolidayKind::Standard)
+        .unwrap();
+    db.add_holiday(d("2024-02-28"), "Day One", HolidayKind::Standard)
+        .unwrap();
+    db.add_holiday(d("2024-02-29"), "Day Two", HolidayKind::Optional)
+        .unwrap();
+    let err = db.copy_holidays(2025).unwrap_err();
+    assert!(matches!(err, Error::Refused(_)), "{err:?}");
+    assert!(
+        db.holidays(2025).unwrap().is_empty(),
+        "collision part-way must roll back earlier inserts"
+    );
+
+    // Trigger failure mid-transaction when copying 2026 -> 2027.
+    db.conn()
+        .execute_batch(
+            "CREATE TEMP TRIGGER fail_third_holiday BEFORE INSERT ON holidays
+             WHEN NEW.date = '2027-01-15'
+             BEGIN SELECT RAISE(ABORT, 'simulated failure'); END;",
+        )
+        .unwrap();
+    assert!(db.copy_holidays(2027).is_err());
+    assert!(
+        db.holidays(2027).unwrap().is_empty(),
+        "mid-transaction error must save nothing"
+    );
+}
+
+#[test]
+fn copy_year_refuses_non_empty_target_and_empty_source() {
+    let (_t, db) = fixture();
+    fn refusal<T: std::fmt::Debug>(r: worksy_core::Result<T>) -> String {
+        match r {
+            Err(Error::Refused(m)) => m,
+            other => panic!("expected a refusal, got {other:?}"),
+        }
+    }
+
+    // Source year 2024 is empty.
+    assert_eq!(
+        refusal(db.preview_copy_holidays(2025)),
+        "No holidays in 2024 to copy"
+    );
+    assert_eq!(
+        refusal(db.copy_holidays(2025)),
+        "No holidays in 2024 to copy"
+    );
+
+    // Target year 2027 already has a holiday.
+    let existing = db
+        .add_holiday(d("2027-01-26"), "Republic Day", HolidayKind::Standard)
+        .unwrap();
+    assert_eq!(
+        refusal(db.preview_copy_holidays(2027)),
+        "2027 already has holidays"
+    );
+    assert_eq!(refusal(db.copy_holidays(2027)), "2027 already has holidays");
+    assert_eq!(db.holidays(2027).unwrap(), std::slice::from_ref(&existing));
+}
