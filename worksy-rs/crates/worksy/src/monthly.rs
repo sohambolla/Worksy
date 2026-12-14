@@ -4,7 +4,7 @@
 //! core's `monthly_report`.
 
 use chrono::{Datelike, NaiveDate};
-use rune::{Align, El, TextEdit, TextStyle, Tx, col, el, icon, row, text};
+use rune::{Align, El, TextEdit, TextStyle, Tx, col, el, row, text};
 use rune_kit::{
     Button, ButtonVariant, Cell, ControlSize, IconButton, IconButtonVariant, Kit, Placement,
     Popover, Select, TableState, TableStyle,
@@ -19,9 +19,10 @@ use crate::theme::{self, LINE, Tokens, Tone, tokens};
 use crate::ui::{Section, State, heading};
 use crate::widgets::{
     Breakpoint, CELL_PAD, CHIP_RADIUS, DataTable, Toast, WEEKDAYS, chip, dialog_room, faces, fit,
-    fit_width, highlight, key_hints, panel, popover_motion, search, slide, text_width,
+    fit_width, highlight, key_hints, panel, picker_button, popover_motion, search, slide,
+    text_width,
 };
-use rune_kit::glyphs::{CALENDAR, CHEVRON_LEFT, CHEVRON_RIGHT};
+use rune_kit::glyphs::{CHEVRON_LEFT, CHEVRON_RIGHT};
 
 /// The filter option for every agency.
 const ALL: &str = "All agencies";
@@ -512,17 +513,8 @@ fn month_picker(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
     let m = p.month_picker;
     let (year, month) = (p.year, p.month);
     let label = p.first().0.format("%B %Y").to_string();
-    let chevron = k.glyph.chevron_down;
-    let trigger = Button::new(label.clone())
-        .icon(&CALENDAR)
+    let trigger = picker_button(k, label)
         .help("Pick a month  D")
-        .label_with(move |font, ink| {
-            row()
-                .gap(6.0)
-                .items_center()
-                .child(text(label).font(font).color(ink))
-                .child(icon(chevron, 14.0).color(ink))
-        })
         .on_press(move |s: &mut State| {
             let p = &mut s.monthly.month_picker;
             *p = if p.open {

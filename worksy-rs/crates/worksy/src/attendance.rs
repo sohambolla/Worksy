@@ -2,7 +2,10 @@
 //! marks, delete, the change history, and moving through days. The rules live in core.
 
 use rune::{Align, El, TextEdit, Tx, col, row, text};
-use rune_kit::{Button, ButtonVariant, Cell, Checkbox, Field, Kit, Select, TableState, TextInput};
+use rune_kit::glyphs::{CHEVRON_LEFT, CHEVRON_RIGHT};
+use rune_kit::{
+    Button, ButtonVariant, Cell, Checkbox, Field, IconButton, Kit, Select, TableState, TextInput,
+};
 use worksy_core::models::{Agency, AttendanceHistory, AttendanceStatus, AttendanceType, Date};
 use worksy_core::{CopyPreview, CopySkip, DayKind, DayRow, Mark};
 
@@ -575,7 +578,7 @@ impl State {
         match (cmd, selected) {
             (Cmd::PrevDay, _) => self.step_day(-1),
             (Cmd::NextDay, _) => self.step_day(1),
-            (Cmd::Today, _) => self.show_day(worksy_core::today()),
+            (Cmd::Today, _) => self.show_day(self.db().today()),
             (Cmd::PickDate, _) => {
                 let d = p.date;
                 p.calendar = DatePicker {
@@ -613,15 +616,22 @@ impl State {
     }
 }
 
-/// Prev/next day, the date picker and Today.
+/// The day bar (#100): on the left, previous and next day as chevron icon buttons round the
+/// date picker, which reads Today on today; on the right, Copy previous day. On a narrow
+/// window Copy wraps onto its own line and stays right.
 fn day_bar(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
     let p = &s.attendance;
-    let tool = |label: &str, key: &str, f: fn(&mut State)| {
-        Button::new(label)
-            .variant(ButtonVariant::Neutral)
-            .on_press(f)
+    let step = |glyph, key: &str, label: &str, by: i64| {
+        IconButton::new(glyph)
+            .label(label)
+            .on_press(move |s: &mut State| s.step_day(by))
             .build(k)
             .key(key)
+    };
+    let label = if p.date == s.db().today() {
+        "Today".to_string()
+    } else {
+        p.date.0.format("%a %-d %b %Y").to_string()
     };
     let note = match &p.default {
         DayKind::Working => None,
@@ -633,32 +643,40 @@ fn day_bar(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         .flex_wrap()
         .gap(8.0)
         .items_center()
-        .child(tool("‹ Previous day", "prev-day", |s| s.step_day(-1)))
-        .child(date_picker(
-            k,
-            layer,
-            "attendance-date",
-            p.date,
-            p.calendar,
-            |s| &mut s.attendance.calendar,
-            State::show_day,
-        ))
-        .child(tool("Next day ›", "next-day", |s| s.step_day(1)))
-        .child(tool("Today", "today", |s| s.show_day(worksy_core::today())))
         .child(
-            Button::new("Copy previous day")
-                .variant(ButtonVariant::Neutral)
-                .disabled(p.copy_blocked.is_some())
-                .help(
-                    p.copy_blocked
-                        .clone()
-                        .unwrap_or_else(|| "Copy the previous working day's marks".into()),
-                )
-                .on_press(State::open_copy_day)
-                .build(k)
-                .key("copy-day"),
+            row()
+                .key("day-nav")
+                .gap(8.0)
+                .items_center()
+                .child(step(&CHEVRON_LEFT, "prev-day", "Previous day", -1))
+                .child(date_picker(
+                    k,
+                    layer,
+                    "attendance-date",
+                    label,
+                    p.date,
+                    p.calendar,
+                    |s| &mut s.attendance.calendar,
+                    State::show_day,
+                ))
+                .child(step(&CHEVRON_RIGHT, "next-day", "Next day", 1)),
         )
         .children(note)
+        .child(
+            row().key("day-actions").grow(1.0).justify_end().child(
+                Button::new("Copy previous day")
+                    .variant(ButtonVariant::Neutral)
+                    .disabled(p.copy_blocked.is_some())
+                    .help(
+                        p.copy_blocked
+                            .clone()
+                            .unwrap_or_else(|| "Copy the previous working day's marks".into()),
+                    )
+                    .on_press(State::open_copy_day)
+                    .build(k)
+                    .key("copy-day"),
+            ),
+        )
 }
 
 fn form_modal(s: &State, k: &Kit, employee_id: i64, layer: &mut Vec<El>) {
