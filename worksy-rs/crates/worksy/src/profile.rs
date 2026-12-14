@@ -61,8 +61,7 @@ pub struct Info {
     /// The newest backup's time (local, as `local` shows it), if there is one.
     pub last_backup: Option<String>,
     pub version: String,
-    pub git_rev: String,
-    pub rune_rev: String,
+    pub authors: String,
 }
 
 #[derive(Default)]
@@ -124,8 +123,7 @@ impl State {
                     counts,
                     last_backup: worksy_core::last_backup(&self.data_dir).map(local),
                     version: worksy_core::version().into(),
-                    git_rev: env!("WORKSY_GIT_REV").into(),
-                    rune_rev: env!("WORKSY_RUNE_REV").into(),
+                    authors: worksy_core::authors(),
                 })
             }
             Err(e) => self.toast = Some(Toast::error(e.to_string())),
@@ -157,7 +155,9 @@ impl State {
                 if let Some(i) = &self.profile.info {
                     tx.copy(format!(
                         "Worksy {} (git {}), Rune {}",
-                        i.version, i.git_rev, i.rune_rev
+                        i.version,
+                        env!("WORKSY_GIT_REV"),
+                        env!("WORKSY_RUNE_REV")
                     ));
                     self.toast = Some(Toast::info("Version details copied"));
                 }
@@ -521,8 +521,12 @@ fn about(s: &State, k: &Kit) -> El {
     if let Some(i) = &s.profile.info {
         body = body
             .child(line(k, "about-version", "Version", mono(k, &i.version)))
-            .child(line(k, "about-git", "Git revision", mono(k, &i.git_rev)))
-            .child(line(k, "about-rune", "Rune revision", mono(k, &i.rune_rev)));
+            .child(line(
+                k,
+                "about-authors",
+                "Developed by",
+                value(k, &i.authors),
+            ));
     }
     card(s, k, Card::About, "About", vec![], body)
 }

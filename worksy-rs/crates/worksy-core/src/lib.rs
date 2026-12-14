@@ -58,3 +58,33 @@ pub use settings::{Settings, Theme, ZOOM_MAX, ZOOM_MIN, ZOOM_STEP, settings_file
 pub fn version() -> &'static str {
     env!("CARGO_PKG_VERSION")
 }
+
+/// The app authors from the workspace manifest, joined for display.
+pub fn authors() -> String {
+    format_authors(env!("CARGO_PKG_AUTHORS"))
+}
+
+fn format_authors(raw: &str) -> String {
+    let list: Vec<&str> = raw
+        .split(':')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .collect();
+    match list.as_slice() {
+        [] => String::new(),
+        [one] => (*one).to_owned(),
+        [first @ .., last] => format!("{} & {last}", first.join(", ")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn workspace_authors_formatted() {
+        assert_eq!(authors(), "Soham Bolla & Varun Verma");
+        assert_eq!(format_authors("Alice"), "Alice");
+        assert_eq!(format_authors("Alice:Bob:Carol"), "Alice, Bob & Carol");
+    }
+}
