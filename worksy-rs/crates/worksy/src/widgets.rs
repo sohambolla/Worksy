@@ -965,6 +965,7 @@ type Lens = (fn(&State) -> &TableState, fn(&mut State) -> &mut TableState);
 type Pick = fn(&mut State, usize);
 type Cells = Box<dyn Fn(&State, usize, &str) -> Cell>;
 type Actions = Box<dyn Fn(&State, usize, &Kit) -> Vec<El>>;
+type Header = Box<dyn Fn(&State, &str, &Kit) -> Option<El>>;
 
 /// A bordered table on rune-kit's Table: a sticky header row, thin row dividers, per-column
 /// width and alignment, the keymap's selected row, a fixed actions column on the right, frozen
@@ -981,6 +982,7 @@ pub struct DataTable {
     selection: Option<(usize, Pick)>,
     frozen: usize,
     header_height: f32,
+    headers: Option<Header>,
     empty: String,
     fill: bool,
     max_rows: usize,
@@ -1007,6 +1009,7 @@ impl DataTable {
             selection: None,
             frozen: 0,
             header_height: HEADER_HEIGHT,
+            headers: None,
             empty: String::new(),
             fill: false,
             max_rows: MAX_ROWS,
@@ -1115,6 +1118,14 @@ impl DataTable {
         self
     }
 
+    /// What column `id`'s header shows in place of its title, inside the header cell's
+    /// padding, or `None` for the title; rune-kit keeps the cell's role, label, rules and sort
+    /// chevron (#95).
+    pub fn headers(mut self, f: impl Fn(&State, &str, &Kit) -> Option<El> + 'static) -> DataTable {
+        self.headers = Some(Box::new(f));
+        self
+    }
+
     /// Fewer rows than [`MAX_ROWS`] before it scrolls, for a dialog on a short window.
     pub fn max_rows(mut self, n: usize) -> DataTable {
         self.max_rows = n.clamp(1, MAX_ROWS);
@@ -1185,6 +1196,9 @@ impl DataTable {
                     pick(s, i);
                 }
             });
+        }
+        if let Some(f) = self.headers {
+            table = table.header_cell(f);
         }
         let kit = Rc::new(k.clone());
         let (cells, actions) = (self.cells, self.actions.map(|(_, f)| f));

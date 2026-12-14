@@ -4438,6 +4438,104 @@ mod tests {
         check(&mut rt, "back to the first day");
     }
 
+    /// #95: the crosshair's day header carries the column's tint (as over a plain row), edge
+    /// to edge, in a dark flavour and in Latte; only that header, and it follows
+    /// l, h, the arrows and a click. The header keeps its role, label and rule.
+    #[test]
+    fn crosshair_tints_its_day_header() {
+        for flavour in [worksy_core::Theme::Mocha, worksy_core::Theme::Latte] {
+            let what = format!("{flavour:?}");
+            let tmp = tempfile::tempdir().unwrap();
+            let mut s = monthly_state(tmp.path());
+            s.settings.theme = flavour;
+            let id = s.monthly.rows[0].employee_id;
+            let t = theme::tokens_of(flavour);
+            let mut rt = runtime(s);
+            let tinted = |rt: &mut Runtime<State>, day: usize, how: &str| {
+                rt.settle_all();
+                rt.frame(0.0);
+                assert_eq!(read(rt, |s| s.monthly.cursor.col), day - 1, "{what} {how}");
+                let els = rt.elements();
+                let tints: Vec<_> = els
+                    .iter()
+                    .filter(|e| e.key.as_deref() == Some("head-tint") && !e.exiting)
+                    .collect();
+                assert_eq!(tints.len(), 1, "{what} {how}: one tinted header");
+                let at = format!("/header/d{day}/");
+                assert!(
+                    tints[0].path.contains(&at),
+                    "{what} {how}: {}",
+                    tints[0].path
+                );
+                assert_eq!(tints[0].fill, t.select(t.row), "{what} {how}");
+                let head = els
+                    .iter()
+                    .find(|e| e.path.ends_with(&format!("/header/d{day}")))
+                    .unwrap();
+                assert_eq!(head.role, "columnheader", "{what} {how}");
+                let (r, h) = (tints[0].rect, head.rect);
+                assert!(
+                    (0..4).all(|i| (r[i] - h[i]).abs() < 0.5),
+                    "{what} {how}: tint {r:?} covers the header {h:?}"
+                );
+                assert!(
+                    els.iter()
+                        .any(|e| e.path.ends_with(&format!("/header/d{day}/rule"))),
+                    "{what} {how}: the column rule stays"
+                );
+                let a11y = rt.accessibility_json().to_string();
+                let label = read(rt, |s| {
+                    monthly::day_title(worksy_core::models::Date(
+                        chrono::NaiveDate::from_ymd_opt(s.monthly.year, s.monthly.month, 1)
+                            .unwrap()
+                            + chrono::TimeDelta::days(day as i64 - 1),
+                    ))
+                });
+                assert_eq!(
+                    a11y.matches(&format!("\"{}\"", label.replace('\n', "\\n")))
+                        .count(),
+                    1,
+                    "{what} {how}: the header is read once, by its label"
+                );
+            };
+            tinted(&mut rt, 1, "at the start");
+            press(&mut rt, "l");
+            press(&mut rt, "l");
+            tinted(&mut rt, 3, "after l l");
+            press(&mut rt, "h");
+            tinted(&mut rt, 2, "after h");
+            // Mid-slide, the header's tint is where the body's column tint is.
+            rt.key(key_event("→"));
+            rt.frame(0.0);
+            rt.frame(0.05);
+            let x = |key: &str| {
+                let e = rt
+                    .elements()
+                    .into_iter()
+                    .find(|e| e.key.as_deref() == Some(key));
+                e.unwrap_or_else(|| panic!("{what}: no {key}")).rect[0]
+            };
+            let (head, column) = (x("head-tint"), x("column"));
+            assert!((head - column).abs() < 0.5, "{what}: {head} vs {column}");
+            tinted(&mut rt, 3, "after →");
+            press(&mut rt, "←");
+            tinted(&mut rt, 2, "after ←");
+            let at = format!("/emp-{id}/d5/cell");
+            let r = rt
+                .elements()
+                .into_iter()
+                .find(|e| e.path.ends_with(&at))
+                .unwrap_or_else(|| panic!("no {at}"))
+                .visible;
+            let (x, y) = (r[0] + r[2] / 2.0, r[1] + r[3] / 2.0);
+            rt.pointer_move(x, y);
+            rt.pointer_down(x, y);
+            rt.pointer_up(x, y);
+            rt.frame(0.05);
+            tinted(&mut rt, 5, "after a click");
+        }
+    }
+
     #[test]
     fn monthly_keys_move_change_month_filter_and_open_the_day() {
         let tmp = tempfile::tempdir().unwrap();
