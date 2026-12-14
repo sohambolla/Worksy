@@ -4856,10 +4856,15 @@ mod tests {
             rt.key(rune::KeyEvent::from(rune::Key::Tab));
             rt.frame(0.05);
         }
-        assert_eq!(focused(&mut rt).as_deref(), Some("export"), "Tab reaches Export…");
+        assert_eq!(
+            focused(&mut rt).as_deref(),
+            Some("export"),
+            "Tab reaches Export…"
+        );
         press(&mut rt, "Enter");
         assert!(
-            read(&mut rt, |s| s.exports.ask.is_some() || s.export.what.is_some()),
+            read(&mut rt, |s| s.exports.ask.is_some()
+                || s.export.what.is_some()),
             "Enter on a focused Export… opens it"
         );
     }
