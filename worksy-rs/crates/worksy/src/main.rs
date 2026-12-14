@@ -4769,10 +4769,99 @@ mod tests {
         s
     }
 
+    /// #106: in Mocha and Latte, each row's Export… is a filled button, not a ghost one.
     #[test]
     fn exports_page_snapshot() {
+        use worksy_core::Theme;
+        for (theme, name) in [(Theme::Mocha, "exports"), (Theme::Latte, "exports_latte")] {
+            let tmp = tempfile::tempdir().unwrap();
+            let mut s = exports_state(tmp.path());
+            s.settings.theme = theme;
+            let rt = assert_snapshot_at(name, s, ui::WINDOW);
+            let buttons: Vec<_> = rt
+                .elements()
+                .into_iter()
+                .filter(|e| e.key.as_deref() == Some("export") && e.path.contains("/rows/"))
+                .collect();
+            assert_eq!(buttons.len(), 5, "{name}: one per row");
+            let table = element(&rt, "table").fill;
+            for b in buttons {
+                // Opaque and unlike the table behind it. On the selected row, whose fill is the
+                // button's, the button's shadow outline shows it.
+                assert!(
+                    b.fill.a > 0.5 && b.fill != table,
+                    "{name}: {} has no fill",
+                    b.path
+                );
+            }
+        }
+    }
+
+    /// #106: clicking a row's Export… or Enter on the selected row opens that row's export, and
+    /// a Tab-focused Export… opens with Enter.
+    #[test]
+    fn exports_row_button_click_and_enter() {
+        use export::What;
         let tmp = tempfile::tempdir().unwrap();
-        assert_snapshot("exports", exports_state(tmp.path()));
+        let mut rt = runtime(exports_state(&tmp.path().join("data")));
+        rt.settle_all();
+        rt.frame(0.0);
+        let row_button = |rt: &Runtime<State>, i: usize| {
+            let e = rt
+                .elements()
+                .into_iter()
+                .find(|e| {
+                    e.key.as_deref() == Some("export") && e.path.contains(&format!("/export-{i}/"))
+                })
+                .unwrap_or_else(|| panic!("no Export… on row {i}"));
+            (e.rect[0] + e.rect[2] / 2.0, e.rect[1] + e.rect[3] / 2.0)
+        };
+        let close = |rt: &mut Runtime<State>| {
+            press(rt, "Esc");
+            rt.settle_all();
+            rt.frame(0.3);
+            assert_eq!(read(rt, |s| (s.exports.ask, s.export.what)), (None, None));
+        };
+
+        // Click: Leave asks its year, Employees opens straight away.
+        let (x, y) = row_button(&rt, 2);
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(0.1);
+        assert_eq!(read(&mut rt, |s| s.exports.ask), Some(What::Leave(2026)));
+        close(&mut rt);
+        let (x, y) = row_button(&rt, 1);
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(0.1);
+        assert_eq!(read(&mut rt, |s| s.export.what), Some(What::Employees));
+        close(&mut rt);
+
+        // Enter on the selected row.
+        rt.update(|s, _| s.exports.cursor.row = 3);
+        press(&mut rt, "Enter");
+        assert_eq!(read(&mut rt, |s| s.export.what), Some(What::CompOff));
+        close(&mut rt);
+
+        // Tab to an Export… button, then Enter presses it.
+        let focused = |rt: &mut Runtime<State>| {
+            let mut f = None;
+            rt.update(|_, tx| f = tx.focused().map(str::to_owned));
+            f
+        };
+        for _ in 0..30 {
+            if focused(&mut rt).as_deref() == Some("export") {
+                break;
+            }
+            rt.key(rune::KeyEvent::from(rune::Key::Tab));
+            rt.frame(0.05);
+        }
+        assert_eq!(focused(&mut rt).as_deref(), Some("export"), "Tab reaches Export…");
+        press(&mut rt, "Enter");
+        assert!(
+            read(&mut rt, |s| s.exports.ask.is_some() || s.export.what.is_some()),
+            "Enter on a focused Export… opens it"
+        );
     }
 
     /// The month, year and scope steps of an export (#81), in `theme`.
