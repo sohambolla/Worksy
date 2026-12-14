@@ -436,6 +436,7 @@ impl State {
         self.form_error = None;
         self.nav_open = false;
         self.legend = false;
+        let back = self.route != Route::Shell(section);
         self.route = Route::Shell(section);
         self.dashboard.intro = None;
         if section == Section::Dashboard {
@@ -478,7 +479,12 @@ impl State {
         }
         if section == Section::Monthly {
             self.monthly_escape();
-            self.load_month();
+            // Coming back from another section shows this month again (#107).
+            if back {
+                self.show_this_month();
+            } else {
+                self.load_month();
+            }
         }
         if section == Section::Flags {
             self.close_flag_review();

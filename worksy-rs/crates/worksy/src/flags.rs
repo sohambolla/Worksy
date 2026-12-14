@@ -9,7 +9,7 @@ use worksy_core::{FlagCounts, ListedFlag};
 use crate::keymap::{Cmd, Cursor};
 use crate::ui::{Action, State, heading};
 use crate::widgets::{
-    Confirm, DataTable, FormModal, MINUTE, Toast, panel, row_button, row_button_tx,
+    Confirm, DataTable, FormModal, MINUTE, Panel, Toast, row_button, row_button_tx,
 };
 
 /// The filter chips, in order; `None` is all flags.
@@ -190,18 +190,19 @@ pub fn page(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
                     title(status).to_lowercase().replace(' ', "-")
                 ))
         })
-        .chain([crate::export::button(k, "flag-export", |_| {
-            crate::export::What::Flags
-        })])
         .collect();
-    page = page.child(panel(
-        k,
-        "flag-panel",
-        "Attendance flags",
-        Some(p.list.len()),
-        chips,
-        flag_table(s, k),
-    ));
+    page = page.child(
+        Panel::new("flag-panel")
+            .count(p.list.len())
+            .centre(chips)
+            .footer(
+                vec![crate::export::button(k, "flag-export", |_| {
+                    crate::export::What::Flags
+                })],
+                Vec::new(),
+            )
+            .build(k, flag_table(s, k)),
+    );
     crate::widgets::screen(s, "flags-scroll", page)
 }
 

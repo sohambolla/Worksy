@@ -10,7 +10,7 @@ use worksy_core::models::{Date, Holiday, HolidayKind};
 use crate::keymap::{Cmd, Cursor};
 use crate::ui::{Action, State, heading, muted};
 use crate::widgets::{
-    Confirm, DATE, DataTable, FormModal, Toast, WEEKDAYS, panel, row_button, row_button_tx,
+    Confirm, DATE, DataTable, FormModal, Panel, Toast, WEEKDAYS, row_button, row_button_tx,
     year_bar,
 };
 
@@ -422,9 +422,9 @@ pub fn page(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         })
         .build(k)
         .key("add-holiday");
-    let mut tools = vec![year_bar(k, "year-bar", h.year, State::show_holidays)];
+    let mut actions = Vec::new();
     if h.can_copy {
-        tools.push(
+        actions.push(
             Button::new(format!("Copy from {}", h.year - 1))
                 .variant(ButtonVariant::Neutral)
                 .on_press(|s: &mut State| s.open_copy_holidays())
@@ -432,7 +432,7 @@ pub fn page(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
                 .key("copy-holidays"),
         );
     }
-    tools.push(add);
+    actions.push(add);
     let page = col()
         .key("holidays")
         .w_full()
@@ -443,13 +443,12 @@ pub fn page(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
             "holiday-rule",
             "Every Sunday and the 2nd and 4th Saturdays are weekly offs. Holidays are non-working days; optional holidays stay working days.",
         ))
-        .child(panel(
-            k,
-            "holiday-panel",
-            format!("Holidays {}", h.year),
-            Some(h.list.len()),
-            tools,
-            holiday_table(s, k),
-        ));
+        .child(
+            Panel::new("holiday-panel")
+                .count(h.list.len())
+                .centre(vec![year_bar(k, "year-bar", h.year, State::show_holidays)])
+                .actions(actions)
+                .build(k, holiday_table(s, k)),
+        );
     crate::widgets::screen(s, "holidays-scroll", page)
 }

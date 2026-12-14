@@ -13,7 +13,7 @@ use crate::keymap::{Cmd, Cursor};
 use crate::theme::Tone;
 use crate::ui::{Action, State, heading, muted};
 use crate::widgets::{
-    self, Confirm, DataTable, DatePicker, FormModal, SECOND, Toast, chip, date_picker, panel,
+    self, Confirm, DataTable, DatePicker, FormModal, Panel, SECOND, Toast, chip, date_picker,
     row_button, row_button_tx, search,
 };
 
@@ -1150,24 +1150,24 @@ pub fn page(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
     }
     copy_modal(s, k, layer);
     let marked = p.list.iter().filter(|r| r.record.is_some()).count();
-    page = page.child(panel(
-        k,
-        "attendance-panel",
-        format!("{} · {marked} marked", p.date.0.format("%A, %-d %B %Y")),
-        Some(p.list.len()),
-        vec![
-            search(
-                k,
-                "attendance-search",
-                "Search name or agency",
-                &p.query,
-                |s| &mut s.attendance.query,
-                State::load_day,
-            ),
-            agency_filter(s, k, layer),
-            crate::widgets::legend(s, k, layer),
-        ],
-        table(s, k),
-    ));
+    // The date is the day bar's; the panel keeps the live counts.
+    page = page.child(
+        Panel::new("attendance-panel")
+            .count(p.list.len())
+            .note(format!("{marked} marked"))
+            .centre(vec![
+                search(
+                    k,
+                    "attendance-search",
+                    "Search name or agency",
+                    &p.query,
+                    |s| &mut s.attendance.query,
+                    State::load_day,
+                ),
+                agency_filter(s, k, layer),
+            ])
+            .actions(vec![crate::widgets::legend(s, k, layer)])
+            .build(k, table(s, k)),
+    );
     crate::widgets::screen(s, "attendance-scroll", page)
 }

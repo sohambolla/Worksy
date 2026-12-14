@@ -4577,6 +4577,175 @@ mod tests {
         assert!(!read(&mut rt, |s| s.legend));
     }
 
+    /// #107: Monthly has no This month button. Another month, another section and back shows
+    /// the database's this month; `t` still jumps to it and `?` lists it.
+    #[test]
+    fn monthly_resets_to_this_month_on_return() {
+        let tmp = tempfile::tempdir().unwrap();
+        let s = monthly_state(tmp.path());
+        s.db().set_today(Some("2026-12-02".parse().unwrap()));
+        let mut rt = runtime(s);
+        rt.settle_all();
+        rt.frame(0.0);
+        assert!(rt.find("this-month").is_none(), "no This month button");
+        let month = |rt: &mut Runtime<State>| read(rt, |s| (s.monthly.year, s.monthly.month));
+        press(&mut rt, "H");
+        press(&mut rt, "H");
+        assert_eq!(month(&mut rt), (2026, 9));
+        // Another section and back.
+        rt.update(|s, _| s.go(Section::Employees));
+        rt.frame(0.1);
+        rt.update(|s, _| s.go(Section::Monthly));
+        rt.frame(0.2);
+        assert_eq!(month(&mut rt), (2026, 12), "back on this month");
+        // Staying on the report keeps the month.
+        press(&mut rt, "L");
+        rt.update(|s, _| s.go(Section::Monthly));
+        assert_eq!(month(&mut rt), (2027, 1));
+        press(&mut rt, "t");
+        assert_eq!(month(&mut rt), (2026, 12), "t");
+        rt.update(|s, _| keymap::tests::assert_no_clash("monthly", &keymap::active(s)));
+        press(&mut rt, "?");
+        rt.settle_all();
+        rt.frame(1.0);
+        assert!(
+            rt.elements()
+                .iter()
+                .any(|e| e.text.as_deref() == Some("This month")),
+            "? lists t"
+        );
+    }
+
+    /// #107: Employees, Leave and Monthly in Mocha and Latte, and their panels' slots: the
+    /// count left, search and filters centred, actions right, file actions in the footer under
+    /// the table. At 100%, 200% and 640 pt the slots never overlap and every control is in its
+    /// slot.
+    #[test]
+    fn panels_count_centre_actions_and_footer() {
+        use worksy_core::Theme;
+        type Open = fn(&std::path::Path) -> State;
+        /// Each control's key and the panel slot it sits in.
+        type Slots = &'static [(&'static str, &'static str)];
+        let screens: [(&str, Open, Slots); 3] = [
+            (
+                "employees",
+                employees_state,
+                &[
+                    ("employee-search", "panel-centre"),
+                    ("employee-agency-filter-trigger", "panel-centre"),
+                    ("add-employee", "panel-tools"),
+                    ("import-employees", "panel-files"),
+                    ("employee-export", "panel-files"),
+                    ("import-template", "panel-templates"),
+                ],
+            ),
+            (
+                "leave",
+                leave_state,
+                &[
+                    ("leave-search", "panel-centre"),
+                    ("leave-agency-filter-trigger", "panel-centre"),
+                    ("leave-year-bar", "panel-centre"),
+                    ("opening-import", "panel-files"),
+                    ("leave-export", "panel-files"),
+                    ("opening-template", "panel-templates"),
+                ],
+            ),
+            (
+                "monthly",
+                monthly_state,
+                &[
+                    ("monthly-search", "panel-centre"),
+                    ("monthly-agency-filter-trigger", "panel-centre"),
+                    ("legend-button", "panel-tools"),
+                    ("monthly-export", "panel-files"),
+                ],
+            ),
+        ];
+        for (name, open, slots) in screens {
+            let tmp = tempfile::tempdir().unwrap();
+            let mut s = open(&tmp.path().join("latte"));
+            s.settings.theme = Theme::Latte;
+            assert_snapshot(&format!("{name}_latte"), s);
+            for (mode, size, zoom) in [
+                ("100%", ui::WINDOW, 100u16),
+                ("200%", ui::WINDOW, 200u16),
+                ("640pt", (640.0, 1080.0), 100u16),
+            ] {
+                let what = format!("{name} {mode}");
+                let mut s = open(&tmp.path().join(mode));
+                s.settings.zoom = zoom;
+                let mut rt = runtime_at(s, size);
+                rt.settle_all();
+                rt.frame(0.0);
+                for (key, slot) in slots {
+                    let e = element(&rt, key);
+                    assert!(
+                        e.path.contains(&format!("/{slot}/")),
+                        "{what}: {key} not in {slot}: {}",
+                        e.path
+                    );
+                }
+                let count = element(&rt, "panel-count");
+                assert!(count.path.contains("/panel-info/"), "{what}");
+                assert!(
+                    rt.find("opening-tools").is_none(),
+                    "{what}: nothing above the panel"
+                );
+                let rect = |key: &str| element(&rt, key).rect;
+                let overlap = |a: [f32; 4], b: [f32; 4]| {
+                    a[0] < b[0] + b[2] - 0.5
+                        && b[0] < a[0] + a[2] - 0.5
+                        && a[1] < b[1] + b[3] - 0.5
+                        && b[1] < a[1] + a[3] - 0.5
+                };
+                // No two controls (nor the count) overlap.
+                let mut keys: Vec<&str> = slots.iter().map(|(k, _)| *k).collect();
+                keys.push("panel-count");
+                for (i, a) in keys.iter().enumerate() {
+                    for b in &keys[i + 1..] {
+                        let (ra, rb) = (rect(a), rect(b));
+                        assert!(!overlap(ra, rb), "{what}: {a} {ra:?} over {b} {rb:?}");
+                    }
+                }
+                let (table, footer) = (rect("table"), rect("panel-footer"));
+                assert!(
+                    footer[1] >= table[1] + table[3],
+                    "{what}: footer {footer:?} not under the table {table:?}"
+                );
+                if mode == "100%" {
+                    // On one line, the centre sits midway between the info and the actions.
+                    let (info, centre, tools) = (
+                        rect("panel-info"),
+                        rect("panel-centre"),
+                        rect("panel-tools"),
+                    );
+                    let left = centre[0] - (info[0] + info[2]);
+                    let right = tools[0] - (centre[0] + centre[2]);
+                    let cy = |r: [f32; 4]| r[1] + r[3] / 2.0;
+                    assert!(
+                        (cy(info) - cy(centre)).abs() < 1.0 && (cy(tools) - cy(centre)).abs() < 1.0,
+                        "{what}: not one line"
+                    );
+                    assert!(
+                        (left - right).abs() < 1.0,
+                        "{what}: centre {centre:?} not midway between {info:?} and {tools:?}"
+                    );
+                    // The footer shows in the window, the table scrolling inside the panel.
+                    assert!(
+                        footer[1] + footer[3] <= size.1,
+                        "{what}: footer {footer:?} below the window"
+                    );
+                    let (files, templates) = (rect("panel-files"), rect("panel-templates"));
+                    assert!(
+                        files[0] < templates[0],
+                        "{what}: files left, templates right"
+                    );
+                }
+            }
+        }
+    }
+
     /// #80: the picker and the legend by pointer: the trigger, ‹ ›, a month; the help button,
     /// and a click outside to close.
     #[test]
@@ -4600,8 +4769,10 @@ mod tests {
             (2027, 2)
         );
         click(&mut rt, "next-month", 0.7);
-        click(&mut rt, "this-month", 0.8);
-        let today = worksy_core::today();
+        // #107: no This month button; t does it.
+        assert!(rt.find("this-month").is_none());
+        press(&mut rt, "t");
+        let today = read(&mut rt, |s| s.db().today());
         assert_eq!(
             read(&mut rt, |s| (s.monthly.year, s.monthly.month)),
             (today.year(), chrono::Datelike::month(&today.0))
@@ -4610,20 +4781,24 @@ mod tests {
         click(&mut rt, "legend-button", 0.9);
         rt.frame(1.3);
         assert!(read(&mut rt, |s| s.legend));
-        // The help button sits round in the panel's toolbar, right after Export.
+        // The help button sits round at the panel's top right; Export… is in its footer (#107).
         let help = rt
             .elements()
             .into_iter()
             .find(|e| e.key.as_deref() == Some("legend-button"))
             .unwrap();
-        assert!(help.path.contains("/monthly-panel/"), "{}", help.path);
+        assert!(help.path.contains("/panel-tools/"), "{}", help.path);
         assert!(
             (help.rect[2] - help.rect[3]).abs() < 0.5,
             "round: {:?}",
             help.rect
         );
-        let export = element(&rt, "monthly-export").rect;
-        assert!(help.rect[0] > export[0] + export[2] - 0.5, "after Export");
+        let export = element(&rt, "monthly-export");
+        assert!(export.path.contains("/panel-files/"), "{}", export.path);
+        assert!(
+            export.rect[1] > help.rect[1] + help.rect[3],
+            "under the grid"
+        );
         click(&mut rt, "legend-scrim", 1.4);
         assert!(!read(&mut rt, |s| s.legend));
     }
@@ -4817,6 +4992,8 @@ mod tests {
         s.attendance.status = AttendanceStatus::Absent;
         s.save_attendance_form(&mut rune::Tx::default());
         s.go(Section::Monthly);
+        // Coming back shows this month (#107); the marked day is November's.
+        s.show_month(2026, 11);
         let after = &s.monthly.rows[row];
         assert!(matches!(
             &after.days[day],
@@ -6031,6 +6208,7 @@ mod tests {
     /// bottom: no empty space under it while rows are hidden.
     fn assert_table_fills(rt: &Runtime<State>, table: &str, panel: &str, what: &str) {
         let (t, p) = (element(rt, table).rect, element(rt, panel).rect);
+        let table_path = element(rt, table).path;
         const PAD: f32 = 16.0;
         assert!(
             (t[0] + t[2] - (p[0] + p[2] - PAD)).abs() < 1.0,
@@ -6039,16 +6217,27 @@ mod tests {
         let content = rt
             .elements()
             .into_iter()
-            .find(|e| {
-                e.path.starts_with(&element(rt, table).path) && e.key.as_deref() == Some("content")
-            })
+            .find(|e| e.path.starts_with(&table_path) && e.key.as_deref() == Some("content"))
             .unwrap()
             .rect;
         // + the table's line-wide padding each side.
         let full = content[3] + 2.0 * theme::LINE;
-        // The panel always ends just under its table.
+        // The panel always ends just under its table, or under the footer under it (#107).
+        let panel_path = element(rt, panel).path;
+        let end = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.path.starts_with(&panel_path) && e.key.as_deref() == Some("panel-footer"))
+            .map_or(t, |f| {
+                assert!(
+                    f.rect[1] >= t[1] + t[3],
+                    "{what}: footer {:?} over {table} {t:?}",
+                    f.rect
+                );
+                f.rect
+            });
         assert!(
-            (t[1] + t[3] - (p[1] + p[3] - PAD)).abs() < 1.0,
+            (end[1] + end[3] - (p[1] + p[3] - PAD)).abs() < 1.0,
             "{what}: {panel} {p:?} runs on past {table} {t:?}"
         );
         if full > t[3] + 0.5 {

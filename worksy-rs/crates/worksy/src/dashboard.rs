@@ -12,7 +12,7 @@ use crate::keymap::{Cmd, Cursor};
 use crate::search::Jump;
 use crate::theme::{PANEL_RADIUS, Tone, motion, tokens};
 use crate::ui::{Route, Section, State, heading, muted};
-use crate::widgets::{DAYS, DataTable, Toast, panel, row_button_tx};
+use crate::widgets::{DAYS, DataTable, Panel, Toast, row_button_tx};
 
 /// The panels j/k/Enter work in, in page order; `f` moves between them.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -189,39 +189,33 @@ pub fn page(s: &State, k: &Kit) -> El {
         page = page
             .child(header(k, d))
             .child(tiles(k, d, s.dashboard.shown()))
-            .child(panel(
-                k,
-                "overview-panel",
-                "Today's attendance overview",
-                None,
-                vec![],
-                overview(k, d, s.dashboard.shown()),
-            ))
+            .child(
+                Panel::new("overview-panel")
+                    .title("Today's attendance overview")
+                    .build(k, overview(k, d, s.dashboard.shown())),
+            )
             .child(cards(k))
-            .child(panel(
-                k,
-                panel_key(Focus::Unmarked),
-                "Unmarked employees",
-                Some(d.unmarked.len()),
-                vec![],
-                unmarked(s, k),
-            ))
-            .child(panel(
-                k,
-                panel_key(Focus::Flags),
-                "Open flags",
-                Some(d.open_flags.len()),
-                vec![],
-                open_flags(s, k),
-            ))
-            .child(panel(
-                k,
-                panel_key(Focus::Low),
-                format!("Low balances (under {} day)", worksy_core::LOW_BALANCE),
-                Some(d.low.len()),
-                vec![],
-                low(s, k),
-            ));
+            .child(
+                Panel::new(panel_key(Focus::Unmarked))
+                    .title("Unmarked employees")
+                    .count(d.unmarked.len())
+                    .build(k, unmarked(s, k)),
+            )
+            .child(
+                Panel::new(panel_key(Focus::Flags))
+                    .title("Open flags")
+                    .count(d.open_flags.len())
+                    .build(k, open_flags(s, k)),
+            )
+            .child(
+                Panel::new(panel_key(Focus::Low))
+                    .title(format!(
+                        "Low balances (under {} day)",
+                        worksy_core::LOW_BALANCE
+                    ))
+                    .count(d.low.len())
+                    .build(k, low(s, k)),
+            );
     } else {
         page = page.child(heading(k, "page-title", "Workforce attendance"));
     }

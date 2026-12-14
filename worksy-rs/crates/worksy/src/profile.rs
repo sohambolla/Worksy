@@ -9,7 +9,7 @@ use worksy_core::{Profile, Theme};
 use crate::keymap::{Cmd, Cursor, Overlay};
 use crate::theme;
 use crate::ui::{State, heading, muted, password_field};
-use crate::widgets::{DataTable, FormModal, Toast, panel};
+use crate::widgets::{DataTable, FormModal, Panel, Toast};
 
 /// The cards, in page order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -269,7 +269,10 @@ fn card(s: &State, k: &Kit, which: Card, title: &str, toolbar: Vec<El>, body: El
         );
     }
     tools.extend(toolbar);
-    let p = panel(k, which.key(), title, None, tools, body);
+    let p = Panel::new(which.key())
+        .title(title)
+        .actions(tools)
+        .build(k, body);
     let t = theme::tokens(k);
     p.border(theme::LINE, if on { t.accent } else { theme::NONE })
 }

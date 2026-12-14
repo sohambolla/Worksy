@@ -8,7 +8,7 @@ use worksy_core::models::{Date, LeaveTransaction, LeaveTransactionType as T};
 
 use crate::keymap::{Cmd, Cursor};
 use crate::ui::{State, heading, muted};
-use crate::widgets::{DAYS, DataTable, FormModal, Toast, panel, row_button, row_button_tx, search};
+use crate::widgets::{DAYS, DataTable, FormModal, Panel, Toast, row_button, row_button_tx, search};
 
 /// What the form writes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -376,23 +376,24 @@ pub fn page(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
             "comp-off-rule",
             "Credit comp off by hand when it is earned. Marking Comp off takes 1 day and HDCO half a day; past the balance the day is loss of pay.",
         ))
-        .child(panel(
-            k,
-            "comp-off-panel",
-            "Balances today",
-            Some(p.list.len()),
-            vec![
-                search(
+        .child(
+            Panel::new("comp-off-panel")
+                .count(p.list.len())
+                .centre(vec![search(
                     k,
                     "comp-off-search",
                     "Search name or agency",
                     &p.query,
                     |s| &mut s.comp_offs.query,
                     State::load_comp_offs,
-                ),
-                crate::export::button(k, "comp-off-export", |_| crate::export::What::CompOff),
-            ],
-            balance_table(s, k),
-        ));
+                )])
+                .footer(
+                    vec![crate::export::button(k, "comp-off-export", |_| {
+                        crate::export::What::CompOff
+                    })],
+                    Vec::new(),
+                )
+                .build(k, balance_table(s, k)),
+        );
     crate::widgets::screen(s, "comp-offs-scroll", page)
 }

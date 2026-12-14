@@ -16,7 +16,7 @@ use worksy_core::{EmployeeInput, ImportReport, ImportRow, ListedEmployee};
 use crate::keymap::{Cmd, Cursor};
 use crate::ui::{Action, State, heading, muted};
 use crate::widgets::{
-    Confirm, DataTable, FormModal, Toast, panel, row_button, row_button_tx, search,
+    Confirm, DataTable, FormModal, Panel, Toast, row_button, row_button_tx, search,
 };
 
 /// The filter option for every agency.
@@ -468,7 +468,7 @@ pub fn page(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
             s.filter_employees(id);
         })
         .build(k, layer);
-    let tools = vec![
+    let centre = vec![
         search(
             k,
             "employee-search",
@@ -478,26 +478,28 @@ pub fn page(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
             State::load_employees,
         ),
         filter,
-        Button::new("Template")
-            .variant(ButtonVariant::Neutral)
-            .on_press(|_: &mut State, tx: &mut Tx| save_template(tx))
-            .build(k)
-            .key("import-template"),
+    ];
+    let add = Button::new("Add employee")
+        .variant(ButtonVariant::Contrast)
+        .control_size(ControlSize::Large)
+        .on_press(|s: &mut State, tx: &mut Tx| {
+            s.open_employee_form(None);
+            tx.focus("employee-name", true);
+        })
+        .build(k)
+        .key("add-employee");
+    let files = vec![
         Button::new("Import…")
             .on_press(|_: &mut State, tx: &mut Tx| pick_import(tx))
             .build(k)
             .key("import-employees"),
         crate::export::button(k, "employee-export", |_| crate::export::What::Employees),
-        Button::new("Add employee")
-            .variant(ButtonVariant::Contrast)
-            .control_size(ControlSize::Large)
-            .on_press(|s: &mut State, tx: &mut Tx| {
-                s.open_employee_form(None);
-                tx.focus("employee-name", true);
-            })
-            .build(k)
-            .key("add-employee"),
     ];
+    let template = Button::new("Template")
+        .variant(ButtonVariant::Neutral)
+        .on_press(|_: &mut State, tx: &mut Tx| save_template(tx))
+        .build(k)
+        .key("import-template");
     let mut page =
         col()
             .key("employees")
@@ -519,14 +521,14 @@ pub fn page(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         form_modal(s, k, id, layer);
     }
     import_dialog(s, k, layer);
-    page = page.child(panel(
-        k,
-        "employee-panel",
-        "Employees",
-        Some(p.list.len()),
-        tools,
-        table(s, k),
-    ));
+    page = page.child(
+        Panel::new("employee-panel")
+            .count(p.list.len())
+            .centre(centre)
+            .actions(vec![add])
+            .footer(files, vec![template])
+            .build(k, table(s, k)),
+    );
     crate::widgets::screen(s, "employees-scroll", page)
 }
 
