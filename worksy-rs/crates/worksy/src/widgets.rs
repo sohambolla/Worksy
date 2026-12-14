@@ -7,8 +7,7 @@ use std::rc::Rc;
 
 use chrono::{Datelike, NaiveDate};
 use rune::{
-    Align, Anim, El, Icon, ScrollSpec, Sequence, TextEdit, TextStyle, Transition, Tx, col, el, row,
-    text,
+    Align, Anim, El, ScrollSpec, Sequence, TextEdit, TextStyle, Transition, Tx, col, el, row, text,
 };
 use rune_kit::{
     Button, ButtonVariant, Cell, ControlSize, IconButton, IconButtonVariant, Keybind,
@@ -517,7 +516,7 @@ impl FormModal {
         } else {
             ButtonVariant::Ghost
         })
-        .on_press_tx(move |s: &mut State, tx: &mut Tx| {
+        .on_press(move |s: &mut State, tx: &mut Tx| {
             cancel(s);
             tx.blur();
         })
@@ -543,7 +542,7 @@ impl FormModal {
             let mut save = Button::new(label)
                 .variant(ButtonVariant::Contrast)
                 .control_size(ControlSize::Large)
-                .on_press_tx(save)
+                .on_press(save)
                 .build(go.as_ref().unwrap_or(k))
                 .key("form-save");
             if self.split {
@@ -1219,7 +1218,7 @@ pub fn row_button_tx(
 ) -> El {
     Button::new(label)
         .variant(ButtonVariant::Ghost)
-        .on_press_tx(f)
+        .on_press(f)
         .build(k)
         .key(key)
 }
@@ -1342,25 +1341,6 @@ pub fn date_picker(
 
 /// A day's square in the date picker.
 const DAY_CELL: f32 = 36.0;
-
-/// Rune-kit's glyphs have no calendar or left and right chevrons at the pinned rev, so these
-/// are drawn the same way: vector icons in the element's colour, on the kit's 16 pt grid and
-/// 1 pt stroke (#80).
-pub static CALENDAR: Icon = Icon {
-    name: "worksy-calendar",
-    view: 16.0,
-    body: r#"<rect x="2.5" y="3.5" width="11" height="10" rx="1.5" stroke="currentColor" stroke-width="1" fill="none"/><path d="M2.5 6.5H13.5M5.5 2V5M10.5 2V5" stroke="currentColor" stroke-width="1" stroke-linecap="round"/>"#,
-};
-pub static CHEVRON_LEFT: Icon = Icon {
-    name: "worksy-chevron-left",
-    view: 16.0,
-    body: r#"<path d="M9.5 5L6.5 8L9.5 11" stroke="currentColor" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/>"#,
-};
-pub static CHEVRON_RIGHT: Icon = Icon {
-    name: "worksy-chevron-right",
-    view: 16.0,
-    body: r#"<path d="M6.5 5L9.5 8L6.5 11" stroke="currentColor" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/>"#,
-};
 
 /// Motion for a rune-kit `Popover` pushed onto `layer` from index `at` (its outside-press
 /// catcher, then its surface): the surface pops in and fades out, as a dialog does (#80).

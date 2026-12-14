@@ -3526,6 +3526,7 @@ kit-root/root/shell/page/page-body/monthly-scroll/monthly/monthly-panel/monthly-
 kit-root/root/shell/page/page-body/monthly-scroll/monthly/monthly-panel/monthly-table/header-rule role=group key=Some("header-rule") text=None rect=[280.0, 222.0, 952.0, 3.0] fill=Color { r: 0.2917707, g: 0.31854683, b: 0.44520125, a: 1.0 }
 kit-root/monthly-month-scrim role=none key=Some("monthly-month-scrim") text=None rect=[0.0, 0.0, 1280.0, 800.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
 kit-root/monthly-month-content role=dialog key=Some("monthly-month-content") text=None rect=[296.0, 104.0, 288.0, 188.0] fill=Color { r: 0.012983031, g: 0.012983031, b: 0.027320892, a: 1.0 }
+kit-root/monthly-month-content/surface-shield role=none key=Some("surface-shield") text=None rect=[296.0, 104.0, 288.0, 188.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
 kit-root/monthly-month-content/body role=group key=Some("body") text=None rect=[296.0, 104.0, 288.0, 188.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
 kit-root/monthly-month-content/body/month-picker role=group key=Some("month-picker") text=None rect=[308.0, 116.0, 264.0, 164.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
 kit-root/monthly-month-content/body/month-picker/year-bar role=group key=Some("year-bar") text=None rect=[308.0, 116.0, 264.0, 24.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }

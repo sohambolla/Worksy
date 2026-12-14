@@ -245,7 +245,7 @@ fn header(k: &Kit, d: &Dashboard) -> El {
         Button::new(label)
             .variant(variant)
             .control_size(ControlSize::Large)
-            .on_press_tx(move |s: &mut State, tx: &mut Tx| s.jump(to, tx))
+            .on_press(move |s: &mut State, tx: &mut Tx| s.jump(to, tx))
             .build(k)
             .key(key)
     };
@@ -298,7 +298,7 @@ fn card(k: &Kit, key: &str, to: Jump, body: Vec<El>) -> El {
         .radius(PANEL_RADIUS)
         .fill(t.page)
         .focusable(true)
-        .on_press_tx(move |s: &mut State, tx: &mut Tx| s.jump(to, tx));
+        .on_press(move |s: &mut State, tx: &mut Tx| s.jump(to, tx));
     for sh in t.raised() {
         c = c.box_shadow(sh);
     }
@@ -520,7 +520,7 @@ fn overview(k: &Kit, d: &Dashboard, p: f32) -> El {
             .child(
                 Button::new("Mark now")
                     .variant(ButtonVariant::Contrast)
-                    .on_press_tx(|s: &mut State, tx: &mut Tx| s.jump(Jump::Today, tx))
+                    .on_press(|s: &mut State, tx: &mut Tx| s.jump(Jump::Today, tx))
                     .build(k)
                     .key("mark-now"),
             ),

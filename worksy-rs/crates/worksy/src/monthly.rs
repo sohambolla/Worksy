@@ -18,10 +18,10 @@ use crate::leave::days;
 use crate::theme::{self, LINE, Tokens, Tone, tokens};
 use crate::ui::{Section, State, heading};
 use crate::widgets::{
-    Breakpoint, CALENDAR, CELL_PAD, CHEVRON_LEFT, CHEVRON_RIGHT, CHIP_RADIUS, DataTable, Toast,
-    WEEKDAYS, chip, dialog_room, faces, fit, fit_width, highlight, key_hints, panel,
-    popover_motion, search, slide, text_width,
+    Breakpoint, CELL_PAD, CHIP_RADIUS, DataTable, Toast, WEEKDAYS, chip, dialog_room, faces, fit,
+    fit_width, highlight, key_hints, panel, popover_motion, search, slide, text_width,
 };
+use rune_kit::glyphs::{CALENDAR, CHEVRON_LEFT, CHEVRON_RIGHT};
 
 /// The filter option for every agency.
 const ALL: &str = "All agencies";
@@ -317,7 +317,7 @@ fn day_cell(s: &State, k: &Kit, t: &Tokens, i: usize, day: usize) -> Cell {
         .center()
         // A click moves the crosshair; a double click opens the day, as Enter does (#78).
         .on_press(move |s: &mut State| (s.monthly.cursor.row, s.monthly.cursor.col) = (i, day))
-        .on_double_press_tx(move |s: &mut State, tx: &mut Tx| {
+        .on_double_press(move |s: &mut State, tx: &mut Tx| {
             s.open_grid_day(i, day);
             tx.focus("attendance-remarks", true);
         });

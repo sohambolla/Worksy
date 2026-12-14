@@ -502,6 +502,7 @@ kit-root/root/shell/page/page-body/attendance-scroll/attendance/attendance-panel
 kit-root/root/shell/page/page-body/attendance-scroll/attendance/attendance-panel/attendance-table/header-rule role=group key=Some("header-rule") text=None rect=[280.0, 203.0, 952.0, 3.0] fill=Color { r: 0.2917707, g: 0.31854683, b: 0.44520125, a: 1.0 }
 kit-root/legend-scrim role=none key=Some("legend-scrim") text=None rect=[0.0, 0.0, 1280.0, 800.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
 kit-root/legend-content role=dialog key=Some("legend-content") text=None rect=[995.78125, 162.0, 236.21875, 450.0] fill=Color { r: 0.012983031, g: 0.012983031, b: 0.027320892, a: 1.0 }
+kit-root/legend-content/surface-shield role=none key=Some("surface-shield") text=None rect=[995.78125, 162.0, 236.21875, 450.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
 kit-root/legend-content/header role=group key=Some("header") text=None rect=[995.78125, 162.0, 236.21875, 36.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
 kit-root/legend-content/header/title role=text key=Some("title") text=Some("What the codes mean") rect=[1007.78125, 175.5, 145.92188, 21.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
 kit-root/legend-content/header/close role=button key=Some("close") text=None rect=[1196.0, 174.0, 24.0, 24.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }

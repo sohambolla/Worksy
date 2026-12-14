@@ -210,7 +210,7 @@ fn review_modal(s: &State, k: &Kit, f: &ListedFlag, layer: &mut Vec<El>) {
         let f = f.clone();
         Button::new(label)
             .variant(ButtonVariant::Neutral)
-            .on_press_tx(move |s: &mut State, tx: &mut Tx| {
+            .on_press(move |s: &mut State, tx: &mut Tx| {
                 s.set_flag_status(&f, status);
                 tx.blur();
             })

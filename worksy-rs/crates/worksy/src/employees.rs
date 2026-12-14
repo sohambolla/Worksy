@@ -480,18 +480,18 @@ pub fn page(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         filter,
         Button::new("Template")
             .variant(ButtonVariant::Neutral)
-            .on_press_tx(|_: &mut State, tx: &mut Tx| save_template(tx))
+            .on_press(|_: &mut State, tx: &mut Tx| save_template(tx))
             .build(k)
             .key("import-template"),
         Button::new("Import…")
-            .on_press_tx(|_: &mut State, tx: &mut Tx| pick_import(tx))
+            .on_press(|_: &mut State, tx: &mut Tx| pick_import(tx))
             .build(k)
             .key("import-employees"),
         crate::export::button(k, "employee-export", |_| crate::export::What::Employees),
         Button::new("Add employee")
             .variant(ButtonVariant::Contrast)
             .control_size(ControlSize::Large)
-            .on_press_tx(|s: &mut State, tx: &mut Tx| {
+            .on_press(|s: &mut State, tx: &mut Tx| {
                 s.open_employee_form(None);
                 tx.focus("employee-name", true);
             })
@@ -546,7 +546,7 @@ fn photo_row(s: &State, k: &Kit) -> El {
     let mut line = row().key("photo").w_full().gap(8.0).items_center().child(
         Button::new("Choose photo…")
             .variant(ButtonVariant::Neutral)
-            .on_press_tx(|_: &mut State, tx: &mut Tx| pick_photo(tx))
+            .on_press(|_: &mut State, tx: &mut Tx| pick_photo(tx))
             .build(k)
             .key("choose-photo"),
     );
