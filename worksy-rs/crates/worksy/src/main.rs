@@ -2498,6 +2498,100 @@ mod tests {
         assert_snapshot("attendance_date_picker", s);
     }
 
+    /// The day bar (#100): the date button reads Today on today and the date on any other day,
+    /// with a calendar glyph before it. No Today button; Copy previous day sits at the right
+    /// end. Mocha and Latte.
+    #[test]
+    fn day_bar_snapshots() {
+        let tmp = tempfile::tempdir().unwrap();
+        for theme in [worksy_core::Theme::Mocha, worksy_core::Theme::Latte] {
+            for (date, want) in [("2026-11-11", "Today"), ("2026-11-10", "Tue 10 Nov 2026")] {
+                let dir = tmp.path().join(format!("{theme:?}-{date}"));
+                std::fs::create_dir(&dir).unwrap();
+                let mut s = attendance_state(&dir, date);
+                s.db().set_today(Some("2026-11-11".parse().unwrap()));
+                s.settings.theme = theme;
+                let which = if want == "Today" { "today" } else { "date" };
+                let name = format!("attendance_day_bar_{which}_{theme:?}").to_lowercase();
+                let rt = assert_snapshot_at(&name, s, ui::WINDOW);
+                assert_eq!(element(&rt, "picker-label").text.as_deref(), Some(want));
+                assert_eq!(
+                    element(&rt, "calendar-glyph").text.as_deref(),
+                    Some(widgets::CALENDAR_GLYPH)
+                );
+                assert!(rt.find("today").is_none(), "no Today button");
+                let (bar, copy) = (element(&rt, "day-bar").rect, element(&rt, "copy-day").rect);
+                assert!(
+                    (copy[0] + copy[2] - (bar[0] + bar[2])).abs() < 1.0,
+                    "{name}: Copy {copy:?} not at the right of {bar:?}"
+                );
+            }
+        }
+    }
+
+    /// The day bar by keyboard (#100): on today the date button reads Today; `L` steps to the
+    /// next day and it reads the date; `t` brings back Today. The chevrons step days, and a
+    /// click on the date button still opens the date picker.
+    #[test]
+    fn day_bar_label_follows_the_day() {
+        let tmp = tempfile::tempdir().unwrap();
+        let s = attendance_state(tmp.path(), "2026-11-11");
+        s.db().set_today(Some("2026-11-11".parse().unwrap()));
+        let mut rt = runtime(s);
+        rt.settle_all();
+        rt.frame(0.0);
+        let label = |rt: &Runtime<State>| element(rt, "picker-label").text;
+        assert_eq!(label(&rt).as_deref(), Some("Today"));
+        press(&mut rt, "L");
+        assert_eq!(label(&rt).as_deref(), Some("Thu 12 Nov 2026"));
+        press(&mut rt, "t");
+        assert_eq!(label(&rt).as_deref(), Some("Today"));
+        click(&mut rt, "prev-day", 0.2);
+        assert_eq!(label(&rt).as_deref(), Some("Tue 10 Nov 2026"));
+        click(&mut rt, "next-day", 0.3);
+        assert_eq!(label(&rt).as_deref(), Some("Today"));
+        click(&mut rt, "attendance-date-button", 0.4);
+        assert!(read(&mut rt, |s| s.attendance.calendar.open));
+    }
+
+    /// The day bar's layout (#100) at 100% and 200% zoom and on a 640 pt wide window: Copy
+    /// previous day stays at the bar's right end, and its controls don't overlap.
+    #[test]
+    fn day_bar_keeps_copy_at_the_right() {
+        let tmp = tempfile::tempdir().unwrap();
+        for (zoom, size) in [
+            (100u16, ui::WINDOW),
+            (200, ui::WINDOW),
+            (100, (640.0, 800.0)),
+        ] {
+            let dir = tmp.path().join(format!("{zoom}-{}", size.0));
+            std::fs::create_dir(&dir).unwrap();
+            let mut s = attendance_state(&dir, "2026-11-10");
+            s.settings.zoom = zoom;
+            let mut rt = runtime_at(s, size);
+            rt.settle_all();
+            rt.frame(0.0);
+            let case = format!("{zoom}% {}", size.0);
+            let r = |key: &str| element(&rt, key).rect;
+            let (bar, copy) = (r("day-bar"), r("copy-day"));
+            assert!(
+                (copy[0] + copy[2] - (bar[0] + bar[2])).abs() < 1.0,
+                "{case}: Copy {copy:?} not at the right of {bar:?}"
+            );
+            let keys = ["prev-day", "attendance-date-button", "next-day", "copy-day"];
+            for w in keys.windows(2) {
+                let (a, b) = (r(w[0]), r(w[1]));
+                let same_line = (a[1] - b[1]).abs() < 1.0;
+                assert!(
+                    !same_line || a[0] + a[2] <= b[0] + 0.5,
+                    "{case}: {} {a:?} overlaps {} {b:?}",
+                    w[0],
+                    w[1]
+                );
+            }
+        }
+    }
+
     #[test]
     fn date_picker_pages_months_and_picks_a_day() {
         let tmp = tempfile::tempdir().unwrap();
@@ -3485,6 +3579,105 @@ mod tests {
                 assert!(r[3] > 30.0, "{icon}: {text:?} wraps onto lines: {r:?}");
             }
         }
+    }
+
+    /// The balance rows (#100): both one width, the numbers' right edges and the info icons'
+    /// x the same, the icon at the row's end, in Mocha and Latte and with balances of
+    /// different digit counts. A loss-of-pay warning sits under its row, at the label's x.
+    #[test]
+    fn balance_rows_line_up() {
+        let tmp = tempfile::tempdir().unwrap();
+        for theme in [worksy_core::Theme::Mocha, worksy_core::Theme::Latte] {
+            for (pl, co) in [(None, 0.0), (Some(14.5), 0.0), (Some(0.0), 14.5)] {
+                let dir = tmp.path().join(format!("{theme:?}-{pl:?}-{co}"));
+                std::fs::create_dir(&dir).unwrap();
+                let mut s = attendance_state(&dir, "2026-11-11");
+                s.settings.theme = theme;
+                s.open_attendance_form(23);
+                if let Some(v) = pl {
+                    s.attendance
+                        .balance
+                        .as_mut()
+                        .expect("a leave policy")
+                        .balance = v;
+                    s.attendance.comp_off = co;
+                    s.attendance.status = AttendanceStatus::CompOff;
+                }
+                let mut rt = runtime(s);
+                rt.settle_all();
+                rt.frame(0.0);
+                let r = |key: &str| element(&rt, key).rect;
+                let right = |r: [f32; 4]| r[0] + r[2];
+                let case = format!("{theme:?} {pl:?}/{co}");
+                let (a, b) = (r("paid-leave-line"), r("comp-off-line"));
+                assert!((a[2] - b[2]).abs() < 0.5, "{case}: widths {a:?} {b:?}");
+                assert!((a[0] - b[0]).abs() < 0.5, "{case}: x {a:?} {b:?}");
+                let (va, vb) = (r("paid-leave-value"), r("comp-off-value"));
+                assert!(
+                    (right(va) - right(vb)).abs() < 0.5,
+                    "{case}: numbers {va:?} {vb:?}"
+                );
+                let (ia, ib) = (r("paid-leave-info"), r("comp-off-info"));
+                assert!((ia[0] - ib[0]).abs() < 0.5, "{case}: icons {ia:?} {ib:?}");
+                assert!(
+                    (right(ia) - right(a)).abs() < 0.5,
+                    "{case}: icon not at the end"
+                );
+                assert!(ia[0] >= right(va) - 0.5, "{case}: icon before the number");
+                if let Some(v) = pl {
+                    assert_eq!(element(&rt, "paid-leave-value").text, Some(v.to_string()));
+                    assert_eq!(element(&rt, "comp-off-value").text, Some(co.to_string()));
+                }
+                if co == 0.0 && pl.is_some() {
+                    let lop = r("comp-off-lop");
+                    assert!(
+                        lop[1] >= right([b[1], 0.0, b[3], 0.0]) - 0.5,
+                        "{case}: lop above"
+                    );
+                    assert!((lop[0] - b[0]).abs() < 0.5, "{case}: lop not at the label");
+                }
+            }
+        }
+    }
+
+    /// The info icons by keyboard and pointer (#100): Tab from Remarks reaches the paid-leave
+    /// icon, then the comp-off one, each showing its tooltip; hovering an icon shows it too.
+    #[test]
+    fn info_icons_show_tooltips_by_tab_and_hover() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut s = attendance_state(tmp.path(), "2026-11-11");
+        s.open_attendance_form(23);
+        let mut rt = runtime(s);
+        rt.settle_all();
+        rt.frame(0.0);
+        rt.update(|_, tx| tx.focus("attendance-remarks", true));
+        rt.frame(0.0);
+        let tip = |rt: &mut Runtime<State>| {
+            rt.settle_all();
+            rt.frame(0.0);
+            rt.help_tooltip().map(|(t, _)| t.to_string())
+        };
+        for (icon, words) in [
+            ("paid-leave-info", "Paid leave past this balance"),
+            ("comp-off-info", "Comp off past this balance"),
+        ] {
+            let mut tabs = 0;
+            while !element(&rt, icon).focused {
+                rt.key(rune::KeyEvent::from(rune::Key::Tab));
+                rt.frame(0.05);
+                tabs += 1;
+                assert!(tabs < 6, "Tab never reaches {icon}");
+            }
+            let text = tip(&mut rt).unwrap_or_else(|| panic!("no tooltip on {icon} by Tab"));
+            assert!(text.contains(words), "{icon}: {text}");
+        }
+        rt.update(|_, tx| tx.focus("attendance-remarks", false));
+        rt.frame(0.0);
+        let r = element(&rt, "paid-leave-info").rect;
+        rt.pointer_move(r[0] + r[2] / 2.0, r[1] + r[3] / 2.0);
+        rt.frame(0.05);
+        let text = tip(&mut rt).expect("no tooltip on hover");
+        assert!(text.contains("Paid leave past this balance"), "{text}");
     }
 
     /// A status past its balance says what the day will cost (#79): Comp off with none left
@@ -7048,10 +7241,15 @@ mod tests {
                 .bundled_fonts(false)
                 .system_fonts(false),
         );
-        let sample = "↑ ↓ ‹ › – · — … → ← × − + P OS H HDPL HDCO PL CO WO HO A";
+        // With #100's info icon and calendar glyph, from the font's Nerd Font icons.
+        let sample = format!(
+            "↑ ↓ ‹ › – · — … → ← × − + P OS H HDPL HDCO PL CO WO HO A {} {}",
+            widgets::INFO_GLYPH,
+            widgets::CALENDAR_GLYPH
+        );
         for weight in [400.0, 500.0, 600.0, 700.0] {
             let style = TextStyle::new(14.0, weight);
-            let layout = ts.layout_rich(sample, &[], style, 1.0, None);
+            let layout = ts.layout_rich(&sample, &[], style, 1.0, None);
             let mut glyphs = 0usize;
             for line in layout.lines() {
                 for item in line.items() {

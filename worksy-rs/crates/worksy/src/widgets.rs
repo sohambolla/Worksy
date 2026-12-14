@@ -7,7 +7,8 @@ use std::rc::Rc;
 
 use chrono::{Datelike, NaiveDate};
 use rune::{
-    Align, Anim, El, ScrollSpec, Sequence, TextEdit, TextStyle, Transition, Tx, col, el, row, text,
+    Align, Anim, El, ScrollSpec, Sequence, TextEdit, TextStyle, Transition, Tx, col, el, icon, row,
+    text,
 };
 use rune_kit::{
     Button, ButtonVariant, Cell, ControlSize, IconButton, IconButtonVariant, Keybind,
@@ -1186,6 +1187,49 @@ impl DataTable {
 /// A status chip's corner radius: half its height, a pill.
 pub const CHIP_RADIUS: f32 = 11.0;
 
+/// The embedded Nerd Font's `nf-md-calendar`, before a date or month picker's label (#100).
+pub const CALENDAR_GLYPH: &str = "\u{F00ED}";
+
+/// A picker's trigger (#80, #100): the calendar glyph, `label` and a chevron, so the
+/// Attendance day picker and the Monthly month picker look alike.
+pub fn picker_button(k: &Kit, label: String) -> Button {
+    let chevron = k.glyph.chevron_down;
+    Button::new(label.clone()).label_with(move |font, ink| {
+        row()
+            .gap(6.0)
+            .items_center()
+            .child(
+                text(CALENDAR_GLYPH)
+                    .key("calendar-glyph")
+                    .font(font)
+                    .color(ink),
+            )
+            .child(text(label).key("picker-label").font(font).color(ink))
+            .child(icon(chevron, 14.0).color(ink))
+    })
+}
+
+/// The embedded Nerd Font's `nf-md-information_outline`: an "i" in a circle (#100).
+pub const INFO_GLYPH: &str = "\u{F02FD}";
+
+/// An info icon (#100): a circled "i" at body size in the muted text colour, turning accent
+/// on hover or keyboard focus, whose tooltip is `tip`. `label` is its accessible name.
+pub fn info_icon(k: &Kit, key: &str, label: impl Into<String>, tip: impl Into<String>) -> El {
+    let glyph = text(INFO_GLYPH)
+        .key("info-glyph")
+        .font(k.ty.body)
+        .color(k.c.text_muted)
+        .group_color(k.c.text_accent);
+    IconButton::from_el(glyph)
+        .variant(IconButtonVariant::Ghost)
+        .control_size(ControlSize::Small)
+        .label(label)
+        .build(k)
+        .hover_group()
+        .key(key)
+        .help(tip)
+}
+
 /// A status chip: `label` on its status's colour, as the day view, the grid and the dashboard
 /// show a status.
 pub fn chip(k: &Kit, tone: Tone, label: impl Into<String>) -> El {
@@ -1231,18 +1275,21 @@ pub struct DatePicker {
     pub month: (i32, u32),
 }
 
-/// A button showing `current` that opens a month calendar (Monday first). ‹ and › page the
-/// months; picking a day closes it and calls `pick`. `lens` finds its [`DatePicker`].
+/// A [`picker_button`] reading `label`, for `current`, that opens a month calendar (Monday
+/// first). ‹ and › page the months; picking a day closes it and calls `pick`. `lens` finds
+/// its [`DatePicker`].
+#[allow(clippy::too_many_arguments)]
 pub fn date_picker(
     k: &Kit,
     layer: &mut Vec<El>,
     key: &str,
+    label: String,
     current: Date,
     picker: DatePicker,
     lens: fn(&mut State) -> &mut DatePicker,
     pick: fn(&mut State, Date),
 ) -> El {
-    let trigger = Button::new(current.0.format("%a %-d %b %Y").to_string())
+    let trigger = picker_button(k, label)
         .on_press(move |s: &mut State| {
             let p = lens(s);
             p.open = !p.open;
