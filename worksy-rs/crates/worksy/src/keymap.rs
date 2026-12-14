@@ -1195,7 +1195,7 @@ pub fn overlay(s: &State, k: &Kit, layer: &mut Vec<El>) {
                                 .color(k.c.text_base)
                                 .w(96.0),
                         )
-                        .child(muted(k, "label", b.label)),
+                        .child(muted(k, "label", b.label).shrink().min_w(0.0)),
                 );
             }
             crate::widgets::Modal::new("help", "Keyboard shortcuts", close)

@@ -537,7 +537,7 @@ fn agency_table(s: &State, k: &Kit) -> El {
                 _ => policy_cell(p.active_policy(a.id), col),
             }
         })
-        .actions(270.0, |s, i, k| {
+        .actions(304.0, |s, i, k| {
             let a = &s.agencies.agencies[i];
             let (edit, pol, del, id) = (a.clone(), a.clone(), a.clone(), a.id);
             vec![

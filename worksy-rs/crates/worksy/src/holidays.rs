@@ -389,7 +389,7 @@ fn copy_modal(s: &State, k: &Kit, layer: &mut Vec<El>) {
     .key("copy-holiday-warning")
     .role("alert")
     .font(k.ty.body)
-    .color(k.c.danger.fg)
+    .color(k.c.warning.fg)
     .wrap()
     .w_full();
     FormModal::new(
@@ -400,12 +400,7 @@ fn copy_modal(s: &State, k: &Kit, layer: &mut Vec<El>) {
     .subtitle(format!("{n} holiday{}", if n == 1 { "" } else { "s" }))
     .width(COPY_TABLE_W + 32.0)
     .split()
-    .child(
-        col()
-            .key("copy-holiday-table-box")
-            .w(COPY_TABLE_W)
-            .child(table),
-    )
+    .child(col().key("copy-holiday-table-box").w_full().child(table))
     .child(warning)
     .save("Copy", State::finish_copy_holidays)
     .hints(crate::keymap::COPY_HOLIDAYS_HINTS)

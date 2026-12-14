@@ -507,7 +507,7 @@ fn balance_table(s: &State, k: &Kit) -> El {
             _ => n(b.projected_year_end).muted(),
         }
     })
-    .actions(170.0, |s, i, k| {
+    .actions(192.0, |s, i, k| {
         let id = s.leave.list[i].employee_id;
         vec![
             row_button(k, "ledger", "Ledger", move |s| s.open_ledger(id)),

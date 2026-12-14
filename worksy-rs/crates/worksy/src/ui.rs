@@ -65,10 +65,10 @@ impl Section {
             Section::Attendance => "Attendance",
             Section::Monthly => "Monthly report",
             Section::Employees => "Employees",
-            Section::Agencies => "Agencies & leave policies",
+            Section::Agencies => "Agencies",
             Section::Leave => "Leave",
             Section::CompOffs => "Comp offs",
-            Section::Calendar => "Holidays & weekly offs",
+            Section::Calendar => "Holidays",
             Section::Flags => "Flags",
             Section::Exports => "Exports",
             Section::Profile => "Profile",
@@ -661,6 +661,7 @@ pub(crate) fn heading(k: &Kit, key: &str, t: impl Into<String>) -> El {
             .lh(28.0),
         )
         .color(k.c.text_base)
+        .wrap()
 }
 
 pub(crate) fn muted(k: &Kit, key: &str, t: impl Into<String>) -> El {
@@ -679,7 +680,7 @@ fn panel(key: &str, children: Vec<El>) -> El {
         .w_full()
         .h_full()
         .center()
-        .child(col().key(key).w(360.0).gap(16.0).children(children))
+        .child(col().key(key).w(400.0).gap(16.0).children(children))
 }
 
 pub(crate) fn error_line(s: &State, k: &Kit) -> Option<El> {

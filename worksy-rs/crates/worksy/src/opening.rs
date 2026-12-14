@@ -343,7 +343,7 @@ pub fn dialog(s: &State, k: &Kit, layer: &mut Vec<El>) {
                 .w_full(),
         );
     }
-    modal = modal.child(col().key("opening-table-box").w(TABLE_W).child(table));
+    modal = modal.child(col().key("opening-table-box").w_full().child(table));
     if !imp.done && valid > 0 {
         modal = modal.save(format!("Import {valid} balance(s)"), |s, _| {
             s.finish_opening_import()
