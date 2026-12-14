@@ -1,4 +1,5 @@
-//! The About card's build details (#64): the git revision and the pinned Rune rev.
+//! Build details (#64, #101): the git revision and the pinned Rune rev for `--version`,
+//! `doctor` and About's copy action.
 
 use std::process::Command;
 

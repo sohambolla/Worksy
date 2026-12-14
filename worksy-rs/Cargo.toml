@@ -4,6 +4,7 @@ members = ["crates/*"]
 
 [workspace.package]
 version = "0.1.0"
+authors = ["Soham Bolla", "Varun Verma"]
 edition = "2024"
 publish = false
 

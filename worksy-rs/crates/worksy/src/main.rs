@@ -6,8 +6,17 @@ use std::process::ExitCode;
 use clap::{Parser, Subcommand};
 use rune::{App, AppSpec};
 
+const VERSION: &str = concat!(
+    env!("CARGO_PKG_VERSION"),
+    " (git ",
+    env!("WORKSY_GIT_REV"),
+    ", rune ",
+    env!("WORKSY_RUNE_REV"),
+    ")"
+);
+
 #[derive(Parser)]
-#[command(version = worksy_core::version(), about = "Worksy attendance and leave. With no command, opens the app.")]
+#[command(version = VERSION, about = "Worksy attendance and leave. With no command, opens the app.")]
 struct Cli {
     /// Data folder [default: $WORKSY_DATA_DIR, else $XDG_DATA_HOME/worksy]
     #[arg(long, global = true)]
@@ -95,6 +104,17 @@ fn open_app(data_dir: Option<PathBuf>) {
     app().init(move || state).args(Vec::new()).run();
 }
 
+fn format_doctor(
+    report: &worksy_core::DoctorReport,
+    vulkan: &std::result::Result<Vec<String>, String>,
+) -> String {
+    let gpu = match vulkan {
+        Ok(devices) => format!("ok   vulkan       {}", devices.join(", ")),
+        Err(e) => format!("FAIL vulkan       {e}"),
+    };
+    format!("{report}\n{gpu}\nversion       {VERSION}")
+}
+
 fn run(command: Command, data_dir: Option<PathBuf>) -> worksy_core::Result<bool> {
     let data_dir = worksy_core::data_dir(data_dir)?;
     match command {
@@ -104,12 +124,8 @@ fn run(command: Command, data_dir: Option<PathBuf>) -> worksy_core::Result<bool>
         Command::Backup => println!("backed up to {}", worksy_core::backup(&data_dir)?.display()),
         Command::Doctor => {
             let report = worksy_core::doctor(&data_dir)?;
-            println!("{report}");
             let vulkan = vulkan::devices();
-            match &vulkan {
-                Ok(devices) => println!("ok   vulkan       {}", devices.join(", ")),
-                Err(e) => println!("FAIL vulkan       {e}"),
-            }
+            println!("{}", format_doctor(&report, &vulkan));
             return Ok(report.healthy() && vulkan.is_ok());
         }
     }
@@ -6075,12 +6091,10 @@ mod tests {
         i.data_dir = "/home/admin/.local/share/worksy".into();
         i.last_backup = Some("Thu 3 Dec 07:15".into());
         i.version = "0.1.0".into();
-        i.git_rev = "0123456789".into();
-        i.rune_rev = "e3e98b7d72e963ada34c47f5640b8115ba0d5866".into();
         s
     }
 
-    /// #64: the profile page in Mocha, at 100% and at 200% zoom.
+    /// #64, #101: the profile page in Mocha, at 100% and at 200% zoom.
     #[test]
     fn profile_snapshots() {
         let tmp = tempfile::tempdir().unwrap();
@@ -6090,6 +6104,10 @@ mod tests {
         for card in ["account", "appearance", "data", "about", "keyboard"] {
             assert!(rt.find(&format!("{card}-card")).is_some(), "{card} card");
         }
+        assert!(rt.find("about-version").is_some(), "about version");
+        assert!(rt.find("about-authors").is_some(), "about authors");
+        assert!(rt.find("about-git").is_none(), "no git revision line");
+        assert!(rt.find("about-rune").is_none(), "no rune revision line");
         assert!(rt.find("records-employees").is_some(), "record counts");
 
         let big = tmp.path().join("200");
@@ -6097,6 +6115,24 @@ mod tests {
         let mut s = profile_state(&big);
         s.settings.zoom = 200;
         assert_snapshot_at("profile_200", s, ui::WINDOW);
+    }
+
+    #[test]
+    fn version_and_doctor_report_revisions() {
+        use clap::CommandFactory;
+        let ver = Cli::command().render_version().to_string();
+        assert!(ver.contains(worksy_core::version()), "{ver}");
+        assert!(ver.contains(env!("WORKSY_GIT_REV")), "{ver}");
+        assert!(ver.contains(env!("WORKSY_RUNE_REV")), "{ver}");
+
+        let tmp = tempfile::tempdir().unwrap();
+        let db = Db::create(&tmp.path().join("worksy.sqlite")).unwrap();
+        drop(db);
+        let report = worksy_core::doctor(tmp.path()).unwrap();
+        let out = format_doctor(&report, &Ok(vec!["Test GPU".into()]));
+        assert!(out.contains(worksy_core::version()), "{out}");
+        assert!(out.contains(env!("WORKSY_GIT_REV")), "{out}");
+        assert!(out.contains(env!("WORKSY_RUNE_REV")), "{out}");
     }
 
     /// #64: the profile page by keyboard alone. j/k move between the cards and Enter runs each
@@ -6179,6 +6215,8 @@ mod tests {
         press(&mut rt, "Enter");
         let copied = clipboard.text().expect("copied").to_string();
         assert!(copied.starts_with("Worksy 0.1.0 (git "), "{copied}");
+        assert!(copied.contains(env!("WORKSY_GIT_REV")), "{copied}");
+        assert!(copied.contains(env!("WORKSY_RUNE_REV")), "{copied}");
 
         // Keyboard: Enter shows the shortcuts, which list the page's own keys.
         press(&mut rt, "j");
