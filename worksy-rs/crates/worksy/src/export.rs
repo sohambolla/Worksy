@@ -15,7 +15,7 @@ use worksy_core::{Export, ReportRow, Scope};
 
 use crate::keymap::{Cmd, Cursor, EXPORT_HINTS, PERIOD_HINTS};
 use crate::ui::{State, heading, muted};
-use crate::widgets::{DataTable, FormModal, Toast, dialog_room, panel, row_button, search};
+use crate::widgets::{DataTable, FormModal, Toast, dialog_room, panel, search};
 
 /// Whose rows an export has.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -652,10 +652,14 @@ pub fn page(s: &State, k: &Kit) -> El {
             ITEMS[i].1
         })
     })
+    // The page's one action: the toolbar's bordered Export… (#106), not a ghost row button.
     .actions(110.0, |_, i, k| {
-        vec![row_button(k, "export", "Export…", move |s| {
-            s.pick_export(i)
-        })]
+        vec![
+            Button::new("Export…")
+                .on_press(move |s: &mut State| s.pick_export(i))
+                .build(k)
+                .key("export"),
+        ]
     })
     .selection(s.exports.cursor.row, |s, i| s.exports.cursor.row = i)
     .build(s, k);
