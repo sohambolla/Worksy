@@ -6,8 +6,8 @@
 use chrono::{Datelike, NaiveDate};
 use rune::{Align, El, TextEdit, TextStyle, Tx, col, el, row, text};
 use rune_kit::{
-    Button, ButtonVariant, Cell, ControlSize, IconButton, IconButtonVariant, Kit, Placement,
-    Popover, Select, TableState, TableStyle,
+    Button, ButtonVariant, Cell, IconButton, IconButtonVariant, Kit, Placement, Popover, Select,
+    TableState, TableStyle,
 };
 use worksy_core::models::{Agency, Date};
 use worksy_core::{DayKind, ReportDay, ReportRow, Scope};
@@ -18,9 +18,8 @@ use crate::leave::days;
 use crate::theme::{self, LINE, Tokens, Tone, tokens};
 use crate::ui::{Section, State, heading};
 use crate::widgets::{
-    Breakpoint, CELL_PAD, CHIP_RADIUS, DataTable, Toast, WEEKDAYS, chip, dialog_room, faces, fit,
-    fit_width, highlight, key_hints, panel, picker_button, popover_motion, search, slide,
-    text_width,
+    Breakpoint, CELL_PAD, CHIP_RADIUS, DataTable, Panel, Toast, WEEKDAYS, chip, dialog_room, faces,
+    fit, fit_width, highlight, key_hints, picker_button, popover_motion, search, slide, text_width,
 };
 use rune_kit::glyphs::{CHEVRON_LEFT, CHEVRON_RIGHT};
 
@@ -182,6 +181,12 @@ impl State {
         self.load_month();
     }
 
+    /// The database's today's month: `t`, and coming back to the report (#107).
+    pub fn show_this_month(&mut self) {
+        let today = self.db().today();
+        self.show_month(today.year(), today.0.month());
+    }
+
     fn step_month(&mut self, by: i32) {
         let (year, month) = add_months(self.monthly.year, self.monthly.month, by);
         self.show_month(year, month);
@@ -258,10 +263,7 @@ impl State {
         match cmd {
             Cmd::PrevMonth => self.step_month(-1),
             Cmd::NextMonth => self.step_month(1),
-            Cmd::ThisMonth => {
-                let today = worksy_core::today();
-                self.show_month(today.year(), today.0.month());
-            }
+            Cmd::ThisMonth => self.show_this_month(),
             Cmd::PickDate => p.month_picker = MonthPicker::on(p.year, p.month),
             Cmd::Filter => tx.focus("monthly-search", true),
             Cmd::AgencyFilter => p.picker = true,
@@ -603,7 +605,7 @@ fn month_picker(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
     built
 }
 
-/// Previous/next month as icon buttons round the month picker, then This month.
+/// Previous/next month as icon buttons round the month picker.
 fn month_bar(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
     let step = |glyph, key: &str, label: &str, by: i32| {
         IconButton::new(glyph)
@@ -624,17 +626,6 @@ fn month_bar(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         ))
         .child(month_picker(s, k, layer))
         .child(step(&CHEVRON_RIGHT, "next-month", "Next month  Shift+L", 1))
-        .child(
-            Button::new("This month")
-                .control_size(ControlSize::Small)
-                .help("This month  t")
-                .on_press(|s: &mut State| {
-                    let today = worksy_core::today();
-                    s.show_month(today.year(), today.0.month());
-                })
-                .build(k)
-                .key("this-month"),
-        )
 }
 
 pub fn page(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
@@ -665,7 +656,7 @@ pub fn page(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
     let export = crate::export::button(k, "monthly-export", |s| {
         crate::export::What::Attendance(s.monthly.year, s.monthly.month)
     });
-    let tools = vec![
+    let centre = vec![
         search(
             k,
             "monthly-search",
@@ -675,30 +666,25 @@ pub fn page(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
             State::load_month,
         ),
         filter,
-        export,
-        crate::widgets::legend(s, k, layer),
     ];
     let unmarked: usize = p.rows.iter().map(ReportRow::unmarked).sum();
-    let month = p.first().0.format("%B %Y");
-    let title = match unmarked {
-        0 => format!("{month}"),
-        // The legend (? button) explains that unmarked days count as absent.
-        1 => format!("{month} · 1 unmarked day"),
-        n => format!("{month} · {n} unmarked days"),
-    };
+    let mut panel = Panel::new("monthly-panel")
+        .count(p.rows.len())
+        .centre(centre)
+        .actions(vec![crate::widgets::legend(s, k, layer)])
+        .footer(vec![export], Vec::new());
+    // The legend (? button) explains that unmarked days count as absent.
+    match unmarked {
+        0 => {}
+        1 => panel = panel.note("1 unmarked day"),
+        n => panel = panel.note(format!("{n} unmarked days")),
+    }
     let page = col()
         .key("monthly")
         .w_full()
         .gap(16.0)
         .child(heading(k, "page-title", "Monthly report"))
         .child(month_bar(s, k, layer))
-        .child(panel(
-            k,
-            "monthly-panel",
-            title,
-            Some(p.rows.len()),
-            tools,
-            grid(s, k),
-        ));
+        .child(panel.build(k, grid(s, k)));
     crate::widgets::screen(s, "monthly-scroll", page)
 }

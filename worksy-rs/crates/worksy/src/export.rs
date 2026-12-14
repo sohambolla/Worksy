@@ -15,7 +15,7 @@ use worksy_core::{Export, ReportRow, Scope};
 
 use crate::keymap::{Cmd, Cursor, EXPORT_HINTS, PERIOD_HINTS};
 use crate::ui::{State, heading, muted};
-use crate::widgets::{DataTable, FormModal, Toast, dialog_room, panel, search};
+use crate::widgets::{DataTable, FormModal, Panel, Toast, dialog_room, search};
 
 /// Whose rows an export has.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -441,7 +441,7 @@ fn picker(s: &State, k: &Kit) -> El {
             "No employees match."
         })
         .build(s, k);
-    let tools = vec![search(
+    let search = search(
         k,
         "export-search",
         if agencies {
@@ -452,16 +452,14 @@ fn picker(s: &State, k: &Kit) -> El {
         &p.query,
         |s| &mut s.export.picker.query,
         |s| s.export.picker.cursor = Cursor::default(),
-    )];
-    let title = format!("{} picked", p.chosen.len());
-    out = out.child(panel(
-        k,
-        "export-panel",
-        title,
-        Some(rows(s).len()),
-        tools,
-        table,
-    ));
+    );
+    out = out.child(
+        Panel::new("export-panel")
+            .title(format!("{} picked", p.chosen.len()))
+            .count(rows(s).len())
+            .centre(vec![search])
+            .build(k, table),
+    );
     out
 }
 
@@ -674,14 +672,11 @@ pub fn page(s: &State, k: &Kit) -> El {
             "Each export saves the same workbook as Export… on its screen. Pick everyone, \
              agencies, employees or one employee next.",
         ))
-        .child(panel(
-            k,
-            "exports-panel",
-            "Exports",
-            Some(ITEMS.len()),
-            Vec::new(),
-            table,
-        ));
+        .child(
+            Panel::new("exports-panel")
+                .count(ITEMS.len())
+                .build(k, table),
+        );
     crate::widgets::screen(s, "exports-scroll", page)
 }
 

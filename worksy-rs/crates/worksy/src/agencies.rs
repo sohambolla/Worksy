@@ -11,7 +11,7 @@ use worksy_core::{AgencyInput, ListedPolicy, PolicyInput, carry_summary};
 use crate::keymap::{Cmd, Cursor};
 use crate::ui::{Action, State, heading, muted};
 use crate::widgets::{
-    Confirm, DAYS, DataTable, FormModal, SECOND, Toast, panel, row_button, row_button_tx, search,
+    Confirm, DAYS, DataTable, FormModal, Panel, SECOND, Toast, row_button, row_button_tx, search,
 };
 
 /// The open form, in a [`FormModal`] over the list.
@@ -374,33 +374,30 @@ pub fn page(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         "page-title",
         "Agencies & leave policies",
     ));
-    let tools = vec![
-        search(
-            k,
-            "agency-search",
-            "Search agencies",
-            &p.query,
-            |s| &mut s.agencies.query,
-            State::load_agencies,
-        ),
-        Button::new("Add agency")
-            .variant(ButtonVariant::Contrast)
-            .control_size(ControlSize::Large)
-            .on_press(|s: &mut State, tx: &mut Tx| {
-                s.open_agency_form(None);
-                tx.focus("agency-name", true);
-            })
-            .build(k)
-            .key("add-agency"),
-    ];
-    let page = page.child(panel(
+    let search = search(
         k,
-        "agency-panel",
-        "Agencies",
-        Some(p.agencies.len()),
-        tools,
-        agency_table(s, k),
-    ));
+        "agency-search",
+        "Search agencies",
+        &p.query,
+        |s| &mut s.agencies.query,
+        State::load_agencies,
+    );
+    let add = Button::new("Add agency")
+        .variant(ButtonVariant::Contrast)
+        .control_size(ControlSize::Large)
+        .on_press(|s: &mut State, tx: &mut Tx| {
+            s.open_agency_form(None);
+            tx.focus("agency-name", true);
+        })
+        .build(k)
+        .key("add-agency");
+    let page = page.child(
+        Panel::new("agency-panel")
+            .count(p.agencies.len())
+            .centre(vec![search])
+            .actions(vec![add])
+            .build(k, agency_table(s, k)),
+    );
     crate::widgets::screen(s, "agencies-scroll", page)
 }
 

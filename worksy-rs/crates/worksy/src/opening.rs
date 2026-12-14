@@ -192,18 +192,19 @@ pub fn save_template(tx: &mut Tx) {
 }
 
 /// The template and import buttons, in a row under the page title.
-pub fn buttons(k: &Kit) -> El {
-    row().key("opening-tools").gap(8.0).children([
+/// The Leave footer's Import balances… (left) and Balance template (right).
+pub fn buttons(k: &Kit) -> (El, El) {
+    (
+        Button::new("Import balances…")
+            .on_press(|_: &mut State, tx: &mut Tx| pick(tx))
+            .build(k)
+            .key("opening-import"),
         Button::new("Balance template")
             .variant(ButtonVariant::Neutral)
             .on_press(|_: &mut State, tx: &mut Tx| save_template(tx))
             .build(k)
             .key("opening-template"),
-        Button::new("Import balances…")
-            .on_press(|_: &mut State, tx: &mut Tx| pick(tx))
-            .build(k)
-            .key("opening-import"),
-    ])
+    )
 }
 
 const TABLE_W: f32 = 860.0;

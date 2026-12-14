@@ -732,63 +732,151 @@ pub fn screen(s: &State, key: &str, page: El) -> El {
 /// A panel's padding.
 const PANEL_PAD: f32 = 16.0;
 
-/// A titled section of a page, raised off it: the title, its row count and an optional toolbar
-/// on the right, over its body.
-pub fn panel(
-    k: &Kit,
-    key: &str,
-    title: impl Into<String>,
+/// A section of a page, raised off it (#107). Its top line: live info on the left (an optional
+/// title, the row count and a live note), search and filters in the centre, the main actions on
+/// the right. Under the body, an optional footer: file actions left (Import…, Export…), a
+/// template right. On a narrow panel the top line wraps: the centre, then the actions.
+pub struct Panel {
+    key: String,
+    title: Option<String>,
     count: Option<usize>,
-    toolbar: Vec<El>,
-    body: El,
-) -> El {
-    let mut head = row()
-        .key("panel-head")
-        .w_full()
-        .flex_wrap()
-        .gap(8.0)
-        .items_center()
-        .child(
-            text(title.into())
-                .key("panel-title")
-                .role("heading")
-                .font(k.ty.ui_medium)
-                .color(k.c.text_base),
-        );
-    if let Some(n) = count {
-        head = head.child(
-            text(n.to_string())
-                .key("panel-count")
-                .font(k.ty.ui)
-                .color(k.c.text_muted),
-        );
+    note: Option<String>,
+    centre: Vec<El>,
+    actions: Vec<El>,
+    footer: (Vec<El>, Vec<El>),
+}
+
+impl Panel {
+    pub fn new(key: &str) -> Self {
+        Panel {
+            key: key.to_owned(),
+            title: None,
+            count: None,
+            note: None,
+            centre: Vec::new(),
+            actions: Vec::new(),
+            footer: (Vec::new(), Vec::new()),
+        }
     }
-    let t = tokens(k);
-    let mut panel = col()
-        .key(key)
-        .w_full()
-        .gap(12.0)
-        .padding(PANEL_PAD)
-        .radius(PANEL_RADIUS)
-        .fill(t.page);
-    for sh in t.raised() {
-        panel = panel.box_shadow(sh);
+
+    /// A heading, for a panel the page's own heading doesn't name (the dashboard's, Profile's).
+    pub fn title(mut self, title: impl Into<String>) -> Self {
+        self.title = Some(title.into());
+        self
     }
-    panel
-        .child(
-            head.child(el().grow(1.0)).child(
-                // On a narrow tile the tools wrap under the title, then onto more lines.
+
+    pub fn count(mut self, n: usize) -> Self {
+        self.count = Some(n);
+        self
+    }
+
+    /// Live info after the count, shown as `· note`.
+    pub fn note(mut self, note: impl Into<String>) -> Self {
+        self.note = Some(note.into());
+        self
+    }
+
+    /// The search field and filters, centred.
+    pub fn centre(mut self, centre: Vec<El>) -> Self {
+        self.centre = centre;
+        self
+    }
+
+    /// The main actions, on the right.
+    pub fn actions(mut self, actions: Vec<El>) -> Self {
+        self.actions = actions;
+        self
+    }
+
+    /// The file actions under the body: `left` (Import…, Export…) and `right` (a template).
+    pub fn footer(mut self, left: Vec<El>, right: Vec<El>) -> Self {
+        self.footer = (left, right);
+        self
+    }
+
+    pub fn build(self, k: &Kit, body: El) -> El {
+        let group = |key: &str, children: Vec<El>| {
+            row()
+                .key(key)
+                .flex_wrap()
+                .gap(8.0)
+                .items_center()
+                .children(children)
+        };
+        let mut info = Vec::new();
+        if let Some(title) = self.title {
+            info.push(
+                text(title)
+                    .key("panel-title")
+                    .role("heading")
+                    .font(k.ty.ui_medium)
+                    .color(k.c.text_base),
+            );
+        }
+        let live = match (self.count, self.note) {
+            (Some(n), Some(note)) => Some(format!("{n} · {note}")),
+            (Some(n), None) => Some(n.to_string()),
+            (None, note) => note,
+        };
+        if let Some(live) = live {
+            info.push(
+                text(live)
+                    .key("panel-count")
+                    .font(k.ty.ui)
+                    .color(k.c.text_muted),
+            );
+        }
+        let info = group("panel-info", info);
+        let tools = group("panel-tools", self.actions).justify_end();
+        let head = row()
+            .key("panel-head")
+            .w_full()
+            .flex_wrap()
+            .justify_center()
+            .gap(8.0)
+            .items_center();
+        let head = if self.centre.is_empty() {
+            // On a narrow panel the actions wrap under the info, then onto more lines.
+            head.child(info)
+                .child(el().grow(1.0))
+                .child(tools.shrink().min_w(0.0))
+        } else {
+            // Equal spacers either side centre it between the info and the actions; each group
+            // keeps its width, so past the panel's width the centre, then the actions, wrap.
+            head.child(info)
+                .child(el().grow(1.0))
+                .child(group("panel-centre", self.centre).justify_center())
+                .child(el().grow(1.0))
+                .child(tools)
+        };
+        let t = tokens(k);
+        let mut panel = col()
+            .key(self.key)
+            .w_full()
+            .gap(12.0)
+            .padding(PANEL_PAD)
+            .radius(PANEL_RADIUS)
+            .fill(t.page);
+        for sh in t.raised() {
+            panel = panel.box_shadow(sh);
+        }
+        panel = panel.child(head).child(body);
+        let (left, right) = self.footer;
+        if !left.is_empty() || !right.is_empty() {
+            panel = panel.child(
                 row()
-                    .key("panel-tools")
+                    .key("panel-footer")
+                    .w_full()
                     .flex_wrap()
-                    .shrink()
-                    .min_w(0.0)
                     .gap(8.0)
                     .items_center()
-                    .children(toolbar),
-            ),
-        )
-        .child(body)
+                    .child(group("panel-files", left))
+                    .child(el().grow(1.0))
+                    .child(group("panel-templates", right)),
+            );
+        }
+        panel
+    }
 }
 
 /// Rows a table shows before it scrolls under its header.

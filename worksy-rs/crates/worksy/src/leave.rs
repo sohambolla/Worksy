@@ -12,7 +12,7 @@ use worksy_core::models::{Agency, Date, LeaveTransaction, LeaveTransactionType a
 use crate::keymap::{Cmd, Cursor};
 use crate::ui::{State, heading, muted};
 use crate::widgets::{
-    DAYS, DataTable, FormModal, Toast, panel, row_button, row_button_tx, search, year_bar,
+    DAYS, DataTable, FormModal, Panel, Toast, row_button, row_button_tx, search, year_bar,
 };
 
 /// The filter option for every agency.
@@ -307,7 +307,7 @@ pub fn page(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
             s.filter_leave(id);
         })
         .build(k, layer);
-    let tools = vec![
+    let centre = vec![
         search(
             k,
             "leave-search",
@@ -318,10 +318,11 @@ pub fn page(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         ),
         filter,
         year_bar(k, "leave-year-bar", p.year, State::show_leave_year),
-        crate::export::button(k, "leave-export", |s| {
-            crate::export::What::Leave(s.leave.year)
-        }),
     ];
+    let (import, template) = crate::opening::buttons(k);
+    let export = crate::export::button(k, "leave-export", |s| {
+        crate::export::What::Leave(s.leave.year)
+    });
     if let Some(id) = p.ledger {
         ledger_modal(s, k, id, layer);
     }
@@ -339,15 +340,13 @@ pub fn page(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
             "leave-rule",
             "Balances count the year's ledger. Credits, debits and adjustments need a reason, and re-check paid leave taken after them.",
         ))
-        .child(crate::opening::buttons(k))
-        .child(panel(
-            k,
-            "leave-panel",
-            format!("Balances {}", p.year),
-            Some(p.list.len()),
-            tools,
-            balance_table(s, k),
-        ));
+        .child(
+            Panel::new("leave-panel")
+                .count(p.list.len())
+                .centre(centre)
+                .footer(vec![import, export], vec![template])
+                .build(k, balance_table(s, k)),
+        );
     crate::widgets::screen(s, "leave-scroll", page)
 }
 
