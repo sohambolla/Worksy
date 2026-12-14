@@ -2,10 +2,7 @@
 //! marks, delete, the change history, and moving through days. The rules live in core.
 
 use rune::{Align, El, TextEdit, Tx, col, row, text};
-use rune_kit::{
-    Button, ButtonVariant, Cell, Checkbox, ControlSize, Field, IconButton, IconButtonVariant, Kit,
-    Select, TableState, TextInput,
-};
+use rune_kit::{Button, ButtonVariant, Cell, Checkbox, Field, Kit, Select, TableState, TextInput};
 use worksy_core::models::{Agency, AttendanceHistory, AttendanceStatus, AttendanceType, Date};
 use worksy_core::{CopyPreview, CopySkip, DayKind, DayRow, Mark};
 
@@ -13,8 +10,8 @@ use crate::keymap::{Cmd, Cursor};
 use crate::theme::Tone;
 use crate::ui::{Action, State, heading, muted};
 use crate::widgets::{
-    Confirm, DataTable, DatePicker, FormModal, SECOND, Toast, chip, date_picker, panel, row_button,
-    row_button_tx, search,
+    self, Confirm, DataTable, DatePicker, FormModal, SECOND, Toast, chip, date_picker, panel,
+    row_button, row_button_tx, search,
 };
 
 /// What the status picker offers.
@@ -727,44 +724,44 @@ fn form_modal(s: &State, k: &Kit, employee_id: i64, layer: &mut Vec<El>) {
                 String::new()
             };
             let need = worksy_core::paid_leave_days(p.status);
-            balance_line(
-                k,
-                "paid-leave",
-                "paid leaves",
-                format!("Paid leaves: {}", b.balance),
-                format!(
+            Balance {
+                key: "paid-leave",
+                what: "paid leaves",
+                label: "Paid leaves:",
+                value: b.balance.to_string(),
+                tip: format!(
                     "{} available this leave year. Paid leave past this balance is counted as \
                      loss of pay.{lapsed}",
                     b.balance
                 ),
-                loss_of_pay(need, b.balance + drawn(worksy_core::paid_leave_days)),
-            )
+                lop: loss_of_pay(need, b.balance + drawn(worksy_core::paid_leave_days)),
+            }
         }
-        None => balance_line(
-            k,
-            "paid-leave",
-            "paid leaves",
-            "Paid leaves: none".into(),
-            "The agency has no leave policy for this day. Paid leave past this balance is \
-             counted as loss of pay."
+        None => Balance {
+            key: "paid-leave",
+            what: "paid leaves",
+            label: "Paid leaves:",
+            value: "none".into(),
+            tip: "The agency has no leave policy for this day. Paid leave past this balance is \
+                  counted as loss of pay."
                 .into(),
-            0.0,
-        ),
+            lop: 0.0,
+        },
     };
-    let co = balance_line(
-        k,
-        "comp-off",
-        "comp offs",
-        format!("Comp offs: {}", p.comp_off),
-        format!(
+    let co = Balance {
+        key: "comp-off",
+        what: "comp offs",
+        label: "Comp offs:",
+        value: p.comp_off.to_string(),
+        tip: format!(
             "{} available on this day. Comp off past this balance is counted as loss of pay.",
             p.comp_off
         ),
-        loss_of_pay(
+        lop: loss_of_pay(
             worksy_core::comp_off_days(p.status),
             p.comp_off + drawn(worksy_core::comp_off_days),
         ),
-    );
+    };
     FormModal::new("attendance-form", name, State::close_attendance_form)
         .subtitle(p.date.0.format("%A, %-d %B %Y").to_string())
         .popups(popups)
@@ -776,60 +773,81 @@ fn form_modal(s: &State, k: &Kit, employee_id: i64, layer: &mut Vec<El>) {
                 .key("form-balances")
                 .w_full()
                 .gap(4.0)
-                .child(pl)
-                .child(co),
+                .children(balance_lines(k, [pl, co])),
         )
         .save("Save", State::save_attendance_form)
         .build(s, k, layer);
 }
-
-/// rune-kit's field info icon (`Field::info`), which it doesn't export at the pinned rev: a
-/// vector, so it never depends on the font (#70).
-static INFO: rune::Icon = rune::Icon {
-    name: "kit-field-info",
-    view: 16.0,
-    body: r#"<path fill-rule="evenodd" d="M13 13H3V3H13V13ZM6.46777 6.81641V7.81641H7.5791V11.3721H8.5791V6.81641H6.46777ZM7.30078 4.62891V5.62891H8.85645V4.62891H7.30078Z" fill="currentColor"/>"#,
-};
 
 /// Days of a status's `need` that `available` doesn't cover: its loss of pay.
 fn loss_of_pay(need: f64, available: f64) -> f64 {
     (need - available.max(0.0)).clamp(0.0, need)
 }
 
-/// One balance under the form's fields (#79): `label`, an info icon whose tooltip is `tip`,
-/// and when the status goes past it, the day's loss of pay. The tooltip sits over the whole
-/// line, so it stays inside the modal.
-fn balance_line(k: &Kit, key: &str, what: &str, label: String, tip: String, lop: f64) -> El {
-    let line = format!("{key}-line");
-    let info = IconButton::new(&INFO)
-        .variant(IconButtonVariant::Ghost)
-        .control_size(ControlSize::Small)
-        .label(format!("About {what}"))
-        .build(k)
-        .key(format!("{key}-info"))
-        .help(tip)
-        .help_above()
-        .help_anchor(line.clone());
-    let warning = (lop > 0.0).then(|| {
-        text(format!("This day will be {lop} day loss of pay"))
-            .key(format!("{key}-lop"))
-            .font(k.ty.small)
-            .color(k.c.danger.fg)
-    });
-    col()
-        .key(key)
-        .w_full()
-        .gap(2.0)
-        .child(
-            row()
-                .key(line)
-                .w_full()
-                .gap(4.0)
-                .items_center()
-                .child(text(label).font(k.ty.body).color(k.c.text_base))
-                .child(info),
+/// One balance under the form's fields (#79).
+struct Balance {
+    key: &'static str,
+    /// What the info icon is about, for its accessible name.
+    what: &'static str,
+    label: &'static str,
+    value: String,
+    tip: String,
+    /// The day's loss of pay past the balance.
+    lop: f64,
+}
+
+/// The balances under the form's fields (#79, #100): rows of one fixed width, each its label on
+/// the left and its number and info icon on the right, so the numbers share a right edge and the
+/// icons an x. A loss of pay past a balance warns under its row, aligned with the label. The
+/// tooltip sits over the balance's full-width block, so it stays inside the modal.
+fn balance_lines<const N: usize>(k: &Kit, lines: [Balance; N]) -> [El; N] {
+    let number = k.ty.body.features("'tnum' 1");
+    let widest = |w: &dyn Fn(&Balance) -> f32| lines.iter().map(w).fold(0.0, f32::max).ceil();
+    let label_w = widest(&|b| widgets::text_width(b.label, k.ty.body));
+    let value_w = widest(&|b| widgets::text_width(&b.value, number));
+    lines.map(|b| {
+        let info = widgets::info_icon(
+            k,
+            &format!("{}-info", b.key),
+            format!("About {}", b.what),
+            b.tip,
         )
-        .children(warning)
+        .help_above()
+        .help_anchor(b.key);
+        let warning = (b.lop > 0.0).then(|| {
+            text(format!("This day will be {} day loss of pay", b.lop))
+                .key(format!("{}-lop", b.key))
+                .font(k.ty.small)
+                .color(k.c.danger.fg)
+        });
+        col()
+            .key(b.key)
+            .w_full()
+            .items_start()
+            .gap(2.0)
+            .child(
+                row()
+                    .key(format!("{}-line", b.key))
+                    .gap(8.0)
+                    .items_center()
+                    .child(
+                        text(b.label)
+                            .font(k.ty.body)
+                            .color(k.c.text_base)
+                            .w(label_w),
+                    )
+                    .child(
+                        text(b.value)
+                            .key(format!("{}-value", b.key))
+                            .font(number)
+                            .color(k.c.text_base)
+                            .align(Align::End)
+                            .w(value_w),
+                    )
+                    .child(info),
+            )
+            .children(warning)
+    })
 }
 
 fn table(s: &State, k: &Kit) -> El {

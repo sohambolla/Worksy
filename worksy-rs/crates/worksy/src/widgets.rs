@@ -1186,6 +1186,27 @@ impl DataTable {
 /// A status chip's corner radius: half its height, a pill.
 pub const CHIP_RADIUS: f32 = 11.0;
 
+/// The embedded Nerd Font's `nf-md-information_outline`: an "i" in a circle (#100).
+pub const INFO_GLYPH: &str = "\u{F02FD}";
+
+/// An info icon (#100): a circled "i" at body size in the muted text colour, turning accent
+/// on hover or keyboard focus, whose tooltip is `tip`. `label` is its accessible name.
+pub fn info_icon(k: &Kit, key: &str, label: impl Into<String>, tip: impl Into<String>) -> El {
+    let glyph = text(INFO_GLYPH)
+        .key("info-glyph")
+        .font(k.ty.body)
+        .color(k.c.text_muted)
+        .group_color(k.c.text_accent);
+    IconButton::from_el(glyph)
+        .variant(IconButtonVariant::Ghost)
+        .control_size(ControlSize::Small)
+        .label(label)
+        .build(k)
+        .hover_group()
+        .key(key)
+        .help(tip)
+}
+
 /// A status chip: `label` on its status's colour, as the day view, the grid and the dashboard
 /// show a status.
 pub fn chip(k: &Kit, tone: Tone, label: impl Into<String>) -> El {
