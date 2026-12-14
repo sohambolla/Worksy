@@ -289,7 +289,7 @@ fn balance_table(s: &State, k: &Kit) -> El {
             _ => Cell::text(b.balance.to_string()).mono(),
         }
     })
-    .actions(230.0, |s, i, k| {
+    .actions(248.0, |s, i, k| {
         let id = s.comp_offs.list[i].employee_id;
         vec![
             row_button_tx(k, "credit", "Credit", move |s, tx| {

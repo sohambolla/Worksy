@@ -61,8 +61,17 @@ mod ui;
 mod vulkan;
 mod widgets;
 
+static FONTS: &[&[u8]] = &[
+    include_bytes!("../assets/fonts/JetBrainsMonoNerdFont-Regular.ttf"),
+    include_bytes!("../assets/fonts/JetBrainsMonoNerdFont-Medium.ttf"),
+    include_bytes!("../assets/fonts/JetBrainsMonoNerdFont-SemiBold.ttf"),
+    include_bytes!("../assets/fonts/JetBrainsMonoNerdFont-Bold.ttf"),
+];
+
 fn spec() -> AppSpec<ui::State> {
     AppSpec {
+        fonts: FONTS,
+        families: (theme::FONT_FAMILY, theme::FONT_FAMILY),
         poll: Some(ui::poll),
         setup: Some(|s, waker| s.images = Some(rune::ImageCache::new(waker))),
         ..AppSpec::new(
@@ -6634,6 +6643,337 @@ mod tests {
             assert!(
                 step_highlight(&mut rt, "employee-table", key, 1),
                 "{key} slides"
+            );
+        }
+    }
+
+    #[test]
+    fn every_screen_uses_embedded_font_and_never_clips_ui_text() {
+        type Open = fn(&std::path::Path) -> State;
+        let screens: [(&str, Open); 32] = [
+            ("first_run", |d| State::new(d.to_path_buf(), None)),
+            ("refused", |d| {
+                State::refused(d.to_path_buf(), "Database corrupt".into())
+            }),
+            ("login", fresh_state),
+            ("forced_change", forced_state),
+            ("dashboard", dashboard_state),
+            ("attendance", |d| attendance_state(d, "2026-11-11")),
+            ("attendance_legend", |d| {
+                let mut s = attendance_state(d, "2026-11-11");
+                s.legend = true;
+                s
+            }),
+            ("attendance_edit", |d| {
+                let mut s = attendance_state(d, "2026-11-11");
+                let id = s.attendance.list[0].employee_id;
+                s.open_attendance_form(id);
+                s
+            }),
+            ("attendance_history", |d| {
+                let mut s = attendance_state(d, "2026-11-11");
+                s.show_history(24);
+                s
+            }),
+            ("copy_day", |d| {
+                let mut s = copy_state(d);
+                s.open_copy_day();
+                s
+            }),
+            ("monthly", monthly_state),
+            ("monthly_picker", |d| {
+                let mut s = monthly_state(d);
+                s.monthly.month_picker.open = true;
+                s.monthly.month_picker.year = 2026;
+                s
+            }),
+            ("monthly_legend", |d| {
+                let mut s = monthly_state(d);
+                s.legend = true;
+                s
+            }),
+            ("employees", employees_state),
+            ("employee_edit", |d| {
+                let mut s = employees_state(d);
+                let first = s.employees.list[0].clone();
+                s.open_employee_form(Some(&first));
+                s
+            }),
+            ("agencies", agencies_state),
+            ("agency_edit", |d| {
+                let mut s = agencies_state(d);
+                let first = s.agencies.agencies[0].clone();
+                s.open_agency_form(Some(&first));
+                s
+            }),
+            ("agency_policy", |d| {
+                let mut s = agencies_state(d);
+                let first = s.agencies.agencies[0].clone();
+                s.open_policy_form(&first);
+                s
+            }),
+            ("agency_history", |d| {
+                let mut s = agencies_state(d);
+                let id = s.agencies.agencies[0].id;
+                s.show_policy_history(id);
+                s
+            }),
+            ("leave", leave_state),
+            ("leave_ledger", |d| {
+                let mut s = leave_state(d);
+                s.open_ledger(24);
+                s
+            }),
+            ("leave_form", |d| {
+                let mut s = leave_state(d);
+                s.open_leave_form(24);
+                s
+            }),
+            ("comp_offs", comp_off_state),
+            ("comp_off_form", |d| {
+                let mut s = comp_off_state(d);
+                s.open_comp_off_form(3, comp_offs::Entry::Adjust);
+                s
+            }),
+            ("comp_off_history", |d| {
+                let mut s = comp_off_state(d);
+                s.show_comp_off_history(3);
+                s
+            }),
+            ("holidays", holiday_state),
+            ("holiday_form", |d| {
+                let mut s = holiday_state(d);
+                s.new_holiday();
+                s
+            }),
+            ("copy_holidays", |d| {
+                let mut s = holiday_state(d);
+                s.show_holidays(2027);
+                s.open_copy_holidays();
+                s
+            }),
+            ("flags", flags_state),
+            ("flag_review", |d| {
+                let mut s = flags_state(d);
+                let f = s.flags.list[0].clone();
+                s.open_flag_review(&f);
+                s
+            }),
+            ("exports", exports_state),
+            ("profile", profile_state),
+        ];
+        let mut issues = Vec::new();
+        for (mode, size, zoom) in [
+            ("100%", ui::WINDOW, 100u16),
+            ("200%", ui::WINDOW, 200u16),
+            ("960pt", (960.0, 1080.0), 100u16),
+            ("640pt", (640.0, 1080.0), 100u16),
+        ] {
+            for (name, open) in screens {
+                let tmp = tempfile::tempdir().unwrap();
+                let mut s = open(tmp.path());
+                s.settings.zoom = zoom;
+                s.dashboard.intro = None;
+                let mut rt = runtime_at(s, size);
+                rt.settle_all();
+                rt.frame(0.0);
+                let logical = (
+                    size.0 * 100.0 / f32::from(zoom),
+                    size.1 * 100.0 / f32::from(zoom),
+                );
+                if let Err(err) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    assert_inside_window(&rt, logical, &format!("{name} {mode}"));
+                })) {
+                    let msg = err
+                        .downcast_ref::<String>()
+                        .map(String::as_str)
+                        .or_else(|| err.downcast_ref::<&str>().copied())
+                        .unwrap_or("outside window");
+                    issues.push(format!("OUTSIDE {msg}"));
+                }
+                for e in rt.elements() {
+                    if e.exiting {
+                        continue;
+                    }
+                    if let Some(ts) = &e.text_style {
+                        assert_eq!(
+                            ts.family.as_deref(),
+                            Some(theme::FONT_FAMILY),
+                            "{name} {mode}: {} {:?} used font {:?}",
+                            e.path,
+                            e.text,
+                            ts.family
+                        );
+                        let is_row = e.path.contains("/rows/")
+                            && !(e.path.contains("/exports-table/") && e.path.contains("/name/"));
+                        let overflow = e
+                            .text_size
+                            .is_some_and(|[tw, _]| !e.wrap && tw > e.rect[2] + 0.5);
+                        if (e.text_cut || overflow) && !is_row {
+                            issues.push(format!(
+                                "CLIP {name} {mode}: {} text={:?} rect={:?} text_size={:?} cut={}",
+                                e.path, e.text, e.rect, e.text_size, e.text_cut
+                            ));
+                        }
+                        let wrapped = e.text_size.is_some_and(|[_, th]| th > ts.line_height * 1.4);
+                        if wrapped
+                            && !e.path.contains("/header/d")
+                            && (!e.wrap || e.path.contains("/nav/"))
+                        {
+                            issues.push(format!(
+                                "WRAP {name} {mode}: {} text={:?} rect={:?} text_size={:?} lh={} wrap={}",
+                                e.path, e.text, e.rect, e.text_size, ts.line_height, e.wrap
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+        // Check ? help overlay (on widest key screen: attendance, monthly, leave, employees), Ctrl+K search, export dialogs, and nav overlay.
+        for (name, build) in [
+            (
+                "help_attendance",
+                (|d: &std::path::Path| {
+                    let mut s = attendance_state(d, "2026-11-11");
+                    s.overlay = Some(keymap::Overlay::Help);
+                    s
+                }) as Open,
+            ),
+            ("help_monthly", |d| {
+                let mut s = monthly_state(d);
+                s.overlay = Some(keymap::Overlay::Help);
+                s
+            }),
+            ("search", |d| {
+                let mut s = dashboard_state(d);
+                s.search.query = TextEdit::new("");
+                s.update_search();
+                s.overlay = Some(keymap::Overlay::Search);
+                s
+            }),
+            ("export_all", |d| {
+                let mut s = monthly_state(d);
+                s.open_export(export::What::Attendance(2026, 11));
+                s
+            }),
+            ("export_period", |d| {
+                let mut s = exports_state(d);
+                s.pick_export(0);
+                s
+            }),
+            ("nav_overlay", |d| {
+                let mut s = attendance_state(d, "2026-11-11");
+                s.nav_open = true;
+                s
+            }),
+            ("profile_password", |d| {
+                let mut s = profile_state(d);
+                s.profile.password = true;
+                s
+            }),
+        ] {
+            for (mode, size, zoom) in [
+                ("100%", ui::WINDOW, 100u16),
+                ("200%", ui::WINDOW, 200u16),
+                ("640pt", (640.0, 1080.0), 100u16),
+            ] {
+                let tmp = tempfile::tempdir().unwrap();
+                let mut s = build(tmp.path());
+                s.settings.zoom = zoom;
+                let mut rt = runtime_at(s, size);
+                rt.settle_all();
+                rt.frame(0.0);
+                let logical = (
+                    size.0 * 100.0 / f32::from(zoom),
+                    size.1 * 100.0 / f32::from(zoom),
+                );
+                if let Err(err) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    assert_inside_window(&rt, logical, &format!("{name} {mode}"));
+                })) {
+                    let msg = err
+                        .downcast_ref::<String>()
+                        .map(String::as_str)
+                        .or_else(|| err.downcast_ref::<&str>().copied())
+                        .unwrap_or("outside window");
+                    issues.push(format!("OUTSIDE {msg}"));
+                }
+                for e in rt.elements() {
+                    if e.exiting {
+                        continue;
+                    }
+                    if let Some(ts) = &e.text_style {
+                        assert_eq!(
+                            ts.family.as_deref(),
+                            Some(theme::FONT_FAMILY),
+                            "{name} {mode}: {} {:?} used font {:?}",
+                            e.path,
+                            e.text,
+                            ts.family
+                        );
+                        let is_row = e.path.contains("/rows/")
+                            && !(name == "search" && e.path.contains("/name/"));
+                        let overflow = e
+                            .text_size
+                            .is_some_and(|[tw, _]| !e.wrap && tw > e.rect[2] + 0.5);
+                        if (e.text_cut || overflow) && !is_row {
+                            issues.push(format!(
+                                "CLIP {name} {mode}: {} text={:?} rect={:?} text_size={:?} cut={}",
+                                e.path, e.text, e.rect, e.text_size, e.text_cut
+                            ));
+                        }
+                        let wrapped = e.text_size.is_some_and(|[_, th]| th > ts.line_height * 1.4);
+                        if wrapped
+                            && !e.path.contains("/header/d")
+                            && (!e.wrap
+                                || e.path.contains("/nav/")
+                                || (e.path.contains("/help-") && !e.path.ends_with("/label")))
+                        {
+                            issues.push(format!(
+                                "WRAP {name} {mode}: {} text={:?} rect={:?} text_size={:?} lh={} wrap={}",
+                                e.path, e.text, e.rect, e.text_size, ts.line_height, e.wrap
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+        if !issues.is_empty() {
+            panic!("UI text issues:\n{}", issues.join("\n"));
+        }
+    }
+
+    #[test]
+    fn bundled_font_renders_ui_glyphs_without_system_fonts() {
+        use rune::TextStyle;
+        use rune::text::{FontConfig, TextLayout, TextSystem, resolved_family_of};
+
+        let mut ts = TextSystem::with_config(
+            FontConfig::new()
+                .fonts(FONTS)
+                .families(theme::FONT_FAMILY, theme::FONT_FAMILY)
+                .bundled_fonts(false)
+                .system_fonts(false),
+        );
+        let sample = "↑ ↓ ‹ › – · — … → ← × − + P OS H HDPL HDCO PL CO WO HO A";
+        for weight in [400.0, 500.0, 600.0, 700.0] {
+            let style = TextStyle::new(14.0, weight);
+            let layout = ts.layout_rich(sample, &[], style, 1.0, None);
+            let mut glyphs = 0usize;
+            for line in layout.lines() {
+                for item in line.items() {
+                    if let rune::text::parley::PositionedLayoutItem::GlyphRun(gr) = item {
+                        for g in gr.glyphs() {
+                            assert_ne!(g.id, 0, "missing glyph (.notdef) at weight {weight}");
+                            glyphs += 1;
+                        }
+                    }
+                }
+            }
+            assert!(glyphs > 0);
+            assert_eq!(
+                resolved_family_of(&TextLayout::Single(layout)).as_deref(),
+                Some(theme::FONT_FAMILY),
+                "weight {weight} resolved outside bundled font"
             );
         }
     }

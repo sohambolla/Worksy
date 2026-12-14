@@ -5,8 +5,8 @@
 //! soft-depth shadow pairs.
 
 use rune::color::hex;
-use rune::{Anim, Color, Curve, Easing, Shadow};
-use rune_kit::{ButtonMetrics, FieldMetrics, Kit, Radius, StateColors};
+use rune::{Anim, Color, Curve, Easing, Family, Shadow};
+use rune_kit::{ButtonMetrics, FieldMetrics, Kit, Radius, StateColors, Type};
 pub use worksy_core::Theme;
 
 /// One flavour's 26 colours, named as Catppuccin names them.
@@ -137,6 +137,9 @@ pub fn colours(theme: Theme) -> Palette {
         ..p
     }
 }
+
+/// The one font family embedded in the binary and used for every text style (#99).
+pub const FONT_FAMILY: &str = "JetBrainsMono Nerd Font";
 
 /// The flavour's name as the picker shows it.
 pub fn name(theme: Theme) -> &'static str {
@@ -478,7 +481,13 @@ pub fn kit(theme: Theme) -> Kit {
     c.knob = p.text;
     c.knob_on = p.base;
     c.success = state(p.green);
-    c.warning = state(p.peach);
+    // Latte's peach is too bright for text on layer_01; darken it to keep >= 4.5:1.
+    let warning = if dark {
+        p.peach
+    } else {
+        lighten(p.peach, -0.16)
+    };
+    c.warning = state(warning);
     c.danger = state(p.red);
     c.info = state(p.blue);
     c.surface_base = p.surface0;
@@ -563,6 +572,21 @@ pub fn kit(theme: Theme) -> Kit {
         ..FieldMetrics::kit(&k)
     });
     k.metrics.divider_thickness = Some(LINE);
+    let font = Family::Named(FONT_FAMILY);
+    k.ty = Type {
+        ui: k.ty.ui.family(font),
+        ui_medium: k.ty.ui_medium.family(font),
+        ui_compact: k.ty.ui_compact.family(font),
+        small: k.ty.small.family(font),
+        small_medium: k.ty.small_medium.family(font),
+        body: k.ty.body.family(font),
+        body_medium: k.ty.body_medium.family(font),
+        text_small: k.ty.text_small.family(font),
+        text_small_medium: k.ty.text_small_medium.family(font),
+        text_xsmall: k.ty.text_xsmall.family(font),
+        text_xsmall_medium: k.ty.text_xsmall_medium.family(font),
+        mono: k.ty.mono.family(font),
+    };
     k
 }
 
@@ -718,9 +742,13 @@ mod tests {
                 ("danger", c.danger.fg, "page", t.page),
                 ("danger", c.danger.fg, "stripe", t.stripe),
                 ("danger", c.danger.fg, "dialog", c.layer_01),
+                ("warning", c.warning.fg, "page", t.page),
+                ("warning", c.warning.fg, "stripe", t.stripe),
+                ("warning", c.warning.fg, "dialog", c.layer_01),
                 ("tooltip", c.text_invert_strong, "tooltip", c.surface_float),
                 ("primary", c.text_contrast, "primary", c.bg_contrast),
                 ("danger chip", c.text_base, "danger chip", c.danger.bg),
+                ("warning chip", c.text_base, "warning chip", c.warning.bg),
                 ("go", c.text_contrast, "go", go(&k).c.bg_contrast),
             ];
             for tone in Tone::ALL {
@@ -751,5 +779,34 @@ mod tests {
         assert_eq!(palette(Theme::Macchiato).mauve, hex("#c6a0f6").unwrap());
         assert_eq!(palette(Theme::Frappe).crust, hex("#232634").unwrap());
         assert_eq!(palette(Theme::Latte).text, hex("#4c4f69").unwrap());
+    }
+
+    #[test]
+    fn every_type_token_uses_embedded_font() {
+        for theme in Theme::ALL {
+            let k = kit(theme);
+            let want = Family::Named(FONT_FAMILY);
+            for (name, style) in [
+                ("ui", k.ty.ui),
+                ("ui_medium", k.ty.ui_medium),
+                ("ui_compact", k.ty.ui_compact),
+                ("small", k.ty.small),
+                ("small_medium", k.ty.small_medium),
+                ("body", k.ty.body),
+                ("body_medium", k.ty.body_medium),
+                ("text_small", k.ty.text_small),
+                ("text_small_medium", k.ty.text_small_medium),
+                ("text_xsmall", k.ty.text_xsmall),
+                ("text_xsmall_medium", k.ty.text_xsmall_medium),
+                ("mono", k.ty.mono),
+                ("caption", k.ty.caption()),
+            ] {
+                assert_eq!(
+                    style.family, want,
+                    "{theme:?}: ty.{name} uses {:?}, expected {want:?}",
+                    style.family
+                );
+            }
+        }
     }
 }

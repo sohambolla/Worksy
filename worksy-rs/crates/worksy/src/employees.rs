@@ -808,7 +808,7 @@ fn import_dialog(s: &State, k: &Kit, layer: &mut Vec<El>) {
     .width(IMPORT_TABLE_W + 32.0)
     .hints(crate::keymap::IMPORT_HINTS)
     .focus_cancel()
-    .child(col().key("import-table-box").w(IMPORT_TABLE_W).child(table));
+    .child(col().key("import-table-box").w_full().child(table));
     if !imp.done && ok > 0 {
         modal = modal.save(format!("Import {ok} employee(s)"), |s, _| {
             s.finish_employee_import()

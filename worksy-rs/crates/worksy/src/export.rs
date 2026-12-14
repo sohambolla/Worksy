@@ -550,7 +550,7 @@ pub struct Hub {
 const ITEMS: [(&str, &str); 5] = [
     (
         "Attendance (monthly)",
-        "One month's attendance and pay totals, in the payroll layout or the internal grid.",
+        "One month's attendance and pay totals (payroll or grid).",
     ),
     (
         "Employees",
@@ -643,7 +643,7 @@ pub fn page(s: &State, k: &Kit) -> El {
         |_| ITEMS.len(),
         |_, i| format!("export-{i}"),
     )
-    .column("name", "Export", 220.0, Align::Start)
+    .fit("name", "Export", ITEMS.iter().map(|i| i.0), Align::Start)
     .column("about", "What it has", 0.0, Align::Start)
     .cells(|_, i, col| {
         Cell::text(if col == "name" {
@@ -659,10 +659,9 @@ pub fn page(s: &State, k: &Kit) -> El {
     })
     .selection(s.exports.cursor.row, |s, i| s.exports.cursor.row = i)
     .build(s, k);
-    col()
+    let page = col()
         .key("exports")
         .w_full()
-        .padding(crate::widgets::DEPTH_ROOM)
         .gap(16.0)
         .child(heading(k, "page-title", "Exports"))
         .child(muted(
@@ -678,7 +677,8 @@ pub fn page(s: &State, k: &Kit) -> El {
             Some(ITEMS.len()),
             Vec::new(),
             table,
-        ))
+        ));
+    crate::widgets::screen(s, "exports-scroll", page)
 }
 
 /// The months or years the period list offers (#81), newest first: 24 months or 5 years up to

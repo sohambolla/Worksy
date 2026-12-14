@@ -585,7 +585,7 @@ fn unmarked(s: &State, k: &Kit) -> El {
             _ => Cell::text(&r.agency_name).muted(),
         }
     })
-    .actions(80.0, |s, i, k| {
+    .actions(100.0, |s, i, k| {
         let id = dash(s).unmarked[i].employee_id;
         vec![row_button_tx(k, "mark", "Mark", move |s, tx| {
             s.jump(Jump::Mark(id), tx)
@@ -618,7 +618,7 @@ fn open_flags(s: &State, k: &Kit) -> El {
             }),
         }
     })
-    .actions(80.0, |s, i, k| {
+    .actions(100.0, |s, i, k| {
         let id = dash(s).open_flags[i].flag.id;
         vec![row_button_tx(k, "review", "Review", move |s, tx| {
             s.jump(Jump::Flag(id), tx)

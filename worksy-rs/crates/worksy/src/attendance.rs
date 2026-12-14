@@ -632,6 +632,8 @@ fn day_bar(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
     };
     row()
         .key("day-bar")
+        .w_full()
+        .flex_wrap()
         .gap(8.0)
         .items_center()
         .child(tool("‹ Previous day", "prev-day", |s| s.step_day(-1)))
@@ -864,7 +866,7 @@ fn table(s: &State, k: &Kit) -> El {
             _ => Cell::text(""),
         }
     })
-    .actions(210.0, |s, i, k| {
+    .actions(232.0, |s, i, k| {
         let r = &s.attendance.list[i];
         let id = r.employee_id;
         let mut b = vec![
@@ -1058,7 +1060,7 @@ fn copy_modal(s: &State, k: &Kit, layer: &mut Vec<El>) {
     ))
     .width(COPY_TABLE_W + 32.0)
     .focus_cancel()
-    .child(col().key("copy-table-box").w(COPY_TABLE_W).child(table));
+    .child(col().key("copy-table-box").w_full().child(table));
     if ticked > 0 {
         modal = modal.save(format!("Copy {ticked} mark(s)"), |s, _| s.finish_copy_day());
     }

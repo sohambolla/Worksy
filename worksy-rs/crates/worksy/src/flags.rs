@@ -278,7 +278,7 @@ fn flag_table(s: &State, k: &Kit) -> El {
         FlagStatus::ALL.iter().map(|&f| title(Some(f))),
         Align::Start,
     )
-    .column("by", "Resolved by", 100.0, Align::Start)
+    .column("by", "Resolved by", 120.0, Align::Start)
     .fit("at", "Resolved at (UTC)", [MINUTE], Align::End)
     .cells(|s, i, col| {
         let l = &s.flags.list[i];
@@ -298,7 +298,7 @@ fn flag_table(s: &State, k: &Kit) -> El {
             .muted(),
         }
     })
-    .actions(170.0, |s, i, k| {
+    .actions(176.0, |s, i, k| {
         let f = s.flags.list[i].clone();
         let (review, quick) = (f.clone(), f.clone());
         let (label, status) = if f.flag.status == FlagStatus::Resolved {
