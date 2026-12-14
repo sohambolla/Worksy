@@ -62,8 +62,31 @@ pub(crate) fn kind_of(date: Date, holiday: Option<Holiday>) -> DayKind {
     }
 }
 
+/// One holiday in a year-copy preview (#102): its date in the previous year and the date it
+/// moves to in the target year.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HolidayCopyPreview {
+    pub source_date: Date,
+    pub date: Date,
+    pub name: String,
+    pub kind: HolidayKind,
+}
+
 fn refused<T>(msg: impl Into<String>) -> Result<T> {
     Err(Error::Refused(msg.into()))
+}
+
+/// Shifts `date` to `year`, moving 29 Feb to 28 Feb when `year` is not a leap year.
+fn move_to_year(date: Date, year: i32) -> Result<Date> {
+    let d = date.0;
+    let day = if d.month() == 2 && d.day() == 29 && NaiveDate::from_ymd_opt(year, 2, 29).is_none() {
+        28
+    } else {
+        d.day()
+    };
+    NaiveDate::from_ymd_opt(year, d.month(), day)
+        .map(Date)
+        .ok_or_else(|| Error::Refused(format!("Invalid year {year}")))
 }
 
 fn clean_name(name: &str) -> Result<String> {
@@ -110,8 +133,7 @@ impl Db {
         }
     }
 
-    /// Adds a holiday. One holiday per date.
-    pub fn add_holiday(&self, date: Date, name: &str, kind: HolidayKind) -> Result<Holiday> {
+    fn insert_holiday(&self, date: Date, name: &str, kind: HolidayKind) -> Result<Holiday> {
         let name = clean_name(name)?;
         self.refuse_taken(date, 0)?;
         self.conn().execute(
@@ -124,6 +146,47 @@ impl Db {
             name,
             kind,
         })
+    }
+
+    /// Adds a holiday. One holiday per date.
+    pub fn add_holiday(&self, date: Date, name: &str, kind: HolidayKind) -> Result<Holiday> {
+        self.insert_holiday(date, name, kind)
+    }
+
+    /// Previews copying `year - 1`'s holidays into `year`. Refuses when `year` already has
+    /// holidays or `year - 1` has none. Saves nothing.
+    pub fn preview_copy_holidays(&self, year: i32) -> Result<Vec<HolidayCopyPreview>> {
+        if !self.holidays(year)?.is_empty() {
+            return refused(format!("{year} already has holidays"));
+        }
+        let prev = self.holidays(year - 1)?;
+        if prev.is_empty() {
+            return refused(format!("No holidays in {} to copy", year - 1));
+        }
+        prev.into_iter()
+            .map(|h| {
+                Ok(HolidayCopyPreview {
+                    source_date: h.date,
+                    date: move_to_year(h.date, year)?,
+                    name: h.name,
+                    kind: h.kind,
+                })
+            })
+            .collect()
+    }
+
+    /// Copies `year - 1`'s holidays into empty `year` in one transaction (#102). Names and kinds
+    /// stay the same; 29 Feb becomes 28 Feb in a non-leap year. Uses the same insert rules as
+    /// [`Self::add_holiday`]; a failure part-way saves nothing.
+    pub fn copy_holidays(&self, year: i32) -> Result<Vec<Holiday>> {
+        let preview = self.preview_copy_holidays(year)?;
+        let tx = self.conn().unchecked_transaction()?;
+        let mut copied = Vec::with_capacity(preview.len());
+        for h in preview {
+            copied.push(self.insert_holiday(h.date, &h.name, h.kind)?);
+        }
+        tx.commit()?;
+        Ok(copied)
     }
 
     /// Renames, moves or re-kinds holiday `id`.

@@ -1,22 +1,33 @@
 //! The holiday screen: holidays by year; add, rename, move and remove.
 
-use rune::{Align, El, TextEdit, Tx, col};
+use rune::{Align, El, TextEdit, Tx, col, text};
 use rune_kit::{
     Button, ButtonVariant, Cell, Checkbox, ControlSize, Field, Kit, TableState, TextInput,
 };
+use worksy_core::HolidayCopyPreview;
 use worksy_core::models::{Date, Holiday, HolidayKind};
 
 use crate::keymap::{Cmd, Cursor};
 use crate::ui::{Action, State, heading, muted};
 use crate::widgets::{
-    Confirm, DataTable, FormModal, Toast, WEEKDAYS, panel, row_button, row_button_tx, year_bar,
+    Confirm, DATE, DataTable, FormModal, Toast, WEEKDAYS, panel, row_button, row_button_tx,
+    year_bar,
 };
+
+/// The open copy-year preview (#102): copying `year - 1`'s holidays into `year`.
+pub struct CopyHolidays {
+    pub year: i32,
+    pub rows: Vec<HolidayCopyPreview>,
+    pub cursor: Cursor,
+}
 
 /// The holiday screen's state.
 #[derive(Default)]
 pub struct Holidays {
     pub year: i32,
     pub list: Vec<Holiday>,
+    /// True when `year` is empty and `year - 1` has holidays to copy (#102).
+    pub can_copy: bool,
     /// The open form: a new holiday (`Some(None)`) or editing one.
     pub form: Option<Option<i64>>,
     pub date: TextEdit,
@@ -25,14 +36,31 @@ pub struct Holidays {
     /// The selected holiday, for the list keys.
     pub cursor: Cursor,
     pub table: TableState,
+    /// The open copy-year preview (#102).
+    pub copy: Option<CopyHolidays>,
+    pub copy_table: TableState,
+}
+
+fn kind_label(kind: HolidayKind) -> &'static str {
+    match kind {
+        HolidayKind::Standard => "Holiday",
+        HolidayKind::Optional => "Optional",
+    }
 }
 
 impl State {
     /// Loads `year`'s holidays.
     pub fn show_holidays(&mut self, year: i32) {
         self.holidays.year = year;
-        match self.db().holidays(year) {
-            Ok(list) => self.holidays.list = list,
+        let loaded = self.db().holidays(year).and_then(|list| {
+            let can_copy = list.is_empty() && !self.db().holidays(year - 1)?.is_empty();
+            Ok((list, can_copy))
+        });
+        match loaded {
+            Ok((list, can_copy)) => {
+                self.holidays.list = list;
+                self.holidays.can_copy = can_copy;
+            }
             Err(e) => self.toast = Some(Toast::error(e.to_string())),
         }
     }
@@ -120,8 +148,75 @@ impl State {
         });
     }
 
+    pub fn open_copy_holidays(&mut self) {
+        if !self.holidays.can_copy {
+            return;
+        }
+        let year = self.holidays.year;
+        match self.db().preview_copy_holidays(year) {
+            Ok(rows) => {
+                self.form_error = None;
+                self.holidays.copy = Some(CopyHolidays {
+                    year,
+                    rows,
+                    cursor: Cursor::default(),
+                });
+                self.holidays.copy_table = TableState::default();
+            }
+            Err(e) => self.toast = Some(Toast::error(e.to_string())),
+        }
+    }
+
+    pub fn close_copy_holidays(&mut self) {
+        self.holidays.copy = None;
+        self.form_error = None;
+    }
+
+    pub fn finish_copy_holidays(&mut self, tx: &mut Tx) {
+        let Some(c) = &self.holidays.copy else {
+            return;
+        };
+        let year = c.year;
+        match self.db().copy_holidays(year) {
+            Ok(copied) => {
+                let n = copied.len();
+                self.close_copy_holidays();
+                self.show_holidays(year);
+                self.holidays.cursor = Cursor::default();
+                tx.blur();
+                self.toast = Some(Toast::info(format!(
+                    "Copied {n} holiday{} from {}. Check festival dates.",
+                    if n == 1 { "" } else { "s" },
+                    year - 1
+                )));
+            }
+            Err(e) => self.form_error = Some(e.to_string()),
+        }
+    }
+
+    fn copy_holidays_key(&mut self, cmd: Cmd, tx: &mut Tx) {
+        let Some(c) = &mut self.holidays.copy else {
+            return;
+        };
+        if c.cursor.step(cmd, c.rows.len(), 1) {
+            let row = c.cursor.row;
+            tx.scroll_into_view_in("copy-holiday-table", format!("copy-holiday-{row}"));
+        }
+    }
+
+    pub fn holiday_escape(&mut self) {
+        if self.holidays.copy.is_some() {
+            self.close_copy_holidays();
+        } else {
+            self.close_holiday_form();
+        }
+    }
+
     /// The holiday list's keys.
     pub fn holiday_key(&mut self, cmd: Cmd, tx: &mut Tx) {
+        if self.holidays.copy.is_some() {
+            return self.copy_holidays_key(cmd, tx);
+        }
         let h = &mut self.holidays;
         if h.cursor.step(cmd, h.list.len(), 1) {
             if let Some(x) = h.cursor.pick(&h.list) {
@@ -135,6 +230,7 @@ impl State {
             (Cmd::PrevYear, _) => self.show_holidays(year - 1),
             (Cmd::NextYear, _) => self.show_holidays(year + 1),
             (Cmd::ThisYear, _) => self.show_holidays(worksy_core::today().year()),
+            (Cmd::CopyYear, _) => self.open_copy_holidays(),
             (Cmd::New, _) => {
                 self.new_holiday();
                 tx.focus("holiday-date", true);
@@ -227,10 +323,7 @@ fn holiday_table(s: &State, k: &Kit) -> El {
             "date" => Cell::text(h.date.to_string()).mono(),
             "day" => Cell::text(h.date.0.format("%a").to_string()).muted(),
             "name" => Cell::text(&h.name),
-            _ => Cell::text(match h.kind {
-                HolidayKind::Standard => "Holiday",
-                HolidayKind::Optional => "Optional",
-            }),
+            _ => Cell::text(kind_label(h.kind)),
         }
     })
     .actions(160.0, |s, i, k| {
@@ -249,11 +342,82 @@ fn holiday_table(s: &State, k: &Kit) -> El {
     .build(s, k)
 }
 
+const COPY_TABLE_W: f32 = 960.0;
+
+fn copy_rows(s: &State) -> &[HolidayCopyPreview] {
+    s.holidays.copy.as_ref().map_or(&[], |c| c.rows.as_slice())
+}
+
+/// The copy-year preview (#102): shifted dates, day of week, name and kind, plus a warning
+/// that festival dates shift every year.
+fn copy_modal(s: &State, k: &Kit, layer: &mut Vec<El>) {
+    let Some(c) = &s.holidays.copy else {
+        return;
+    };
+    let n = c.rows.len();
+    let table = DataTable::new(
+        "copy-holiday-table",
+        (|s| &s.holidays.copy_table, |s| &mut s.holidays.copy_table),
+        |s| copy_rows(s).len(),
+        |_, i| format!("copy-holiday-{i}"),
+    )
+    .fit("dates", "Date", [format!("{DATE} → {DATE}")], Align::Start)
+    .fit("day", "Day", WEEKDAYS, Align::Start)
+    .column("name", "Name", 0.0, Align::Start)
+    .fit("kind", "Kind", ["Holiday", "Optional"], Align::Start)
+    .cells(|s, i, col| {
+        let Some(r) = copy_rows(s).get(i) else {
+            return Cell::text("");
+        };
+        match col {
+            "dates" => Cell::text(format!("{} → {}", r.source_date, r.date)).mono(),
+            "day" => Cell::text(r.date.0.format("%a").to_string()).muted(),
+            "name" => Cell::text(&r.name),
+            _ => Cell::text(kind_label(r.kind)),
+        }
+    })
+    .selection(c.cursor.row, |s, i| {
+        if let Some(c) = &mut s.holidays.copy {
+            c.cursor.row = i;
+        }
+    })
+    .empty("No holidays to copy.")
+    .build(s, k);
+    let warning = text(
+        "Festival dates such as Diwali, Holi and Eid change every year. Check them after copying.",
+    )
+    .key("copy-holiday-warning")
+    .role("alert")
+    .font(k.ty.body)
+    .color(k.c.danger.fg)
+    .wrap()
+    .w_full();
+    FormModal::new(
+        "copy-holidays",
+        format!("Copy {}'s holidays to {}", c.year - 1, c.year),
+        State::close_copy_holidays,
+    )
+    .subtitle(format!("{n} holiday{}", if n == 1 { "" } else { "s" }))
+    .width(COPY_TABLE_W + 32.0)
+    .split()
+    .child(
+        col()
+            .key("copy-holiday-table-box")
+            .w(COPY_TABLE_W)
+            .child(table),
+    )
+    .child(warning)
+    .save("Copy", State::finish_copy_holidays)
+    .hints(crate::keymap::COPY_HOLIDAYS_HINTS)
+    .build(s, k, layer);
+}
+
 pub fn page(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
     let h = &s.holidays;
     if let Some(editing) = h.form {
         form_modal(s, k, editing, layer);
     }
+    copy_modal(s, k, layer);
     let add = Button::new("Add holiday")
         .variant(ButtonVariant::Contrast)
         .control_size(ControlSize::Large)
@@ -263,6 +427,17 @@ pub fn page(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         })
         .build(k)
         .key("add-holiday");
+    let mut tools = vec![year_bar(k, "year-bar", h.year, State::show_holidays)];
+    if h.can_copy {
+        tools.push(
+            Button::new(format!("Copy from {}", h.year - 1))
+                .variant(ButtonVariant::Neutral)
+                .on_press(|s: &mut State| s.open_copy_holidays())
+                .build(k)
+                .key("copy-holidays"),
+        );
+    }
+    tools.push(add);
     let page = col()
         .key("holidays")
         .w_full()
@@ -278,7 +453,7 @@ pub fn page(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
             "holiday-panel",
             format!("Holidays {}", h.year),
             Some(h.list.len()),
-            vec![year_bar(k, "year-bar", h.year, State::show_holidays), add],
+            tools,
             holiday_table(s, k),
         ));
     crate::widgets::screen(s, "holidays-scroll", page)

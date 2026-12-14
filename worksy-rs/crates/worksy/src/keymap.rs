@@ -103,6 +103,8 @@ pub enum Cmd {
     TickAll,
     /// Preview copying the previous working day's marks (#72).
     CopyDay,
+    /// Preview copying the previous year's holidays (#102).
+    CopyYear,
     /// The attendance export's next format (#69).
     NextFormat,
     /// Move to the next panel of a page with several lists.
@@ -369,6 +371,29 @@ const HOLIDAYS: &[Binding] = &[
     bind(&["H"], "Previous year", Screen, PrevYear),
     bind(&["L"], "Next year", Screen, NextYear),
     bind(&["t"], "This year", Screen, ThisYear),
+    bind(
+        &["C"],
+        "Copy the previous year's holidays",
+        Screen,
+        CopyYear,
+    ),
+];
+
+/// The holiday year-copy preview (#102): move, copy, or cancel.
+const COPY_HOLIDAYS: &[Binding] = &[
+    bind(&["j"], "Next holiday", Dialog, Down),
+    bind(&["k"], "Previous holiday", Dialog, Up),
+    bind(&["g", "g"], "First holiday", Dialog, First),
+    bind(&["G"], "Last holiday", Dialog, Last),
+    bind(&["Enter"], "Copy the holidays", Dialog, Confirm),
+    bind(&["Esc"], "Cancel the copy", Dialog, Escape),
+];
+
+/// The holiday copy preview's hint row (#75, #102).
+pub const COPY_HOLIDAYS_HINTS: &[Hint] = &[
+    (&["Enter"], "copy"),
+    (&["Esc"], "cancel"),
+    (&["j", "k"], "move"),
 ];
 
 const LEAVE: &[Binding] = &[
@@ -745,6 +770,8 @@ pub fn active(s: &State) -> Vec<&'static Binding> {
         OPENING.iter().chain(ZOOM).collect()
     } else if s.attendance.copy.is_some() {
         COPY.iter().chain(ZOOM).collect()
+    } else if s.holidays.copy.is_some() {
+        COPY_HOLIDAYS.iter().chain(ZOOM).collect()
     } else if s.export.what.is_some() {
         EXPORT.iter().chain(ZOOM).collect()
     } else if s.exports.picking {
@@ -868,9 +895,9 @@ pub fn on_key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
             return false;
         }
     }
-    // The export steps bind Enter to go ahead, but on their focused Cancel it cancels (#81).
+    // The export steps and holiday copy bind Enter to go ahead, but on their focused Cancel it cancels (#81).
     if name == "Enter"
-        && (s.exports.ask.is_some() || s.export.what.is_some())
+        && (s.exports.ask.is_some() || s.export.what.is_some() || s.holidays.copy.is_some())
         && tx.focused() == Some("form-cancel")
     {
         run(s, Escape, tx);
@@ -980,6 +1007,8 @@ fn run(s: &mut State, cmd: Cmd, tx: &mut Tx) {
                 s.finish_opening_import();
             } else if s.attendance.copy.is_some() {
                 s.finish_copy_day();
+            } else if s.holidays.copy.is_some() {
+                s.finish_copy_holidays(tx);
             } else if s.export.what.is_some() {
                 s.start_export(tx);
             } else if s.exports.ask.is_some() {
@@ -1077,7 +1106,7 @@ fn escape(s: &mut State) {
     }
     match s.route {
         Route::Shell(Section::Agencies) => s.agency_escape(),
-        Route::Shell(Section::Calendar) => s.close_holiday_form(),
+        Route::Shell(Section::Calendar) => s.holiday_escape(),
         Route::Shell(Section::Employees) => s.employee_escape(),
         Route::Shell(Section::Flags) => s.close_flag_review(),
         Route::Shell(Section::Attendance) => s.attendance_escape(),
@@ -1102,6 +1131,7 @@ pub fn overlay(s: &State, k: &Kit, layer: &mut Vec<El>) {
                 Route::Shell(Section::Employees) => IMPORT,
                 Route::Shell(Section::Leave) => OPENING,
                 Route::Shell(Section::Attendance) => COPY,
+                Route::Shell(Section::Calendar) => COPY_HOLIDAYS,
                 _ => &[],
             };
             let export = match s.route {
@@ -1225,6 +1255,7 @@ pub(crate) mod tests {
         COPY,
         PICKER,
         HOLIDAYS,
+        COPY_HOLIDAYS,
         FLAGS,
         ATTENDANCE,
         LEAVE,
@@ -1274,6 +1305,7 @@ pub(crate) mod tests {
             (EXPORT_HINTS, EXPORT),
             (PERIOD_HINTS, PERIOD),
             (MONTH_PICKER_HINTS, MONTH_PICKER),
+            (COPY_HOLIDAYS_HINTS, COPY_HOLIDAYS),
         ] {
             for (keys, label) in hints {
                 for key in *keys {
