@@ -826,11 +826,11 @@ fn first_run(s: &State, k: &Kit) -> El {
         Button::new("Import Windows folder…")
             .variant(ButtonVariant::Contrast)
             .control_size(ControlSize::Large)
-            .on_press_tx(|_: &mut State, tx: &mut Tx| pick_import(tx, true))
+            .on_press(|_: &mut State, tx: &mut Tx| pick_import(tx, true))
             .build(k)
             .key("import-folder"),
         Button::new("Import a worksy.sqlite file…")
-            .on_press_tx(|_: &mut State, tx: &mut Tx| pick_import(tx, false))
+            .on_press(|_: &mut State, tx: &mut Tx| pick_import(tx, false))
             .build(k)
             .key("import-file"),
         muted(

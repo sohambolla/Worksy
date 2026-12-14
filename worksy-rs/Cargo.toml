@@ -10,8 +10,8 @@ publish = false
 [workspace.dependencies]
 worksy-core = { path = "crates/worksy-core" }
 # Rune is a git dep. Never the crates.io crate `rune` (an unrelated scripting language).
-rune = { git = "https://github.com/anomalyco/rune", rev = "e3e98b7d72e963ada34c47f5640b8115ba0d5866", default-features = false }
-rune-kit = { git = "https://github.com/anomalyco/rune", rev = "e3e98b7d72e963ada34c47f5640b8115ba0d5866", default-features = false }
+rune = { git = "https://github.com/anomalyco/rune", rev = "a52a66188dc62205dde150974b3c99d79a52b20a", default-features = false }
+rune-kit = { git = "https://github.com/anomalyco/rune", rev = "a52a66188dc62205dde150974b3c99d79a52b20a", default-features = false }
 
 # bcrypt at cost 10 takes seconds unoptimized; tests hash and verify many times.
 [profile.dev.package.blowfish]
@@ -20,11 +20,6 @@ opt-level = 3
 [profile.dev.package.bcrypt]
 opt-level = 3
 
-# rustc 1.99.1 crashes building rune with full debug info (#37). Drop this once the toolchain
-# pin moves past the crash.
-[profile.dev.package.rune]
-debug = "line-tables-only"
-
 [profile.release]
 lto = "thin"
 strip = true
@@ -32,12 +27,26 @@ strip = true
 # Cargo ignores a dependency's [patch], so repeat Rune's root [patch.crates-io] at the same rev.
 # Full list from Rune's root Cargo.toml at the pinned rev. CI checks it (scripts/check_rune_pins.py).
 [patch.crates-io]
-wgpu-hal = { git = "https://github.com/anomalyco/rune", rev = "e3e98b7d72e963ada34c47f5640b8115ba0d5866" }
-naga = { git = "https://github.com/anomalyco/rune", rev = "e3e98b7d72e963ada34c47f5640b8115ba0d5866" }
-winit = { git = "https://github.com/anomalyco/rune", rev = "e3e98b7d72e963ada34c47f5640b8115ba0d5866" }
-sctk-adwaita = { git = "https://github.com/anomalyco/rune", rev = "e3e98b7d72e963ada34c47f5640b8115ba0d5866" }
-parley_engine = { git = "https://github.com/anomalyco/rune", rev = "e3e98b7d72e963ada34c47f5640b8115ba0d5866" }
-accesskit_windows = { git = "https://github.com/anomalyco/rune", rev = "e3e98b7d72e963ada34c47f5640b8115ba0d5866" }
-accesskit_atspi_common = { git = "https://github.com/anomalyco/rune", rev = "e3e98b7d72e963ada34c47f5640b8115ba0d5866" }
-accesskit_unix = { git = "https://github.com/anomalyco/rune", rev = "e3e98b7d72e963ada34c47f5640b8115ba0d5866" }
-accesskit_macos = { git = "https://github.com/anomalyco/rune", rev = "e3e98b7d72e963ada34c47f5640b8115ba0d5866" }
+wgpu-hal = { git = "https://github.com/anomalyco/rune", rev = "a52a66188dc62205dde150974b3c99d79a52b20a" }
+naga = { git = "https://github.com/anomalyco/rune", rev = "a52a66188dc62205dde150974b3c99d79a52b20a" }
+winit = { git = "https://github.com/anomalyco/rune", rev = "a52a66188dc62205dde150974b3c99d79a52b20a" }
+sctk-adwaita = { git = "https://github.com/anomalyco/rune", rev = "a52a66188dc62205dde150974b3c99d79a52b20a" }
+parley_engine = { git = "https://github.com/anomalyco/rune", rev = "a52a66188dc62205dde150974b3c99d79a52b20a" }
+
+# Rune's own crates unoptimised made held keys ~75% slower at a52a6618 than at e3e98b7d
+# (Shift+L 8.9 -> 15.8 ms, monthly j 45 -> 68 ms). Level 1 brings them below the old numbers.
+
+[profile.dev.package.rune]
+opt-level = 1
+
+[profile.dev.package.rune-core]
+opt-level = 1
+
+[profile.dev.package.rune-taffy]
+opt-level = 1
+
+[profile.dev.package.rune-kit-core]
+opt-level = 1
+
+[profile.dev.package.rune-kit]
+opt-level = 1

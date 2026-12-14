@@ -257,7 +257,7 @@ fn group(k: &Kit, key: &str, title: &str, body: El) -> El {
 fn button(k: &Kit, key: &str, label: &str, f: impl Fn(&mut State, &mut Tx) + 'static) -> El {
     Button::new(label)
         .variant(ButtonVariant::Neutral)
-        .on_press_tx(f)
+        .on_press(f)
         .build(k)
         .key(key)
 }

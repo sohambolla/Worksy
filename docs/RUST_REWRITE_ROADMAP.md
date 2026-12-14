@@ -4,7 +4,7 @@
 
 Replace the Windows Electron desktop app (React/Vite frontend + NestJS/sql.js backend) with a single
 native Rust binary using [Rune](https://github.com/anomalyco/rune), pinned to `dev` @
-`e3e98b7d72e963ada34c47f5640b8115ba0d5866`.
+`a52a66188dc62205dde150974b3c99d79a52b20a`.
 
 Targets:
 
@@ -71,7 +71,6 @@ Full detail is in GitHub issue #1.
 3. **"Importer" is mostly a file copy.** The old file is plain SQLite. Since the Rust app uses the
    same schema, migration = copy + verify + apply any new Rust migrations. No row-by-row copy, no
    `sqlite_sequence` rewrite.
-4. **Rune patch list was incomplete.** Rune's root `Cargo.toml` also patches `accesskit_unix`
    (Linux accessibility). Copy the patch block from the pinned rev, not from the README.
 5. **Fewer crates.** Seven crates is too many for a small attendance app. Two are enough (below).
 6. **No mobile, no employee portal.** Mobile is unused, so the desktop app is admin-only and needs no server.
@@ -98,19 +97,15 @@ the same rev. Copy the list from the pinned `Cargo.toml` (`[patch.crates-io]`), 
 
 ```toml
 [workspace.dependencies]
-rune = { git = "https://github.com/anomalyco/rune", rev = "e3e98b7d72e963ada34c47f5640b8115ba0d5866" }
-rune-kit = { git = "https://github.com/anomalyco/rune", rev = "e3e98b7d72e963ada34c47f5640b8115ba0d5866" }
+rune = { git = "https://github.com/anomalyco/rune", rev = "a52a66188dc62205dde150974b3c99d79a52b20a" }
+rune-kit = { git = "https://github.com/anomalyco/rune", rev = "a52a66188dc62205dde150974b3c99d79a52b20a" }
 
 [patch.crates-io]
-winit = { git = "https://github.com/anomalyco/rune", rev = "e3e98b7d72e963ada34c47f5640b8115ba0d5866" }
-sctk-adwaita = { git = "https://github.com/anomalyco/rune", rev = "e3e98b7d72e963ada34c47f5640b8115ba0d5866" }
-parley_engine = { git = "https://github.com/anomalyco/rune", rev = "e3e98b7d72e963ada34c47f5640b8115ba0d5866" }
-wgpu-hal = { git = "https://github.com/anomalyco/rune", rev = "e3e98b7d72e963ada34c47f5640b8115ba0d5866" }
-naga = { git = "https://github.com/anomalyco/rune", rev = "e3e98b7d72e963ada34c47f5640b8115ba0d5866" }
-accesskit_windows = { git = "https://github.com/anomalyco/rune", rev = "e3e98b7d72e963ada34c47f5640b8115ba0d5866" }
-accesskit_macos = { git = "https://github.com/anomalyco/rune", rev = "e3e98b7d72e963ada34c47f5640b8115ba0d5866" }
-accesskit_atspi_common = { git = "https://github.com/anomalyco/rune", rev = "e3e98b7d72e963ada34c47f5640b8115ba0d5866" }
-accesskit_unix = { git = "https://github.com/anomalyco/rune", rev = "e3e98b7d72e963ada34c47f5640b8115ba0d5866" }
+winit = { git = "https://github.com/anomalyco/rune", rev = "a52a66188dc62205dde150974b3c99d79a52b20a" }
+sctk-adwaita = { git = "https://github.com/anomalyco/rune", rev = "a52a66188dc62205dde150974b3c99d79a52b20a" }
+parley_engine = { git = "https://github.com/anomalyco/rune", rev = "a52a66188dc62205dde150974b3c99d79a52b20a" }
+wgpu-hal = { git = "https://github.com/anomalyco/rune", rev = "a52a66188dc62205dde150974b3c99d79a52b20a" }
+naga = { git = "https://github.com/anomalyco/rune", rev = "a52a66188dc62205dde150974b3c99d79a52b20a" }
 ```
 
 Notes:

@@ -386,7 +386,7 @@ pub fn page(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         Button::new("Add agency")
             .variant(ButtonVariant::Contrast)
             .control_size(ControlSize::Large)
-            .on_press_tx(|s: &mut State, tx: &mut Tx| {
+            .on_press(|s: &mut State, tx: &mut Tx| {
                 s.open_agency_form(None);
                 tx.focus("agency-name", true);
             })

@@ -196,11 +196,11 @@ pub fn buttons(k: &Kit) -> El {
     row().key("opening-tools").gap(8.0).children([
         Button::new("Balance template")
             .variant(ButtonVariant::Neutral)
-            .on_press_tx(|_: &mut State, tx: &mut Tx| save_template(tx))
+            .on_press(|_: &mut State, tx: &mut Tx| save_template(tx))
             .build(k)
             .key("opening-template"),
         Button::new("Import balances…")
-            .on_press_tx(|_: &mut State, tx: &mut Tx| pick(tx))
+            .on_press(|_: &mut State, tx: &mut Tx| pick(tx))
             .build(k)
             .key("opening-import"),
     ])

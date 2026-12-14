@@ -257,7 +257,7 @@ pub fn page(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
     let add = Button::new("Add holiday")
         .variant(ButtonVariant::Contrast)
         .control_size(ControlSize::Large)
-        .on_press_tx(|s: &mut State, tx: &mut Tx| {
+        .on_press(|s: &mut State, tx: &mut Tx| {
             s.new_holiday();
             tx.focus("holiday-date", true);
         })

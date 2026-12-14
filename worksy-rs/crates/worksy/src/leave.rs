@@ -456,7 +456,7 @@ fn ledger_modal(s: &State, k: &Kit, id: i64, layer: &mut Vec<El>) {
         Button::new("Add entry")
             .variant(ButtonVariant::Contrast)
             .control_size(ControlSize::Large)
-            .on_press_tx(move |s: &mut State, tx: &mut Tx| {
+            .on_press(move |s: &mut State, tx: &mut Tx| {
                 s.open_leave_form(id);
                 tx.focus("leave-amount", true);
             })
