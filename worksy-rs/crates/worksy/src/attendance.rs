@@ -887,7 +887,11 @@ fn table(s: &State, k: &Kit) -> El {
         AttendanceType::ALL.iter().map(|&t| type_label(t)),
         Align::Start,
     )
-    .column("remarks", "Remarks", 0.0, Align::Start)
+    // Type and Remarks hide on a narrow window and Remarks shrinks, so the row's Delete
+    // stays whole without a sideways scroll at 1280 pt, 200% and 640 pt (#111).
+    .low()
+    .flex("remarks", "Remarks", 80.0, Align::Start)
+    .low()
     .cells(move |s, i, col| {
         let p = &s.attendance;
         let r = &p.list[i];

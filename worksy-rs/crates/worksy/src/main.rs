@@ -62,10 +62,10 @@ mod vulkan;
 mod widgets;
 
 static FONTS: &[&[u8]] = &[
-    include_bytes!("../assets/fonts/JetBrainsMonoNerdFont-Regular.ttf"),
-    include_bytes!("../assets/fonts/JetBrainsMonoNerdFont-Medium.ttf"),
-    include_bytes!("../assets/fonts/JetBrainsMonoNerdFont-SemiBold.ttf"),
-    include_bytes!("../assets/fonts/JetBrainsMonoNerdFont-Bold.ttf"),
+    include_bytes!("../assets/fonts/JetBrainsMonoNerdFontPropo-Regular.ttf"),
+    include_bytes!("../assets/fonts/JetBrainsMonoNerdFontPropo-Medium.ttf"),
+    include_bytes!("../assets/fonts/JetBrainsMonoNerdFontPropo-SemiBold.ttf"),
+    include_bytes!("../assets/fonts/JetBrainsMonoNerdFontPropo-Bold.ttf"),
 ];
 
 fn spec() -> AppSpec<ui::State> {
@@ -4095,6 +4095,65 @@ mod tests {
         eprintln!("{checked} fixed-format columns checked");
     }
 
+    /// #111, with #73's sizes: in a 1280×800 window at 100% and 200% and a 640 pt wide one,
+    /// every Attendance row's Edit, History and Delete show whole inside the table, with no
+    /// sideways scroll. By keyboard: j to a marked row, then d d asks to delete it.
+    #[test]
+    fn attendance_row_buttons_never_cut_off() {
+        for (mode, size, zoom) in [
+            ("100%", ui::WINDOW, 100u16),
+            ("200%", ui::WINDOW, 200u16),
+            ("640pt", (640.0, 800.0), 100u16),
+        ] {
+            let tmp = tempfile::tempdir().unwrap();
+            let mut s = attendance_state(tmp.path(), "2026-11-11");
+            s.settings.zoom = zoom;
+            let mut rt = runtime_at(s, size);
+            rt.settle_all();
+            rt.frame(0.0);
+            let els = rt.elements();
+            let view = els
+                .iter()
+                .find(|e| e.path.ends_with("/attendance-table/table/viewport"))
+                .expect("attendance table");
+            let [vx, _, vw, _] = view.rect;
+            let mut deletes = 0;
+            for e in &els {
+                let Some((_, key)) = e.path.rsplit_once("/actions/buttons/") else {
+                    continue;
+                };
+                if key.contains('/') || e.exiting {
+                    continue;
+                }
+                let [x, _, w, _] = e.rect;
+                assert!(
+                    x >= vx - 0.5 && x + w <= vx + vw + 0.5,
+                    "{mode}: {} at {:?}, table {:?}",
+                    e.path,
+                    e.rect,
+                    view.rect
+                );
+                deletes += usize::from(key == "delete");
+            }
+            assert!(deletes > 0, "{mode}: a marked row shows Delete");
+
+            let marked = read(&mut rt, |s| {
+                s.attendance.list.iter().position(|r| r.record.is_some())
+            })
+            .unwrap();
+            for _ in 0..marked {
+                press(&mut rt, "j");
+            }
+            press(&mut rt, "d");
+            press(&mut rt, "d");
+            let asked = read(&mut rt, |s| s.confirm.as_ref().map(|c| c.action.clone()));
+            assert!(
+                matches!(asked, Some(ui::Action::DeleteAttendance(..))),
+                "{mode}: dd asks first: {asked:?}"
+            );
+        }
+    }
+
     /// #73 by keyboard at 200%: search an employee, open their ledger with e, step through it
     /// with j; every date and day count in it shows whole.
     #[test]
@@ -7455,6 +7514,21 @@ mod tests {
                 resolved_family_of(&TextLayout::Single(layout)).as_deref(),
                 Some(theme::FONT_FAMILY),
                 "weight {weight} resolved outside bundled font"
+            );
+            // #111: Propo keeps the digits fixed-width, so table numbers still line up.
+            let digits = ts.layout_rich("0123456789", &[], style, 1.0, None);
+            let mut advances = Vec::new();
+            for line in digits.lines() {
+                for item in line.items() {
+                    if let rune::text::parley::PositionedLayoutItem::GlyphRun(gr) = item {
+                        advances.extend(gr.glyphs().map(|g| g.advance));
+                    }
+                }
+            }
+            assert_eq!(advances.len(), 10);
+            assert!(
+                advances.iter().all(|&a| a == advances[0]),
+                "digits differ in width at weight {weight}: {advances:?}"
             );
         }
     }

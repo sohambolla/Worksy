@@ -139,7 +139,7 @@ pub fn colours(theme: Theme) -> Palette {
 }
 
 /// The one font family embedded in the binary and used for every text style (#99).
-pub const FONT_FAMILY: &str = "JetBrainsMono Nerd Font";
+pub const FONT_FAMILY: &str = "JetBrainsMono Nerd Font Propo";
 
 /// The flavour's name as the picker shows it.
 pub fn name(theme: Theme) -> &'static str {
