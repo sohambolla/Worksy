@@ -405,6 +405,48 @@ pub fn day_title(date: Date) -> String {
     format!("{}\n{}", date.0.format("%a"), date.0.day())
 }
 
+/// Day `day`'s header (#95): its title as rune-kit draws it. Under the crosshair, over the
+/// column's tint as it lies on a plain row (mixed with the header's darker fill instead,
+/// Latte's text misses 4.5:1), which slides along as the body's does. `h` is the header's
+/// height; the tint reaches past the cell's padding to its edges. Every day header is drawn
+/// here, so rune lays each out the same from frame to frame and the tint slides in from the
+/// last one's place. Hidden from accessibility as the default title is: the column header
+/// keeps its own label.
+fn day_header(s: &State, k: &Kit, t: &Tokens, day: usize, h: f32) -> El {
+    let p = &s.monthly;
+    let mut head = col().key("day-head").w_full().h(h).center().a11y_hidden();
+    if day == p.cursor.col && !p.rows.is_empty() {
+        let mut band = el()
+            .key("head-tint")
+            .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+            .fill(t.select(t.row));
+        // As `slide`, without its `animated_changes`: the fill never changes, and with it the
+        // tint fades in again after the page has, past the 200 ms motion budget.
+        if !s.reduced_motion.get() {
+            band = band
+                .matched("monthly-head-column")
+                .matched_in_place()
+                .matched_motion(theme::motion::slide());
+        }
+        head = head.child(
+            el().key("head-column")
+                .pin(Some(-CELL_PAD), Some(0.0), Some(-CELL_PAD), Some(0.0))
+                .clip_soft(0.0)
+                .paint_order(-1)
+                .child(band),
+        );
+    }
+    head.child(
+        text(day_title(p.date(day)))
+            .key("title")
+            .font(TableStyle::from_kit(k).header_font)
+            .color(k.c.text_base)
+            .truncate()
+            .shrink()
+            .min_w(0.0),
+    )
+}
+
 /// Each line of a day header, and the longest code (HDPL, HDCO): every day as wide.
 fn day_widest() -> impl Iterator<Item = &'static str> {
     WEEKDAYS.into_iter().chain(["30", "HDPL", "HDCO"])
@@ -480,6 +522,10 @@ fn grid(s: &State, k: &Kit) -> El {
     // Once a build: every cell reads them.
     let (kit, t) = (k.clone(), tokens(k));
     table
+        .headers(move |s, col, k| {
+            let day = col.strip_prefix('d')?.parse::<usize>().ok()?;
+            Some(day_header(s, k, &t, day - 1, header_h))
+        })
         .cells(move |s, i, col| {
             let r = &s.monthly.rows[i];
             match col {
