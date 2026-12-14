@@ -6,4 +6,4 @@ See [packaging/INSTALL.md](packaging/INSTALL.md) for Arch Linux installation, da
 
 ## Font & licence
 
-The UI uses **JetBrains Mono Nerd Font** (v3.5.1), embedded in the binary and licensed under the **SIL Open Font License 1.1**. The full licence text is in [crates/worksy/assets/fonts/OFL.txt](crates/worksy/assets/fonts/OFL.txt).
+The UI uses **JetBrains Mono Nerd Font Propo** (v3.5.1), embedded in the binary and licensed under the **SIL Open Font License 1.1**. The full licence text is in [crates/worksy/assets/fonts/OFL.txt](crates/worksy/assets/fonts/OFL.txt).
