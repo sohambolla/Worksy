@@ -152,11 +152,11 @@ pub struct DayBalance {
     pub lapsed: f64,
 }
 
-fn month_start(year: i32, month: u32) -> Date {
+pub(crate) fn month_start(year: i32, month: u32) -> Date {
     Date(NaiveDate::from_ymd_opt(year, month, 1).expect("month 1-12"))
 }
 
-fn month_end(year: i32, month: u32) -> Date {
+pub(crate) fn month_end(year: i32, month: u32) -> Date {
     let (y, m) = if month == 12 {
         (year + 1, 1)
     } else {
@@ -166,7 +166,7 @@ fn month_end(year: i32, month: u32) -> Date {
 }
 
 /// The policy's leave year crosses New Year (e.g. April to March).
-fn wraps(p: &AgencyLeavePolicy) -> bool {
+pub(crate) fn wraps(p: &AgencyLeavePolicy) -> bool {
     p.leave_year_start_month > p.leave_year_end_month
 }
 
@@ -180,12 +180,17 @@ fn in_cycle_month(p: &AgencyLeavePolicy, month: u32) -> bool {
 }
 
 /// The leave year `date` falls in.
-struct Cycle {
-    start_year: i32,
-    start: Date,
+pub(crate) struct Cycle {
+    pub start_year: i32,
+    pub start: Date,
 }
 
-fn cycle(date: Date, p: &AgencyLeavePolicy) -> Result<Cycle> {
+pub(crate) fn cycle_end(p: &AgencyLeavePolicy, start_year: i32) -> Date {
+    let ey = if wraps(p) { start_year + 1 } else { start_year };
+    month_end(ey, p.leave_year_end_month)
+}
+
+pub(crate) fn cycle(date: Date, p: &AgencyLeavePolicy) -> Result<Cycle> {
     let (start, end) = (p.leave_year_start_month, p.leave_year_end_month);
     if !(1..=12).contains(&start) || !(1..=12).contains(&end) {
         return refused("Agency leave policy has invalid leave-year months");
@@ -244,7 +249,7 @@ impl Db {
 
     /// The ledger from `start` up to `date`, without lapses dated `date` (they count from the
     /// next day).
-    fn balance_on(&self, employee_id: i64, start: Date, date: Date) -> Result<f64> {
+    pub(crate) fn balance_on(&self, employee_id: i64, start: Date, date: Date) -> Result<f64> {
         let sum: f64 = self.conn().query_row(
             "SELECT coalesce(sum(amount), 0) FROM leave_transactions WHERE employee_id = ?1 \
              AND ledger_kind = 'PL' AND date >= ?2 AND date <= ?3 \
@@ -253,6 +258,49 @@ impl Db {
             |r| r.get(0),
         )?;
         Ok(round_days(sum))
+    }
+
+    /// Start of the leave year containing `date` under `employee_id`'s active policy, falling
+    /// back to January 1 when there is no active policy or `date` falls outside it.
+    pub(crate) fn leave_year_start(&self, employee_id: i64, date: Date) -> Result<Date> {
+        let e = self.employee(employee_id)?;
+        if let Some(p) = self.active_policy(e.agency_id)?
+            && let Ok(c) = cycle(date, &p)
+        {
+            return Ok(c.start);
+        }
+        Ok(month_start(date.year(), 1))
+    }
+
+    /// Leave-year date bounds `(start, end, cutoff, exclude_lapse_on)` for `year`. When `year`
+    /// is today's calendar year, `cutoff` is today and any `LAPSE` dated today is excluded so
+    /// queries agree with [`Db::balance_on`]; wrapping policies map `year` relative to today's
+    /// leave year.
+    pub(crate) fn leave_year_window(
+        &self,
+        policy: Option<&AgencyLeavePolicy>,
+        year: i32,
+    ) -> (Date, Date, Date, Option<Date>) {
+        let today = self.today();
+        let (start, end) = match policy {
+            Some(p)
+                if (1..=12).contains(&p.leave_year_start_month)
+                    && (1..=12).contains(&p.leave_year_end_month) =>
+            {
+                let shift = i32::from(wraps(p) && today.0.month() < p.leave_year_start_month);
+                let start_year = year - shift;
+                (
+                    month_start(start_year, p.leave_year_start_month),
+                    cycle_end(p, start_year),
+                )
+            }
+            _ => (month_start(year, 1), month_end(year, 12)),
+        };
+        if year == today.year() {
+            (start, end, today, Some(today))
+        } else {
+            (start, end, end, None)
+        }
     }
 
     /// Writes the lapse due at `end`, the last day of a month (or leave year, for
@@ -340,10 +388,6 @@ impl Db {
             return refused("Employee is not yet eligible for this agency leave year");
         }
         let opening = self.opening_balance(employee.id)?;
-        let cycle_end = |y: i32| {
-            let ey = if wraps(policy) { y + 1 } else { y };
-            month_end(ey, end)
-        };
         let frozen = |d: Date| policy.carry_rules_from.is_some_and(|from| d < from);
         // An opening balance already holds what lapsed or carried up to its date (#19): a
         // lapse counts from the day after its date, a carry-forward from its own.
@@ -353,7 +397,7 @@ impl Db {
             let cutoff = if cycle_year == target.start_year {
                 date
             } else {
-                cycle_end(cycle_year)
+                cycle_end(policy, cycle_year)
             };
 
             if cycle_year > first_cycle_year
@@ -362,7 +406,7 @@ impl Db {
                 && opening.as_ref().is_none_or(|o| cycle_start > o.date)
             {
                 let prev = cycle_year - 1;
-                let (prev_start, prev_end) = (month_start(prev, start), cycle_end(prev));
+                let (prev_start, prev_end) = (month_start(prev, start), cycle_end(policy, prev));
                 let rows = self.ledger_rows(employee.id)?;
                 let prev_balance = round_days(
                     rows.iter()

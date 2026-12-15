@@ -61,10 +61,8 @@ impl Db {
             // Lapses and carry-forwards due by today, written lazily like accruals (#24).
             self.materialize_policy(&e, p, self.today())?;
         }
-        let rows = self.select::<LeaveTransaction>(
-            "employee_id = ?1 AND year = ?2 AND ledger_kind = 'PL'",
-            params![employee_id, year],
-        )?;
+        let (start, end, cutoff, exclude_lapse_on) = self.leave_year_window(policy.as_ref(), year);
+        let rows = self.leave_year_transactions(employee_id, start, cutoff, exclude_lapse_on)?;
         let total = |kinds: &[T]| {
             round_days(
                 rows.iter()
@@ -82,13 +80,11 @@ impl Db {
         let (leaves_per_month, eligible_months, projected_year_end) = match &policy {
             None => (0.0, None, available),
             Some(p) => {
-                let join = e.date_of_joining;
-                let start = match join.year().cmp(&year) {
-                    std::cmp::Ordering::Equal => join.0.month().max(p.leave_year_start_month),
-                    std::cmp::Ordering::Less => p.leave_year_start_month,
-                    std::cmp::Ordering::Greater => 13,
-                };
-                let months = (p.leave_year_end_month + 1).saturating_sub(start);
+                let join = (e.date_of_joining.year(), e.date_of_joining.0.month());
+                let first = join.max((start.year(), start.0.month()));
+                let end_ym = (end.year(), end.0.month());
+                let to_months = |(y, m): (i32, u32)| y * 12 + m as i32;
+                let months = (to_months(end_ym) - to_months(first) + 1).max(0) as u32;
                 // Lapses so far; later ones depend on leave not yet taken.
                 let projected = round_days(
                     carry_forward + f64::from(months) * p.leaves_per_month - deducted + adjustments
@@ -129,12 +125,27 @@ impl Db {
             .collect()
     }
 
-    /// `employee_id`'s ledger rows for `year`, oldest first.
+    fn leave_year_transactions(
+        &self,
+        employee_id: i64,
+        start: Date,
+        cutoff: Date,
+        exclude_lapse_on: Option<Date>,
+    ) -> Result<Vec<LeaveTransaction>> {
+        self.select(
+            "employee_id = ?1 AND ledger_kind = 'PL' AND date >= ?2 AND date <= ?3 \
+             AND (?4 IS NULL OR NOT (type = 'LAPSE' AND date = ?4))",
+            params![employee_id, start, cutoff, exclude_lapse_on],
+        )
+    }
+
+    /// `employee_id`'s ledger rows for `year`'s leave cycle, oldest first.
     pub fn leave_ledger(&self, employee_id: i64, year: i32) -> Result<Vec<LeaveTransaction>> {
-        let mut rows: Vec<LeaveTransaction> = self.select(
-            "employee_id = ?1 AND year = ?2 AND ledger_kind = 'PL'",
-            params![employee_id, year],
-        )?;
+        let e = self.employee(employee_id)?;
+        let policy = self.active_policy(e.agency_id)?;
+        let (start, _, cutoff, exclude_lapse_on) = self.leave_year_window(policy.as_ref(), year);
+        let mut rows =
+            self.leave_year_transactions(employee_id, start, cutoff, exclude_lapse_on)?;
         rows.sort_by_key(|t| (t.date, t.id));
         Ok(rows)
     }
@@ -195,18 +206,14 @@ impl Db {
         self.manual_entry(employee_id, T::Adjustment, amount, date, reason, by)
     }
 
-    /// The old `assertAvailableLeave`: the year's ledger up to `date` must cover `amount`.
+    /// The old `assertAvailableLeave`: the leave year's ledger up to `date` must cover
+    /// `amount`, matching `balance_on`.
     fn check_available(&self, employee_id: i64, date: Date, amount: f64) -> Result<()> {
         if !amount.is_finite() || amount <= 0.0 {
             return refused("Leave deduction must be greater than zero");
         }
-        let sum: f64 = self.conn().query_row(
-            "SELECT coalesce(sum(amount), 0) FROM leave_transactions \
-             WHERE employee_id = ?1 AND year = ?2 AND date <= ?3 AND ledger_kind = 'PL'",
-            params![employee_id, date.year(), date],
-            |r| r.get(0),
-        )?;
-        let available = round_days(sum);
+        let start = self.leave_year_start(employee_id, date)?;
+        let available = self.balance_on(employee_id, start, date)?;
         if available - amount < -0.0001 {
             return refused(format!(
                 "Insufficient leave balance: {available:.2} available, {amount:.2} required"
