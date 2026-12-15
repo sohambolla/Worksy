@@ -261,3 +261,131 @@ fn back_up_now_is_the_last_backup() {
     let size = db.size_bytes().unwrap();
     assert!(size > 0 && size % 1024 == 0, "{size} is whole pages");
 }
+
+#[test]
+fn migrate_force_refuses_while_db_is_open() {
+    let s = setup();
+    worksy_core::migrate(&s.source, &s.data, false).unwrap();
+
+    // Open via `start` (normal app lifecycle).
+    let db = worksy_core::start(&s.data).unwrap().expect("database");
+    let msg = refusal(worksy_core::migrate(&s.source, &s.data, true));
+    assert!(msg.contains("another Worksy"), "{msg}");
+    drop(db);
+
+    // Open directly via `Db::open`.
+    let db = Db::open(&s.data.join(worksy_core::DB_FILE)).unwrap();
+    let msg = refusal(worksy_core::migrate(&s.source, &s.data, true));
+    assert!(msg.contains("another Worksy"), "{msg}");
+    drop(db);
+
+    // Once closed, `migrate --force` succeeds.
+    worksy_core::migrate(&s.source, &s.data, true).unwrap();
+}
+
+#[test]
+fn concurrent_start_migrate_and_backup_are_refused() {
+    let s = setup();
+    worksy_core::migrate(&s.source, &s.data, false).unwrap();
+
+    let db = worksy_core::start(&s.data).unwrap().expect("database");
+    assert!(refusal(worksy_core::start(&s.data).map(|o| o.is_some())).contains("another Worksy"));
+    assert!(refusal(worksy_core::backup(&s.data)).contains("another Worksy"));
+    assert!(refusal(worksy_core::migrate(&s.source, &s.data, false)).contains("another Worksy"));
+    assert!(refusal(worksy_core::migrate(&s.source, &s.data, true)).contains("another Worksy"));
+    drop(db);
+
+    // Also when a separate `start_empty` holds the data directory.
+    let empty_dir = s._tmp.path().join("empty");
+    let empty_db = worksy_core::start_empty(&empty_dir).unwrap();
+    assert!(
+        refusal(worksy_core::start(&empty_dir).map(|o| o.is_some())).contains("another Worksy")
+    );
+    assert!(refusal(worksy_core::backup(&empty_dir)).contains("another Worksy"));
+    assert!(refusal(worksy_core::migrate(&s.source, &empty_dir, true)).contains("another Worksy"));
+    drop(empty_db);
+
+    // Simulating another process holding `<data_dir>/worksy.lock`.
+    let lock_file = fs::OpenOptions::new()
+        .create(true)
+        .read(true)
+        .write(true)
+        .truncate(false)
+        .open(s.data.join("worksy.lock"))
+        .unwrap();
+    lock_file.try_lock().unwrap();
+    assert!(refusal(worksy_core::start(&s.data).map(|o| o.is_some())).contains("another Worksy"));
+    assert!(refusal(worksy_core::backup(&s.data)).contains("another Worksy"));
+    assert!(refusal(worksy_core::migrate(&s.source, &s.data, true)).contains("another Worksy"));
+    drop(lock_file);
+
+    // After releasing the lock, all operations succeed again.
+    let _ = worksy_core::backup(&s.data).unwrap();
+    let _ = worksy_core::start(&s.data).unwrap().expect("database");
+}
+
+#[test]
+fn migrate_force_swaps_atomically_and_removes_sidecars() {
+    let s = setup();
+    worksy_core::migrate(&s.source, &s.data, false).unwrap();
+    let target = s.data.join(worksy_core::DB_FILE);
+
+    // Hold a read-only SQLite connection so `backup` leaves `-wal` / `-shm` behind on disk,
+    // proving `migrate --force` cleans up stale sidecars after the atomic rename.
+    let reader = Connection::open_with_flags(&target, OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+    let _: i64 = reader
+        .query_row("SELECT count(*) FROM users", [], |r| r.get(0))
+        .unwrap();
+    assert!(
+        s.data.join("worksy.sqlite-wal").exists() || s.data.join("worksy.sqlite-shm").exists(),
+        "reader should keep sidecars present before migrate"
+    );
+
+    // Poll `target.exists()` from another thread while `migrate(..., true)` runs: there must
+    // never be a window where `worksy.sqlite` does not exist.
+    let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let missing = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let stop_c = stop.clone();
+    let missing_c = missing.clone();
+    let target_c = target.clone();
+    let watcher = std::thread::spawn(move || {
+        while !stop_c.load(std::sync::atomic::Ordering::Relaxed) {
+            if !target_c.exists() {
+                missing_c.store(true, std::sync::atomic::Ordering::Relaxed);
+                break;
+            }
+        }
+    });
+
+    let report = worksy_core::migrate(&s.source, &s.data, true).unwrap();
+    stop.store(true, std::sync::atomic::Ordering::Relaxed);
+    watcher.join().unwrap();
+    drop(reader);
+
+    assert!(
+        !missing.load(std::sync::atomic::Ordering::Relaxed),
+        "target disappeared during migrate --force"
+    );
+    assert!(
+        !s.data.join("worksy.sqlite-wal").exists(),
+        "stale -wal removed"
+    );
+    assert!(
+        !s.data.join("worksy.sqlite-shm").exists(),
+        "stale -shm removed"
+    );
+    assert_eq!(counts_of(&report.target), report.row_counts);
+}
+
+#[test]
+fn db_backup_succeeds_while_db_holds_instance_lock() {
+    let s = setup();
+    worksy_core::migrate(&s.source, &s.data, false).unwrap();
+    let db = worksy_core::start(&s.data).unwrap().expect("database");
+    // External `backup` is refused because `db` holds the instance lock...
+    assert!(refusal(worksy_core::backup(&s.data)).contains("another Worksy"));
+    // ...while `db.backup` succeeds in the same holding instance.
+    let backed = db.backup(&s.data).unwrap();
+    assert!(backed.is_file());
+    assert_eq!(counts_of(&backed), counts_of(&s.source));
+}

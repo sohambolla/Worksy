@@ -40,6 +40,7 @@ pub const TABLES: [&str; 9] = [
 
 /// The database file name, on Windows and in the data dir.
 pub const DB_FILE: &str = "worksy.sqlite";
+const LOCK_FILE: &str = "worksy.lock";
 const BACKUP_DIR: &str = "backups";
 const KEEP_BACKUPS: usize = 10;
 
@@ -265,26 +266,97 @@ pub fn row_counts(conn: &Connection) -> Result<Vec<(&'static str, i64)>> {
         .collect()
 }
 
+/// Advisory exclusive `flock` on `<data_dir>/worksy.lock`, held for the lifetime of the guard.
+struct InstanceLock {
+    _file: fs::File,
+    dir: PathBuf,
+}
+
+impl InstanceLock {
+    /// Acquires an exclusive non-blocking `flock` on `<dir>/worksy.lock`.
+    /// Never unlinks the lock file on drop so concurrent openers share the same inode.
+    fn acquire(dir: &Path) -> Result<Self> {
+        use std::os::unix::fs::OpenOptionsExt;
+        create_private_dir(dir)?;
+        let file = fs::OpenOptions::new()
+            .create(true)
+            .read(true)
+            .write(true)
+            .truncate(false)
+            .mode(0o600)
+            .open(dir.join(LOCK_FILE))?;
+        match file.try_lock() {
+            Ok(()) => Ok(Self {
+                _file: file,
+                dir: dir.to_path_buf(),
+            }),
+            Err(fs::TryLockError::WouldBlock) => refused(format!(
+                "another Worksy instance is already using {}",
+                dir.display()
+            )),
+            Err(fs::TryLockError::Error(e)) => Err(e.into()),
+        }
+    }
+}
+
+fn lock_for_db_path(path: &Path) -> Result<Option<InstanceLock>> {
+    if path.file_name() != Some(std::ffi::OsStr::new(DB_FILE)) {
+        return Ok(None);
+    }
+    let dir = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    if !dir.is_dir() {
+        return Ok(None);
+    }
+    Ok(Some(InstanceLock::acquire(dir)?))
+}
+
+fn same_dir(a: &Path, b: &Path) -> bool {
+    a == b
+        || matches!(
+            (fs::canonicalize(a), fs::canonicalize(b)),
+            (Ok(ca), Ok(cb)) if ca == cb
+        )
+}
+
 /// An open Worksy database at the latest schema.
 pub struct Db {
     conn: Connection,
     /// Today for the rules, when a test pins it; else the local date.
     today: std::cell::Cell<Option<crate::models::Date>>,
+    /// Exclusive instance lock on `<data_dir>/worksy.lock`, held while open.
+    lock: Option<InstanceLock>,
 }
 
 impl Db {
     /// Opens an existing database. Refuses an unknown schema; applies pending migrations.
     pub fn open(path: &Path) -> Result<Db> {
+        let lock = lock_for_db_path(path)?;
+        Self::open_with_lock(path, lock)
+    }
+
+    fn open_with_lock(path: &Path, lock: Option<InstanceLock>) -> Result<Db> {
         let conn = connect(path)?;
         apply_pending(&conn)?;
         Ok(Db {
             conn,
             today: Default::default(),
+            lock,
         })
     }
 
     /// Creates a new, empty database at the latest schema. Refuses an existing file.
     pub fn create(path: &Path) -> Result<Db> {
+        if path.exists() {
+            return refused(format!("{} already exists", path.display()));
+        }
+        let lock = lock_for_db_path(path)?;
+        Self::create_with_lock(path, lock)
+    }
+
+    fn create_with_lock(path: &Path, lock: Option<InstanceLock>) -> Result<Db> {
         if path.exists() {
             return refused(format!("{} already exists", path.display()));
         }
@@ -297,7 +369,29 @@ impl Db {
         Ok(Db {
             conn,
             today: Default::default(),
+            lock,
         })
+    }
+
+    /// Writes a timestamped backup of `data_dir` without re-acquiring the lock if this `Db`
+    /// already holds it.
+    pub fn backup(&self, data_dir: &Path) -> Result<PathBuf> {
+        let _guard = if self
+            .lock
+            .as_ref()
+            .is_some_and(|l| same_dir(&l.dir, data_dir))
+        {
+            None
+        } else {
+            if !data_dir.is_dir() {
+                return refused(format!(
+                    "no database at {}",
+                    data_dir.join(DB_FILE).display()
+                ));
+            }
+            Some(InstanceLock::acquire(data_dir)?)
+        };
+        backup_locked(data_dir)
     }
 
     /// Pins the date the rules treat as today (accruals run up to it). For tests that replay
@@ -368,9 +462,9 @@ fn quoted(cols: &[&str]) -> String {
         .join(", ")
 }
 
-/// Removes a database file and its WAL/SHM side files, if present.
-fn remove_db_files(path: &Path) -> Result<()> {
-    for suffix in ["", "-wal", "-shm"] {
+/// Removes `-wal` and `-shm` sidecar files for a database path, if present.
+fn remove_sidecar_files(path: &Path) -> Result<()> {
+    for suffix in ["-wal", "-shm"] {
         let mut p = path.as_os_str().to_owned();
         p.push(suffix);
         match fs::remove_file(&p) {
@@ -379,6 +473,15 @@ fn remove_db_files(path: &Path) -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// Removes a database file and its WAL/SHM side files, if present.
+fn remove_db_files(path: &Path) -> Result<()> {
+    match fs::remove_file(path) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
+        _ => {}
+    }
+    remove_sidecar_files(path)
 }
 
 /// What `migrate` did.
@@ -429,7 +532,7 @@ pub fn migrate(from: &Path, data_dir: &Path, force: bool) -> Result<MigrateRepor
     verify(&src, &source)?;
     let counts = row_counts(&src)?;
 
-    create_private_dir(data_dir)?;
+    let _lock = InstanceLock::acquire(data_dir)?;
     let target = data_dir.join(DB_FILE);
     let replaced_backup = if target.exists() {
         if !force {
@@ -438,7 +541,7 @@ pub fn migrate(from: &Path, data_dir: &Path, force: bool) -> Result<MigrateRepor
                 target.display()
             ));
         }
-        Some(backup(data_dir)?)
+        Some(backup_locked(data_dir)?)
     } else {
         None
     };
@@ -461,8 +564,9 @@ pub fn migrate(from: &Path, data_dir: &Path, force: bool) -> Result<MigrateRepor
         version
     }; // Closing the last connection checkpoints and removes tmp's WAL.
 
-    remove_db_files(&target)?;
+    // Atomically replace target, then remove any stale WAL/SHM sidecars from the old database.
     fs::rename(&tmp, &target)?;
+    remove_sidecar_files(&target)?;
 
     let mut backups_copied = 0;
     let src_backups = source.parent().unwrap_or(Path::new(".")).join(BACKUP_DIR);
@@ -492,11 +596,16 @@ pub fn migrate(from: &Path, data_dir: &Path, force: bool) -> Result<MigrateRepor
 /// Opens the data dir's database for the app: backs it up first (keeping the newest 10),
 /// opens it and seeds the admin. `None` when there is no database yet.
 pub fn start(data_dir: &Path) -> Result<Option<Db>> {
-    if !data_dir.join(DB_FILE).is_file() {
+    if !data_dir.is_dir() {
         return Ok(None);
     }
-    backup(data_dir)?;
-    let db = Db::open(&data_dir.join(DB_FILE))?;
+    let lock = InstanceLock::acquire(data_dir)?;
+    let path = data_dir.join(DB_FILE);
+    if !path.is_file() {
+        return Ok(None);
+    }
+    backup_locked(data_dir)?;
+    let db = Db::open_with_lock(&path, Some(lock))?;
     db.seed_admin()?;
     Ok(Some(db))
 }
@@ -504,8 +613,8 @@ pub fn start(data_dir: &Path) -> Result<Option<Db>> {
 /// Creates an empty database in `data_dir` (made with mode 0700) with the seeded `admin/admin`,
 /// who must change the password on first login. Refuses an existing database.
 pub fn start_empty(data_dir: &Path) -> Result<Db> {
-    create_private_dir(data_dir)?;
-    let db = Db::create(&data_dir.join(DB_FILE))?;
+    let lock = InstanceLock::acquire(data_dir)?;
+    let db = Db::create_with_lock(&data_dir.join(DB_FILE), Some(lock))?;
     db.seed_admin()?;
     Ok(db)
 }
@@ -513,6 +622,17 @@ pub fn start_empty(data_dir: &Path) -> Result<Db> {
 /// Copies the data dir's database to `backups/worksy-<UTC time>.sqlite` (the Windows app's
 /// naming) and keeps the newest 10 backups.
 pub fn backup(data_dir: &Path) -> Result<PathBuf> {
+    if !data_dir.is_dir() {
+        return refused(format!(
+            "no database at {}",
+            data_dir.join(DB_FILE).display()
+        ));
+    }
+    let _lock = InstanceLock::acquire(data_dir)?;
+    backup_locked(data_dir)
+}
+
+fn backup_locked(data_dir: &Path) -> Result<PathBuf> {
     let db = data_dir.join(DB_FILE);
     if !db.is_file() {
         return refused(format!("no database at {}", db.display()));
