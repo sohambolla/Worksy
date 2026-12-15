@@ -17,7 +17,7 @@ use rune_kit::{
 };
 use worksy_core::models::Date;
 
-use crate::theme::{HEADER_RULE, LINE, NONE, PANEL_RADIUS, Tone, motion, tokens};
+use crate::theme::{HEADER_RULE, LINE, NONE, PANEL_FOOTER_GAP, PANEL_RADIUS, Tone, motion, tokens};
 use crate::ui::{Action, State};
 
 /// Seconds a toast stays up.
@@ -731,11 +731,14 @@ pub fn screen(s: &State, key: &str, page: El) -> El {
 
 /// A panel's padding.
 const PANEL_PAD: f32 = 16.0;
+/// A [`Panel`]'s footer of file actions, under it on the page.
+pub const FOOTER: &str = "panel-footer";
 
 /// A section of a page, raised off it (#107). Its top line: live info on the left (an optional
 /// title, the row count and a live note), search and filters in the centre, the main actions on
-/// the right. Under the body, an optional footer: file actions left (Import…, Export…), a
-/// template right. On a narrow panel the top line wraps: the centre, then the actions.
+/// the right. An optional footer of file actions sits on the page under the panel (#117): file
+/// actions left (Import…, Export…), a template right, lined up with the panel's edges. On a
+/// narrow panel the top line wraps: the centre, then the actions; the footer wraps too.
 pub struct Panel {
     key: String,
     title: Option<String>,
@@ -788,7 +791,7 @@ impl Panel {
         self
     }
 
-    /// The file actions under the body: `left` (Import…, Export…) and `right` (a template).
+    /// The file actions under the panel: `left` (Import…, Export…) and `right` (a template).
     pub fn footer(mut self, left: Vec<El>, right: Vec<El>) -> Self {
         self.footer = (left, right);
         self
@@ -850,6 +853,7 @@ impl Panel {
                 .child(tools)
         };
         let t = tokens(k);
+        let area = format!("{}-area", self.key);
         let mut panel = col()
             .key(self.key)
             .w_full()
@@ -860,12 +864,20 @@ impl Panel {
         for sh in t.raised() {
             panel = panel.box_shadow(sh);
         }
-        panel = panel.child(head).child(body);
+        let panel = panel.child(head).child(body);
         let (left, right) = self.footer;
-        if !left.is_empty() || !right.is_empty() {
-            panel = panel.child(
+        if left.is_empty() && right.is_empty() {
+            return panel;
+        }
+        // The footer is a sibling under the raised panel, on the page: no fill, border or shadow.
+        col()
+            .key(area)
+            .w_full()
+            .gap(PANEL_FOOTER_GAP)
+            .child(panel)
+            .child(
                 row()
-                    .key("panel-footer")
+                    .key(FOOTER)
                     .w_full()
                     .flex_wrap()
                     .gap(8.0)
@@ -873,9 +885,7 @@ impl Panel {
                     .child(group("panel-files", left))
                     .child(el().grow(1.0))
                     .child(group("panel-templates", right)),
-            );
-        }
-        panel
+            )
     }
 }
 
@@ -1247,10 +1257,14 @@ impl DataTable {
             // Down to the page's bottom, under the panel's padding, as the last layout placed
             // it (layout reads settle in the same commit); never past every row, never under a
             // few. Past those the page scrolls.
+            // A panel footer under the table (#117) keeps its row and gap at the bottom.
             let room = rune::memo::layout("page-body")
                 .zip(rune::memo::layout(&self.key))
                 .map_or(f32::MAX, |(body, me)| {
-                    body[1] + body[3] - DEPTH_ROOM - me[1] - PANEL_PAD
+                    let footer = rune::memo::layout(FOOTER)
+                        .filter(|f| f[1] > me[1])
+                        .map_or(0.0, |f| f[3] + PANEL_FOOTER_GAP);
+                    body[1] + body[3] - DEPTH_ROOM - me[1] - PANEL_PAD - footer
                 });
             room.clamp(rows_h(len.min(FILL_MIN_ROWS)), rows_h(len))
         } else {

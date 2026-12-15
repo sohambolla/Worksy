@@ -4834,18 +4834,20 @@ mod tests {
     }
 
     /// #107: Employees, Leave and Monthly in Mocha and Latte, and their panels' slots: the
-    /// count left, search and filters centred, actions right, file actions in the footer under
-    /// the table. At 100%, 200% and 640 pt the slots never overlap and every control is in its
-    /// slot.
+    /// count left, search and filters centred, actions right. #117: file actions in a footer on
+    /// the page under the panel, outside its raised box and lined up with its edges. At 100%,
+    /// 200% and 640 pt, in Mocha and Latte, the slots never overlap, every control is in its slot
+    /// and the footer stays in the window over a long table.
     #[test]
     fn panels_count_centre_actions_and_footer() {
         use worksy_core::Theme;
         type Open = fn(&std::path::Path) -> State;
         /// Each control's key and the panel slot it sits in.
         type Slots = &'static [(&'static str, &'static str)];
-        let screens: [(&str, Open, Slots); 3] = [
+        let screens: [(&str, &str, Open, Slots); 3] = [
             (
                 "employees",
+                "employee-panel",
                 employees_state,
                 &[
                     ("employee-search", "panel-centre"),
@@ -4858,6 +4860,7 @@ mod tests {
             ),
             (
                 "leave",
+                "leave-panel",
                 leave_state,
                 &[
                     ("leave-search", "panel-centre"),
@@ -4870,6 +4873,7 @@ mod tests {
             ),
             (
                 "monthly",
+                "monthly-panel",
                 monthly_state,
                 &[
                     ("monthly-search", "panel-centre"),
@@ -4879,19 +4883,23 @@ mod tests {
                 ],
             ),
         ];
-        for (name, open, slots) in screens {
+        for (name, panel, open, slots) in screens {
             let tmp = tempfile::tempdir().unwrap();
             let mut s = open(&tmp.path().join("latte"));
             s.settings.theme = Theme::Latte;
             assert_snapshot(&format!("{name}_latte"), s);
-            for (mode, size, zoom) in [
-                ("100%", ui::WINDOW, 100u16),
-                ("200%", ui::WINDOW, 200u16),
-                ("640pt", (640.0, 1080.0), 100u16),
+            for (mode, size, zoom, theme) in [
+                ("100%", ui::WINDOW, 100u16, Theme::Mocha),
+                ("200%", ui::WINDOW, 200u16, Theme::Mocha),
+                ("640pt", (640.0, 1080.0), 100u16, Theme::Mocha),
+                ("100% latte", ui::WINDOW, 100u16, Theme::Latte),
+                ("200% latte", ui::WINDOW, 200u16, Theme::Latte),
+                ("640pt latte", (640.0, 1080.0), 100u16, Theme::Latte),
             ] {
                 let what = format!("{name} {mode}");
                 let mut s = open(&tmp.path().join(mode));
                 s.settings.zoom = zoom;
+                s.settings.theme = theme;
                 let mut rt = runtime_at(s, size);
                 rt.settle_all();
                 rt.frame(0.0);
@@ -4925,12 +4933,55 @@ mod tests {
                         assert!(!overlap(ra, rb), "{what}: {a} {ra:?} over {b} {rb:?}");
                     }
                 }
-                let (table, footer) = (rect("table"), rect("panel-footer"));
+                let (table, footer) = (rect("table"), rect(widgets::FOOTER));
                 assert!(
                     footer[1] >= table[1] + table[3],
                     "{what}: footer {footer:?} not under the table {table:?}"
                 );
+                // #117: the footer is on the page under the raised panel, not inside it, lined
+                // up with the panel's left and right edges.
+                let (p, foot) = (element(&rt, panel), element(&rt, widgets::FOOTER));
+                let p = p.rect;
+                assert!(
+                    !foot.path.contains(&format!("/{panel}/")),
+                    "{what}: footer inside {panel}: {}",
+                    foot.path
+                );
+                assert!(
+                    footer[1] >= p[1] + p[3] + theme::PANEL_FOOTER_GAP - 0.5,
+                    "{what}: footer {footer:?} not under {panel} {p:?}"
+                );
+                let (files, templates) = (rect("panel-files"), rect("panel-templates"));
+                assert!(
+                    (footer[0] - p[0]).abs() < 0.5 && (files[0] - p[0]).abs() < 0.5,
+                    "{what}: footer {footer:?} not at {panel}'s left edge {p:?}"
+                );
+                let right = |r: [f32; 4]| r[0] + r[2];
+                assert!(
+                    (right(footer) - right(p)).abs() < 0.5
+                        && (right(templates) - right(p)).abs() < 0.5,
+                    "{what}: footer {footer:?} not at {panel}'s right edge {p:?}"
+                );
+                // A long table (19 rows) scrolls inside the panel; the footer stays in the window.
+                assert!(
+                    footer[1] + footer[3] <= size.1 + 0.5,
+                    "{what}: footer {footer:?} below the window"
+                );
                 if mode == "100%" {
+                    let content = rt
+                        .elements()
+                        .into_iter()
+                        .find(|e| {
+                            e.path.contains(&format!("/{panel}/"))
+                                && e.key.as_deref() == Some("content")
+                        })
+                        .map(|e| e.rect);
+                    if let Some(content) = content {
+                        assert!(
+                            content[3] > table[3],
+                            "{what}: table {table:?} shows every row; want a long one"
+                        );
+                    }
                     // On one line, the centre sits midway between the info and the actions.
                     let (info, centre, tools) = (
                         rect("panel-info"),
@@ -4948,12 +4999,6 @@ mod tests {
                         (left - right).abs() < 1.0,
                         "{what}: centre {centre:?} not midway between {info:?} and {tools:?}"
                     );
-                    // The footer shows in the window, the table scrolling inside the panel.
-                    assert!(
-                        footer[1] + footer[3] <= size.1,
-                        "{what}: footer {footer:?} below the window"
-                    );
-                    let (files, templates) = (rect("panel-files"), rect("panel-templates"));
                     assert!(
                         files[0] < templates[0],
                         "{what}: files left, templates right"
@@ -6439,30 +6484,29 @@ mod tests {
             .rect;
         // + the table's line-wide padding each side.
         let full = content[3] + 2.0 * theme::LINE;
-        // The panel always ends just under its table, or under the footer under it (#107).
-        let panel_path = element(rt, panel).path;
-        let end = rt
-            .elements()
-            .into_iter()
-            .find(|e| e.path.starts_with(&panel_path) && e.key.as_deref() == Some("panel-footer"))
-            .map_or(t, |f| {
-                assert!(
-                    f.rect[1] >= t[1] + t[3],
-                    "{what}: footer {:?} over {table} {t:?}",
-                    f.rect
-                );
-                f.rect
-            });
+        // The panel always ends just under its table.
         assert!(
-            (end[1] + end[3] - (p[1] + p[3] - PAD)).abs() < 1.0,
+            (t[1] + t[3] - (p[1] + p[3] - PAD)).abs() < 1.0,
             "{what}: {panel} {p:?} runs on past {table} {t:?}"
         );
+        // A footer sits on the page under the panel (#117); the panel then reaches it.
+        let end = rt
+            .find(widgets::FOOTER)
+            .map(|_| element(rt, widgets::FOOTER).rect)
+            .filter(|f| f[1] >= p[1] + p[3])
+            .map_or(p, |f| {
+                assert!(
+                    (f[1] - (p[1] + p[3] + theme::PANEL_FOOTER_GAP)).abs() < 1.0,
+                    "{what}: footer {f:?} not just under {panel} {p:?}"
+                );
+                f
+            });
         if full > t[3] + 0.5 {
-            // Rows hidden: the panel reaches the page's bottom, or past it when the table is
-            // down to its few rows and the page scrolls.
+            // Rows hidden: the panel (and its footer) reaches the page's bottom, or past it when
+            // the table is down to its few rows and the page scrolls.
             let body = element(rt, "page-body").rect;
             assert!(
-                p[1] + p[3] > body[1] + body[3] - widgets::DEPTH_ROOM - 1.0,
+                end[1] + end[3] > body[1] + body[3] - widgets::DEPTH_ROOM - 1.0,
                 "{what}: rows hidden but {panel} {p:?} stops above the page's bottom {body:?}"
             );
         } else {
