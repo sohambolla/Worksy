@@ -1,5 +1,11 @@
 # Worksy — Modern Employee Attendance System
 
+> **Legacy.** The Windows Electron desktop app and the React Native mobile app (`mobile/`) in this
+> branch are retired as of December 2026. Worksy is now a native Linux app written in Rust, on the
+> [`rust-rewrite`](https://github.com/sohambolla/Worksy/tree/rust-rewrite) branch
+> (`worksy-rs/`; install and data migration: `worksy-rs/packaging/INSTALL.md`).
+> The code here is kept for reference only.
+
 A mobile-first employee attendance tracking system built with **React Native**, **Expo**, **TypeScript**, and **React Navigation**.
 
 ## Project Architecture
