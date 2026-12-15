@@ -9,7 +9,7 @@ use rune_kit::{
     Button, ButtonVariant, Cell, IconButton, IconButtonVariant, Kit, Placement, Popover, Select,
     TableState, TableStyle,
 };
-use worksy_core::models::{Agency, Date};
+use worksy_core::models::{Agency, AttendanceStatus as S, Date};
 use worksy_core::{DayKind, ReportDay, ReportRow, Scope};
 
 use crate::attendance::status_tone;
@@ -309,8 +309,8 @@ fn day_cell(s: &State, k: &Kit, t: &Tokens, i: usize, day: usize) -> Cell {
         // Not employed, or not happened yet: blank.
         ReportDay::NotEmployed | ReportDay::Future => None,
         ReportDay::Record(r) => Some((r.status.short_code(), status_tone(r.status, r.loss_of_pay))),
-        ReportDay::Calendar(DayKind::Holiday(_)) => Some(("HO", Tone::Holiday)),
-        ReportDay::Calendar(_) => Some(("WO", Tone::WeeklyOff)),
+        ReportDay::Calendar(DayKind::Holiday(_)) => Some((S::Holiday.short_code(), Tone::Holiday)),
+        ReportDay::Calendar(_) => Some((S::WeeklyOff.short_code(), Tone::WeeklyOff)),
         ReportDay::Unmarked => Some(("–", Tone::Unmarked)),
     };
     // Pinned to the grid cell's edges, past its padding, so a column's shade has no gaps.

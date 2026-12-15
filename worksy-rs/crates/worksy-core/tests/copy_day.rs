@@ -198,9 +198,7 @@ fn leave_is_never_copied() {
     let on_leave: Vec<_> = preview
         .rows
         .iter()
-        .filter(|r| {
-            worksy_core::paid_leave_days(r.status) + worksy_core::comp_off_days(r.status) > 0.0
-        })
+        .filter(|r| r.status.takes_leave())
         .collect();
     assert!(on_leave.len() >= 4);
     assert!(

@@ -13,7 +13,6 @@ use crate::employee_import::xlsx_error;
 use crate::export::Export;
 use crate::models::{AttendanceStatus as S, Date, Employee};
 use crate::report::{MonthReport, ReportDay, ReportRow, Scope};
-use crate::{comp_off_days, paid_leave_days};
 
 /// Column A of rows 1-8 on an employee's sheet.
 pub const DETAIL_LABELS: [&str; 8] = [
@@ -160,8 +159,11 @@ fn day_line(date: Date, day: &ReportDay, calendar: &DayKind) -> DayLine {
         ),
         ReportDay::Record(r) => {
             // Leave past the balance; a half day's unworked half is not leave.
-            let leave = paid_leave_days(r.status) + comp_off_days(r.status) > 0.0;
-            let lop = if leave { r.loss_of_pay } else { 0.0 };
+            let lop = if r.is_loss_of_pay() {
+                r.loss_of_pay
+            } else {
+                0.0
+            };
             let mut remark: Vec<String> = Vec::new();
             match (r.status, calendar) {
                 (S::Holiday, DayKind::Holiday(name)) => remark.push(name.clone()),

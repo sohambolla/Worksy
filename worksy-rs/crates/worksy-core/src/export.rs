@@ -11,7 +11,6 @@ use crate::db::{Db, Result};
 use crate::employee_import::xlsx_error;
 use crate::models::{Agency, AttendanceStatus as S, Employee};
 use crate::report::{MonthReport, ReportDay, ReportRow, Scope};
-use crate::{comp_off_days, paid_leave_days};
 
 /// The pay columns after the days, as the header names them.
 pub const PAY_COLUMNS: [&str; 9] = [
@@ -44,9 +43,8 @@ fn day_cell(day: &ReportDay) -> (&'static str, Option<u32>) {
         ReportDay::Calendar(DayKind::Holiday(_)) => (S::Holiday.short_code(), Some(0x0D9488)),
         ReportDay::Calendar(_) => (S::WeeklyOff.short_code(), Some(0x6B7280)),
         ReportDay::Record(r) => {
-            let leave = paid_leave_days(r.status) + comp_off_days(r.status);
             let color = match r.status {
-                _ if leave > 0.0 && r.loss_of_pay > 0.0 => Some(RED),
+                _ if r.is_loss_of_pay() => Some(RED),
                 S::Present | S::OnSite => None,
                 S::PaidLeave => Some(0x2563EB),
                 S::HalfDayPl => Some(0x16A34A),

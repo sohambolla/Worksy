@@ -334,10 +334,7 @@ impl Db {
                 use AttendanceStatus as S;
                 let skip = if marked {
                     Some(CopySkip::AlreadyMarked)
-                } else if matches!(
-                    status,
-                    S::PaidLeave | S::HalfDayPl | S::CompOff | S::HalfDayCo
-                ) {
+                } else if status.takes_leave() {
                     Some(CopySkip::Leave)
                 } else if matches!(status, S::Holiday | S::WeeklyOff) {
                     Some(CopySkip::DayOff)
