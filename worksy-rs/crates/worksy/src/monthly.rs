@@ -405,45 +405,55 @@ pub fn day_title(date: Date) -> String {
     format!("{}\n{}", date.0.format("%a"), date.0.day())
 }
 
-/// Day `day`'s header (#95): its title as rune-kit draws it. Under the crosshair, over the
-/// column's tint as it lies on a plain row (mixed with the header's darker fill instead,
-/// Latte's text misses 4.5:1), which slides along as the body's does. `h` is the header's
-/// height; the tint reaches past the cell's padding to its edges. Every day header is drawn
-/// here, so rune lays each out the same from frame to frame and the tint slides in from the
-/// last one's place. Hidden from accessibility as the default title is: the column header
-/// keeps its own label.
+/// Day `day`'s header (#95, #114): its title, both lines centred in the column, over the
+/// column's shade (today, a weekly off or a holiday) as its body has. Under the crosshair, the
+/// column's tint as it lies on a plain row, opaque over any shade: mixed with the shade (or
+/// the header's darker fill) instead, the text misses 4.5:1 in Latte, Frappé and Macchiato.
+/// It slides along as the body's does. `h` is the header's height; shade and tint reach past
+/// the cell's padding to its edges. Every day header is drawn here, so rune lays each out the
+/// same from frame to frame and the tint slides in from the last one's place. Hidden from
+/// accessibility as the default title is: the column header keeps its own label.
 fn day_header(s: &State, k: &Kit, t: &Tokens, day: usize, h: f32) -> El {
     let p = &s.monthly;
     let mut head = col().key("day-head").w_full().h(h).center().a11y_hidden();
-    if day == p.cursor.col && !p.rows.is_empty() {
-        let mut band = el()
-            .key("head-tint")
-            .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-            .fill(t.select(t.row));
-        // As `slide`, without its `animated_changes`: the fill never changes, and with it the
-        // tint fades in again after the page has, past the 200 ms motion budget.
-        if !s.reduced_motion.get() {
-            band = band
-                .matched("monthly-head-column")
-                .matched_in_place()
-                .matched_motion(theme::motion::slide());
+    let shade = column_fill(s, t, day);
+    let tinted = day == p.cursor.col && !p.rows.is_empty();
+    if shade.is_some() || tinted {
+        let mut column = el()
+            .key("head-column")
+            .pin(Some(-CELL_PAD), Some(0.0), Some(-CELL_PAD), Some(0.0))
+            .clip_soft(0.0)
+            .paint_order(-1);
+        if let Some(f) = shade {
+            column = column.fill(f);
         }
-        head = head.child(
-            el().key("head-column")
-                .pin(Some(-CELL_PAD), Some(0.0), Some(-CELL_PAD), Some(0.0))
-                .clip_soft(0.0)
-                .paint_order(-1)
-                .child(band),
-        );
+        if tinted {
+            let mut band = el()
+                .key("head-tint")
+                .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+                .fill(t.select(t.row));
+            // As `slide`, without its `animated_changes`: the fill never changes, and with it
+            // the tint fades in again after the page has, past the 200 ms motion budget.
+            if !s.reduced_motion.get() {
+                band = band
+                    .matched("monthly-head-column")
+                    .matched_in_place()
+                    .matched_motion(theme::motion::slide());
+            }
+            column = column.child(band);
+        }
+        head = head.child(column);
     }
+    // Wrapped, so each line centres on its own (unwrapped text aligns as one block); the
+    // column fits its widest line, so nothing wraps further.
     head.child(
         text(day_title(p.date(day)))
             .key("title")
             .font(TableStyle::from_kit(k).header_font)
             .color(k.c.text_base)
-            .truncate()
-            .shrink()
-            .min_w(0.0),
+            .wrap()
+            .align(Align::Center)
+            .w_full(),
     )
 }
 
