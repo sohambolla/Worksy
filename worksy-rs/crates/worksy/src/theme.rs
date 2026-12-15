@@ -260,6 +260,9 @@ pub const LINE: f32 = 2.0;
 pub const HEADER_RULE: f32 = 3.0;
 /// A panel's corner radius.
 pub const PANEL_RADIUS: f32 = 16.0;
+/// The gap between a panel and its footer of file actions on the page under it (#117): clear
+/// of the panel's raised shadow.
+pub const PANEL_FOOTER_GAP: f32 = 16.0;
 
 /// The app's tokens on top of the kit's.
 #[derive(Debug, Clone, Copy)]
