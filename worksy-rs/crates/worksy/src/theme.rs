@@ -733,6 +733,8 @@ mod tests {
                 ("text", c.text_base, "selected", t.selected),
                 ("text", c.text_base, "today", t.today),
                 ("text", c.text_base, "off day", t.off_day),
+                // A day header under the crosshair, shaded or not (#114).
+                ("text", c.text_base, "tinted header", t.select(t.row)),
                 ("muted", c.text_muted, "page", t.page),
                 ("muted", c.text_muted, "sidebar", t.sidebar),
                 ("muted", c.text_muted, "field", c.bg_base),

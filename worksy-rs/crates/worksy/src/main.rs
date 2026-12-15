@@ -3911,16 +3911,24 @@ mod tests {
         assert!(lname[1] > header[1], "rows stay under the header");
     }
 
-    /// In a 1280×800 window at 100% and 200%, every day header ("Thu" over "3"), name and
-    /// agency (when shown) shows whole: each text's laid-out width is its full measured width.
+    /// In a 1280×800 window at 100% and 200% (640 points wide), in Mocha and Latte, every day
+    /// header ("Thu" over "3"), name and agency (when shown) shows whole: each text's laid-out
+    /// width is its full measured width. Day headers centre both lines (#114).
     #[test]
     fn monthly_grid_headers_and_names_fit_their_columns() {
         let k = theme::kit(worksy_core::Theme::Mocha);
         let header = rune_kit::TableStyle::from_kit(&k).header_font;
-        for zoom in [100u16, 200] {
+        let runs = [100u16, 200].map(|z| {
+            [
+                (z, worksy_core::Theme::Mocha),
+                (z, worksy_core::Theme::Latte),
+            ]
+        });
+        for (zoom, flavour) in runs.into_iter().flatten() {
             let tmp = tempfile::tempdir().unwrap();
             let mut s = monthly_state(tmp.path());
             s.settings.zoom = zoom;
+            s.settings.theme = flavour;
             let mut rt = runtime(s);
             rt.settle_all();
             // Zoom scales the window's logical size down, so widths stay in 100% points.
@@ -3944,6 +3952,23 @@ mod tests {
                     e.rect[2]
                 );
                 if day_header {
+                    // Both lines centred in the column (#114): the title spans its header's
+                    // content box and centres each line in it.
+                    let head = rt
+                        .elements()
+                        .into_iter()
+                        .find(|h| {
+                            h.key.as_deref() == Some("day-head")
+                                && e.path.starts_with(&format!("{}/", h.path))
+                        })
+                        .unwrap();
+                    let mid = |r: [f32; 4]| r[0] + r[2] / 2.0;
+                    assert!(
+                        e.wrap && !e.text_cut && (mid(e.rect) - mid(head.rect)).abs() < 0.5,
+                        "{t:?} centred at {zoom}%: {:?} in {:?}",
+                        e.rect,
+                        head.rect
+                    );
                     let weekday = t.split('\n').next().unwrap();
                     assert!(
                         ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].contains(&weekday),
@@ -4201,6 +4226,13 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let mut s = monthly_state(tmp.path());
         s.db().set_today(Some("2026-11-18".parse().unwrap()));
+        s.db()
+            .add_holiday(
+                "2026-11-26".parse().unwrap(),
+                "Founders Day",
+                worksy_core::models::HolidayKind::Standard,
+            )
+            .unwrap();
         s.load_month();
         let off = s
             .monthly
@@ -4224,6 +4256,33 @@ mod tests {
         assert_eq!(fill(17), t.today);
         assert_eq!(fill(off), t.off_day);
         assert_eq!(fill(working), theme::NONE);
+        // Their headers carry the same shade, edge to edge (#114); a working day's has none.
+        let holiday = 25;
+        assert!(read(&mut rt, |s| matches!(
+            s.monthly.calendar[holiday],
+            DayKind::Holiday(_)
+        )));
+        let els = rt.elements();
+        let head = |day: usize| {
+            let at = format!("/header/d{}", day + 1);
+            let shade = els.iter().find(|e| {
+                e.path.contains(&format!("{at}/")) && e.key.as_deref() == Some("head-column")
+            });
+            let cell = els.iter().find(|e| e.path.ends_with(&at)).unwrap();
+            shade.map(|e| {
+                let (r, h) = (e.rect, cell.rect);
+                assert!(
+                    (0..4).all(|i| (r[i] - h[i]).abs() < 0.5),
+                    "d{}: shade {r:?} covers the header {h:?}",
+                    day + 1
+                );
+                e.fill
+            })
+        };
+        assert_eq!(head(17), Some(t.today));
+        assert_eq!(head(off), Some(t.off_day));
+        assert_eq!(head(holiday), Some(t.off_day));
+        assert_eq!(head(working), None);
     }
 
     /// #78: after l l j the crosshair is on row 1, day 3, in a dark flavour and in Latte: the
@@ -4467,6 +4526,7 @@ mod tests {
                     "{what} {how}: {}",
                     tints[0].path
                 );
+                // As over a plain row, over a shade too (#114).
                 assert_eq!(tints[0].fill, t.select(t.row), "{what} {how}");
                 let head = els
                     .iter()
