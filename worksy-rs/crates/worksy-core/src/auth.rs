@@ -53,6 +53,7 @@ impl Db {
 
     /// Checks the password against the stored bcrypt hash. Usernames match case-insensitively
     /// (the old backend lower-cased them) and inactive users can't log in. Only admins may.
+    /// Signing in with the default `"admin"` password always forces a password change.
     pub fn login(&self, username: &str, password: &str) -> Result<Session> {
         let username = username.trim().to_lowercase();
         let Some(user) = self
@@ -67,14 +68,15 @@ impl Db {
         if user.role != UserRole::Admin {
             return refused("Only administrators can sign in to Worksy");
         }
+        let must_change_password = user.must_change_password || password == "admin";
         self.conn().execute(
-            "UPDATE users SET last_login_at = datetime('now') WHERE id = ?1",
-            [user.id],
+            "UPDATE users SET last_login_at = datetime('now'), must_change_password = ?2 WHERE id = ?1",
+            params![user.id, must_change_password],
         )?;
         Ok(Session {
             user_id: user.id,
             username: user.username,
-            must_change_password: user.must_change_password,
+            must_change_password,
             last_sign_in: user.last_login_at,
         })
     }
@@ -119,32 +121,42 @@ impl Db {
         })
     }
 
-    /// Creates `admin`/`admin` with a forced password change when no admin exists.
-    /// Returns whether it did.
+    /// Creates `admin`/`admin` with a forced password change when no active admin exists.
+    /// If the `admin` username already belongs to an inactive admin, reactivates it as
+    /// `admin`/`admin` with a forced password change. Returns whether it created or reactivated one.
     pub fn seed_admin(&self) -> Result<bool> {
-        let admins: i64 =
-            self.conn()
-                .query_row("SELECT count(*) FROM users WHERE role = 'ADMIN'", [], |r| {
-                    r.get(0)
-                })?;
-        if admins > 0 {
-            return Ok(false);
-        }
-        let taken: i64 = self.conn().query_row(
-            "SELECT count(*) FROM users WHERE username = 'admin'",
+        let active_admins: i64 = self.conn().query_row(
+            "SELECT count(*) FROM users WHERE role = 'ADMIN' AND active = 1",
             [],
             |r| r.get(0),
         )?;
-        if taken > 0 {
-            return refused("No admin exists, and the username admin belongs to another user");
+        if active_admins > 0 {
+            return Ok(false);
+        }
+        let existing = self.select::<User>("username = 'admin'", [])?.pop();
+        if existing.as_ref().is_some_and(|u| u.role != UserRole::Admin) {
+            return refused(
+                "No active admin exists, and the username admin belongs to another user",
+            );
         }
         let hash = bcrypt::hash("admin", BCRYPT_COST)
             .map_err(|e| Error::Refused(format!("cannot hash password: {e}")))?;
-        self.conn().execute(
-            "INSERT INTO users (username, password_hash, role, employee_id, must_change_password, active) \
-             VALUES ('admin', ?1, 'ADMIN', NULL, 1, 1)",
-            [hash],
-        )?;
+        match existing {
+            Some(user) => {
+                // active_admins == 0 above guarantees an existing ADMIN named `admin` is inactive.
+                self.conn().execute(
+                    "UPDATE users SET password_hash = ?1, must_change_password = 1, active = 1, updated_at = datetime('now') WHERE id = ?2",
+                    params![hash, user.id],
+                )?;
+            }
+            None => {
+                self.conn().execute(
+                    "INSERT INTO users (username, password_hash, role, employee_id, must_change_password, active) \
+                     VALUES ('admin', ?1, 'ADMIN', NULL, 1, 1)",
+                    [hash],
+                )?;
+            }
+        }
         Ok(true)
     }
 }

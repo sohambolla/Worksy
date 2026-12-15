@@ -237,9 +237,10 @@ fn sql_value(v: &Value) -> rusqlite::types::Value {
     }
 }
 
-/// `seed/*` are all superseded by US 7: no production mode, `admin`/`admin` with a forced
-/// change when no admin exists, and an existing admin left as it is. So each case checks
-/// that rule on its own setup instead of its recorded `expect`/`expect_state`.
+/// `seed/*` are all superseded by US 7 (plus #129): no production mode, `admin`/`admin` with a
+/// forced change when no active admin exists, an existing active admin left untouched by seed, and
+/// logging in with the default password `admin` always forces a password change. So each case
+/// checks that rule on its own setup instead of its recorded `expect`/`expect_state`.
 #[test]
 fn seed_cases_follow_us_7() {
     use worksy_core::models::{User, UserRole};
@@ -261,20 +262,18 @@ fn seed_cases_follow_us_7() {
             &tmp.path().join(format!("{}.sqlite", case.name)),
         );
         let before = db.all::<User>().unwrap();
-        let had_admin = before.iter().any(|u| u.role == UserRole::Admin);
+        let had_active_admin = before.iter().any(|u| u.role == UserRole::Admin && u.active);
 
-        assert_eq!(db.seed_admin().unwrap(), !had_admin, "{}", case.name);
+        assert_eq!(db.seed_admin().unwrap(), !had_active_admin, "{}", case.name);
 
         let after = db.all::<User>().unwrap();
-        if had_admin {
+        if had_active_admin {
             assert_eq!(after, before, "{}: existing admin changed", case.name);
-            let s = db.login("admin", "admin").unwrap();
-            assert!(!s.must_change_password, "{}", case.name);
         } else {
             assert_eq!(after.len(), before.len() + 1, "{}", case.name);
-            let s = db.login("admin", "admin").unwrap();
-            assert!(s.must_change_password, "{}", case.name);
         }
+        let s = db.login("admin", "admin").unwrap();
+        assert!(s.must_change_password, "{}", case.name);
     }
 }
 
