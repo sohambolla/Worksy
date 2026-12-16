@@ -205,3 +205,103 @@ fn last_sign_in_is_the_one_before() {
     let now = chrono::Utc::now().naive_utc();
     assert!((now - at).num_seconds().abs() < 60, "{at} vs {now}");
 }
+
+#[test]
+fn seed_when_only_inactive_admin_exists() {
+    let tmp = tempfile::tempdir().unwrap();
+
+    // Case 1: only an inactive admin with a different username.
+    let other_dir = tmp.path().join("other");
+    std::fs::create_dir(&other_dir).unwrap();
+    let db = Db::create(&other_dir.join("worksy.sqlite")).unwrap();
+    let hash = bcrypt::hash("oldpass", 10).unwrap();
+    db.conn()
+        .execute(
+            "INSERT INTO users (username, password_hash, role, employee_id, must_change_password, active) \
+             VALUES ('oldadmin', ?1, 'ADMIN', NULL, 0, 0)",
+            [&hash],
+        )
+        .unwrap();
+    drop(db);
+
+    let db = worksy_core::start(&other_dir).unwrap().unwrap();
+    let s = db.login("admin", "admin").unwrap();
+    assert!(s.must_change_password);
+    assert_eq!(
+        refusal(db.login("oldadmin", "oldpass")),
+        "Invalid username or password"
+    );
+
+    // Case 2: only an inactive admin whose username is `admin`.
+    let same_dir = tmp.path().join("same");
+    std::fs::create_dir(&same_dir).unwrap();
+    let db = Db::create(&same_dir.join("worksy.sqlite")).unwrap();
+    db.conn()
+        .execute(
+            "INSERT INTO users (username, password_hash, role, employee_id, must_change_password, active) \
+             VALUES ('admin', ?1, 'ADMIN', NULL, 0, 0)",
+            [&hash],
+        )
+        .unwrap();
+    drop(db);
+
+    let db = worksy_core::start(&same_dir).unwrap().unwrap();
+    let s = db.login("admin", "admin").unwrap();
+    assert!(s.must_change_password);
+
+    // Case 3: username `admin` belongs to a non-admin while no active admin exists.
+    let emp_db = Db::create(&tmp.path().join("emp.sqlite")).unwrap();
+    emp_db
+        .conn()
+        .execute(
+            "INSERT INTO users (username, password_hash, role, employee_id, must_change_password, active) \
+             VALUES ('admin', ?1, 'EMPLOYEE', NULL, 0, 1)",
+            [&hash],
+        )
+        .unwrap();
+    assert!(
+        refusal(emp_db.seed_admin()).contains("belongs to another user"),
+        "employee named admin should still be refused"
+    );
+}
+
+#[test]
+fn migrated_admin_with_default_password_must_change_on_login() {
+    let tmp = tempfile::tempdir().unwrap();
+    let source = tmp.path().join("windows.sqlite");
+    std::fs::copy(FIXTURE, &source).unwrap();
+
+    // Simulate a Windows DB whose active admin still has password `admin` and must_change_password = 0.
+    let admin_hash = bcrypt::hash("admin", 10).unwrap();
+    let conn = rusqlite::Connection::open(&source).unwrap();
+    conn.execute(
+        "UPDATE users SET password_hash = ?1, must_change_password = 0 WHERE username = 'admin'",
+        [&admin_hash],
+    )
+    .unwrap();
+    drop(conn);
+
+    let data = tmp.path().join("data");
+    worksy_core::migrate(&source, &data, false).unwrap();
+    let db = worksy_core::start(&data).unwrap().unwrap();
+
+    let mut s = db.login("admin", "admin").unwrap();
+    assert!(
+        s.must_change_password,
+        "migrated admin/admin must be forced to change password"
+    );
+
+    db.change_password(&mut s, "admin", "new-pass").unwrap();
+    assert!(!s.must_change_password);
+    assert!(!db.login("admin", "new-pass").unwrap().must_change_password);
+
+    // Works for any admin username whose password is still `admin`.
+    db.conn()
+        .execute(
+            "INSERT INTO users (username, password_hash, role, employee_id, must_change_password, active) \
+             VALUES ('soham', ?1, 'ADMIN', NULL, 0, 1)",
+            [&admin_hash],
+        )
+        .unwrap();
+    assert!(db.login("soham", "admin").unwrap().must_change_password);
+}
