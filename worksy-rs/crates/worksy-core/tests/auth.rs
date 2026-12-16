@@ -106,26 +106,29 @@ fn forced_password_change_flow() {
     let mut s = db.login("admin", "admin").unwrap();
     assert!(s.must_change_password);
     assert_eq!(
-        refusal(db.change_password(&mut s, "wrong", "s3cret")),
+        refusal(db.change_password(&mut s, "wrong", "s3cret12")),
         "Current password is incorrect"
     );
-    assert_eq!(
-        refusal(db.change_password(&mut s, "admin", "abc")),
-        "New password must be at least 4 characters"
-    );
+    for short in ["abc", "1234", "1234567"] {
+        assert_eq!(
+            refusal(db.change_password(&mut s, "admin", short)),
+            "New password must be at least 8 characters",
+            "{short}"
+        );
+    }
     assert_eq!(
         refusal(db.change_password(&mut s, "admin", "admin")),
         "New password must be different from the current one"
     );
     assert!(s.must_change_password);
 
-    db.change_password(&mut s, "admin", "s3cret").unwrap();
+    db.change_password(&mut s, "admin", "s3cret12").unwrap();
     assert!(!s.must_change_password);
     assert_eq!(
         refusal(db.login("admin", "admin")),
         "Invalid username or password"
     );
-    let again = db.login("admin", "s3cret").unwrap();
+    let again = db.login("admin", "s3cret12").unwrap();
     assert!(!again.must_change_password);
     let stored = &db.all::<User>().unwrap()[0];
     assert!(
@@ -304,4 +307,105 @@ fn migrated_admin_with_default_password_must_change_on_login() {
         )
         .unwrap();
     assert!(db.login("soham", "admin").unwrap().must_change_password);
+}
+
+#[test]
+fn legacy_shorter_password_hashes_still_log_in() {
+    let tmp = tempfile::tempdir().unwrap();
+    let db = Db::create(&tmp.path().join("legacy.sqlite")).unwrap();
+    let legacy_hash = bcrypt::hash("1234", 4).unwrap();
+    db.conn()
+        .execute(
+            "INSERT INTO users (username, password_hash, role, employee_id, must_change_password, active) \
+             VALUES ('legacy', ?1, 'ADMIN', NULL, 0, 1)",
+            [&legacy_hash],
+        )
+        .unwrap();
+
+    let mut s = db.login("legacy", "1234").unwrap();
+    assert!(!s.must_change_password);
+
+    // Changing away from a legacy short password still enforces the 8-char minimum.
+    assert_eq!(
+        refusal(db.change_password(&mut s, "1234", "5678")),
+        "New password must be at least 8 characters"
+    );
+    db.change_password(&mut s, "1234", "12345678").unwrap();
+    assert!(db.login("legacy", "12345678").is_ok());
+}
+
+#[test]
+fn repeated_failed_logins_trigger_increasing_backoff_and_reset_on_success() {
+    use std::time::{Duration, Instant};
+
+    let tmp = tempfile::tempdir().unwrap();
+    let db = fixture_db(tmp.path());
+    let mut now = Instant::now();
+    db.set_login_now(Some(now));
+
+    // First 5 consecutive failures incur no cooldown.
+    for _ in 0..5 {
+        assert_eq!(
+            refusal(db.login("admin", "wrong")),
+            "Invalid username or password"
+        );
+    }
+
+    // 6th failure triggers a 1s cooldown; immediate attempt (even with valid password) is refused.
+    assert_eq!(
+        refusal(db.login("admin", "wrong")),
+        "Invalid username or password"
+    );
+    assert_eq!(
+        refusal(db.login("admin", "fixture")),
+        "Too many failed login attempts. Try again in 1 second."
+    );
+
+    // Just before 1s expires, still blocked; at 1s, failure #7 sets a 2s cooldown.
+    now += Duration::from_millis(999);
+    db.set_login_now(Some(now));
+    assert_eq!(
+        refusal(db.login("admin", "fixture")),
+        "Too many failed login attempts. Try again in 1 second."
+    );
+    now += Duration::from_millis(1);
+    db.set_login_now(Some(now));
+    assert_eq!(
+        refusal(db.login("admin", "wrong")),
+        "Invalid username or password"
+    );
+    assert_eq!(
+        refusal(db.login("admin", "fixture")),
+        "Too many failed login attempts. Try again in 2 seconds."
+    );
+
+    // 1s is not enough anymore; after 2s, failure #8 sets a 4s cooldown.
+    now += Duration::from_secs(1);
+    db.set_login_now(Some(now));
+    assert_eq!(
+        refusal(db.login("admin", "fixture")),
+        "Too many failed login attempts. Try again in 1 second."
+    );
+    now += Duration::from_secs(1);
+    db.set_login_now(Some(now));
+    assert_eq!(
+        refusal(db.login("admin", "wrong")),
+        "Invalid username or password"
+    );
+    assert_eq!(
+        refusal(db.login("admin", "fixture")),
+        "Too many failed login attempts. Try again in 4 seconds."
+    );
+
+    // Waiting out the 4s cooldown and succeeding resets the failure counter.
+    now += Duration::from_secs(4);
+    db.set_login_now(Some(now));
+    db.login("admin", "fixture").unwrap();
+
+    // A fresh failure after success does not trigger cooldown until >5 failures again.
+    assert_eq!(
+        refusal(db.login("admin", "wrong")),
+        "Invalid username or password"
+    );
+    db.login("admin", "fixture").unwrap();
 }

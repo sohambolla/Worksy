@@ -329,6 +329,10 @@ pub struct Db {
     today: std::cell::Cell<Option<crate::models::Date>>,
     /// Exclusive instance lock on `<data_dir>/worksy.lock`, held while open.
     lock: Option<InstanceLock>,
+    /// In-memory consecutive failed login tracking and backoff window.
+    pub(crate) login_throttle: std::cell::Cell<crate::auth::LoginThrottle>,
+    /// Clock override for deterministic login backoff tests.
+    pub(crate) login_now: std::cell::Cell<Option<std::time::Instant>>,
 }
 
 impl Db {
@@ -345,6 +349,8 @@ impl Db {
             conn,
             today: Default::default(),
             lock,
+            login_throttle: Default::default(),
+            login_now: Default::default(),
         })
     }
 
@@ -371,6 +377,8 @@ impl Db {
             conn,
             today: Default::default(),
             lock,
+            login_throttle: Default::default(),
+            login_now: Default::default(),
         })
     }
 
