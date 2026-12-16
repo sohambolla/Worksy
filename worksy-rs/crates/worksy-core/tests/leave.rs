@@ -76,7 +76,7 @@ fn balance_materializes_this_years_accruals_and_projects_the_year() {
     let (_t, db, e) = setup();
     let b = db.leave_balance(e, 2026).unwrap();
     assert_eq!((b.accrued, b.available), (3.0, 3.0), "January to March");
-    assert_eq!((b.eligible_months, b.projected_year_end), (Some(12), 12.0));
+    assert_eq!((b.eligible_months, b.projected_year_end), (Some(12), 0.0));
     assert_eq!(db.leave_balance(e, 2026).unwrap(), b, "only once");
     let ledger = db.leave_ledger(e, 2026).unwrap();
     assert_eq!(ledger.len(), 3);

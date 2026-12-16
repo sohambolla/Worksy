@@ -1019,7 +1019,7 @@ fn leave_cases() {
         .into_iter()
         .filter(|(_, c)| c.area == "leave")
         .collect();
-    assert_eq!(cases.len(), 6);
+    assert_eq!(cases.len(), 7);
     for (_, case) in &cases {
         assert!(case.superseded_by.is_none(), "{}", case.name);
         let db = setup_db(

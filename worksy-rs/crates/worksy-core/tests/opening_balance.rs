@@ -484,7 +484,7 @@ fn april_march_leave_year_across_new_year() {
     assert_eq!(list.len(), 1);
     let b = &list[0];
     assert_eq!((b.accrued, b.adjustments, b.available), (11.0, -7.0, 4.0));
-    assert_eq!((b.eligible_months, b.projected_year_end), (Some(12), 5.0));
+    assert_eq!((b.eligible_months, b.projected_year_end), (Some(12), 3.0));
 
     let ledger = db.leave_ledger(e, 2026).unwrap();
     let ledger_sum: f64 = ledger.iter().map(|t| t.amount).sum();

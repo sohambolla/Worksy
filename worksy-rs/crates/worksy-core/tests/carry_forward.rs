@@ -510,8 +510,9 @@ fn year_balance_projection_and_ledger_count_lapses() {
     let b = db.leave_balance(e, 2026).unwrap();
     assert_eq!(
         (b.accrued, b.lapsed, b.available, b.projected_year_end),
-        (3.0, 2.0, 1.0, 10.0),
-        "January and February lapsed; March is left; 12 accrue in the year"
+        (3.0, 2.0, 1.0, 0.0),
+        "January and February lapsed; March is left; with no carry every later month end lapses \
+         its accrual too, so nothing is left at year end"
     );
     let ledger: Vec<(T, String, f64)> = db
         .leave_ledger(e, 2026)
@@ -537,6 +538,24 @@ fn year_balance_projection_and_ledger_count_lapses() {
             last.projected_year_end
         ),
         (12.0, 12.0, 0.0, 0.0)
+    );
+}
+
+/// The projection models the month cap and the year rule over the months still to come (#143):
+/// March's 3 days lapse down to the cap of 2 and so does every later month, then year end keeps
+/// what the year rule lets through.
+#[test]
+fn projection_applies_future_month_cap_and_year_rule() {
+    let (_t, db, e) = setup(&rules((true, 2.0), (true, 0.0)), "2026-03-15", "2025-01-01");
+    let b = db.leave_balance(e, 2026).unwrap();
+    assert_eq!(
+        (b.lapsed, b.available),
+        (2.0, 3.0),
+        "2 carried in; January and February lapsed 1 each"
+    );
+    assert_eq!(
+        b.projected_year_end, 2.0,
+        "2 carried in + 12 accrue - 2 lapsed; 1 more lapses at each of the 10 month ends from March"
     );
 }
 

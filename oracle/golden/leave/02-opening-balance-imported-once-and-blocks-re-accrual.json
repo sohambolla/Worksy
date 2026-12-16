@@ -135,12 +135,14 @@
           "balance": 4.25,
           "leaves_per_month": 1.25,
           "total_eligible_months": 12,
-          "projected_year_end": 19.25,
+          "projected_year_end": 15,
           "employee_name": "Migration Employee",
           "agency_name": "Migration Employee",
           "date_of_joining": "2026-01-01"
         }
-      }
+      },
+      "superseded_by": "#143",
+      "superseded_reason": "The 4.25 days held at 2026-12-02 lapse at year end (no carry-forward), so 19.25 becomes 15.0. It still adds 12 months of accruals though the opening balance skipped 11, a separate flaw left as it was"
     },
     {
       "call": "opening_balance_preview",
