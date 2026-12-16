@@ -677,3 +677,26 @@ fn start_afresh_on_a_new_leave_year_day_does_not_carry_the_old_balance() {
     assert_eq!(balance(&db, e, "2026-12-31"), 12.0);
     assert_eq!(balance(&db, e, "2027-01-20"), 1.0);
 }
+
+#[test]
+fn carry_over_after_start_afresh_does_not_double_count() {
+    let (_t, db, e) = setup(&rules((true, 0.0), (true, 0.0)), "2026-12-15", "2026-01-01");
+    let b = agency_b(&db);
+    db.transfer_employee(e, b, d("2026-05-16"), TransferMode::StartAfresh, "admin")
+        .unwrap();
+    // B gives Jun, Jul and Aug accruals before the next move.
+    let mut apr_mar = rules((true, 0.0), (true, 0.0));
+    (apr_mar.leave_year_start_month, apr_mar.leave_year_end_month) = (4, 3);
+    let c = db
+        .create_agency(&AgencyInput {
+            name: "AprMar C".into(),
+            agency_number: String::new(),
+        })
+        .unwrap()
+        .id;
+    db.create_leave_policy(c, &apr_mar).unwrap();
+    db.transfer_employee(e, c, d("2026-08-16"), TransferMode::CarryOver, "admin")
+        .unwrap();
+    assert_eq!(balance(&db, e, "2026-08-15"), 3.0);
+    assert_eq!(balance(&db, e, "2026-08-16"), 3.0);
+}

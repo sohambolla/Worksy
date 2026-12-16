@@ -328,13 +328,17 @@ impl Db {
         let c = cycle(date, policy)?;
         let history = self.agency_history(employee.id)?;
         // "Start afresh" (#142): the new agency's cycle starts on the transfer date.
-        if let Some(h) = history.iter().rev().find(|h| {
-            h.transfer_mode == TransferMode::StartAfresh
-                && h.effective_from > c.start
-                && h.effective_from <= date
-        }) {
-            return Ok(h.effective_from);
-        }
+        // A later carry-over transfer across leave years can still start the cycle after it.
+        let start = history
+            .iter()
+            .filter(|h| {
+                h.transfer_mode == TransferMode::StartAfresh
+                    && h.effective_from > c.start
+                    && h.effective_from <= date
+            })
+            .map(|h| h.effective_from)
+            .max()
+            .unwrap_or(c.start);
         for pair in history.windows(2).rev() {
             let [prev, next] = pair else { continue };
             let t_date = next.effective_from;
@@ -345,11 +349,11 @@ impl Db {
                     && (a.leave_year_start_month, a.leave_year_end_month)
                         != (b.leave_year_start_month, b.leave_year_end_month)
                 {
-                    return Ok(t_date);
+                    return Ok(t_date.max(start));
                 }
             }
         }
-        Ok(c.start)
+        Ok(start)
     }
 
     /// Start of the leave year containing `date` under the policy in force for `employee_id` on
