@@ -8,18 +8,18 @@
 //! none for the time before it (see `ensure_policy_accruals`).
 
 use std::collections::{HashMap, HashSet};
-use std::io::Cursor;
 
-use calamine::{Data, Reader, Xlsx};
+use calamine::{Data, Reader};
 use rust_xlsxwriter::{Color, Format};
 
 use crate::db::{Db, Error, Result};
-use crate::employee_import::{cell_text, header_key, xlsx_error};
+use crate::employee_import::{bounded_range, cell_text, header_key, open_xlsx, xlsx_error};
 use crate::leave::round_days;
 use crate::models::{Date, Employee, LeaveTransactionType as T, LedgerKind};
 
 /// Most balance rows one workbook or import may hold.
 pub const OPENING_MAX_ROWS: usize = 5000;
+const TOO_MANY_ROWS: &str = "The balance workbook can contain at most 5,000 employee rows.";
 const MAX_BALANCE: f64 = 10_000.0;
 
 const INSTRUCTIONS: [&str; 10] = [
@@ -226,15 +226,17 @@ impl Db {
     /// active employees, as of `as_of` (`YYYY-MM-DD`, not in the future). Writes nothing.
     pub fn preview_opening_balances(&self, xlsx: &[u8], as_of: &str) -> Result<OpeningPreview> {
         let as_of = as_of_date(as_of, self.today())?;
-        let Ok(mut wb) = Xlsx::new(Cursor::new(xlsx)) else {
-            return refused(
-                "Could not read this Excel file. Please upload a valid .xlsx workbook.",
-            );
-        };
+        let mut wb = open_xlsx(xlsx)?;
         let no_sheet = "The workbook needs a Balances sheet with a header row.";
-        let range = match wb.worksheet_range("Balances") {
-            Ok(r) => Some(r),
-            Err(_) => wb.worksheet_range_at(0).and_then(|r| r.ok()),
+        let names = wb.sheet_names();
+        let name = if names.iter().any(|n| n == "Balances") {
+            Some("Balances".to_string())
+        } else {
+            names.into_iter().next()
+        };
+        let range = match name {
+            Some(n) => bounded_range(&mut wb, &n, TOO_MANY_ROWS)?,
+            None => None,
         };
         let Some((range, (last_row, last_col))) = range.and_then(|r| {
             let end = r.end()?;
@@ -243,7 +245,7 @@ impl Db {
             return refused(no_sheet);
         };
         if last_row as usize > OPENING_MAX_ROWS {
-            return refused("The balance workbook can contain at most 5,000 employee rows.");
+            return refused(TOO_MANY_ROWS);
         }
         let cell = |row: u32, col: u32| range.get_value((row, col)).unwrap_or(&Data::Empty);
         // A later column with the same header wins, as in the old Map.

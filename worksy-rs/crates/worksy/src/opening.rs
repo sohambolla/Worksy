@@ -44,15 +44,13 @@ impl State {
             Err(e) => return self.toast = Some(Toast::error(e.to_string())),
         };
         let as_of = self.db().today().to_string();
-        let previewed = std::fs::read(&file)
-            .map_err(|e| format!("Cannot read {}: {e}", file.display()))
-            .and_then(|xlsx| {
-                let p = self
-                    .db()
-                    .preview_opening_balances(&xlsx, &as_of)
-                    .map_err(|e| e.to_string())?;
-                Ok((xlsx, p))
-            });
+        let previewed = crate::widgets::read_xlsx(&file).and_then(|xlsx| {
+            let p = self
+                .db()
+                .preview_opening_balances(&xlsx, &as_of)
+                .map_err(|e| e.to_string())?;
+            Ok((xlsx, p))
+        });
         match previewed {
             Ok((xlsx, preview)) => {
                 self.leave.opening_table = Default::default();

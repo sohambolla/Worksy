@@ -41,7 +41,7 @@ pub use employee::{
     CreatedEmployee, DETAIL_MAX_CHARS, EmployeeInput, FieldError, ListedEmployee, PHOTO_MAX_BYTES,
     check_photo, photo_bytes, photo_from_file,
 };
-pub use employee_import::{ImportReport, ImportRow, employee_import_template};
+pub use employee_import::{ImportReport, ImportRow, XLSX_MAX_BYTES, employee_import_template};
 pub use export::{
     COMP_OFF_COLUMNS, EMPLOYEE_COLUMNS, Export, FLAG_COLUMNS, LEAVE_COLUMNS, LEDGER_COLUMNS,
     PAY_COLUMNS,

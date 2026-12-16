@@ -576,3 +576,21 @@ fn april_march_leave_year_across_new_year() {
         0.0
     );
 }
+
+#[test]
+fn a_sparse_bomb_is_refused_fast_and_a_file_over_the_cap_is_refused_unread() {
+    let (_tmp, db) = fixture();
+    // CV1000000 (the review's probe), and 40M cells, under calamine's own 100M cap.
+    for row in [999_999, 399_999] {
+        let mut wb = rust_xlsxwriter::Workbook::new();
+        let ws = wb.add_worksheet();
+        ws.write_string(0, 0, "x").unwrap();
+        ws.write_string(row, 99, "x").unwrap();
+        let xlsx = wb.save_to_buffer().unwrap();
+        let t = std::time::Instant::now();
+        refusal(db.preview_opening_balances(&xlsx, "2026-12-02"));
+        assert!(t.elapsed().as_secs() < 1, "{:?}", t.elapsed());
+    }
+    let huge = vec![0u8; worksy_core::XLSX_MAX_BYTES + 1];
+    assert!(refusal(db.preview_opening_balances(&huge, "2026-12-02")).contains("too large"));
+}
