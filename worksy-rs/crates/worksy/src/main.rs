@@ -430,11 +430,46 @@ mod tests {
     }
 
     #[test]
+    fn login_backoff_shows_cooldown_error_until_elapsed() {
+        use std::time::{Duration, Instant};
+
+        let tmp = tempfile::tempdir().unwrap();
+        let mut s = fresh_state(tmp.path());
+        let now = Instant::now();
+        s.db().set_login_now(Some(now));
+        s.username = TextEdit::new("admin");
+        s.password = TextEdit::new("wrong");
+
+        for _ in 0..6 {
+            s.login();
+            assert_eq!(s.route, Route::Login);
+            assert_eq!(
+                s.form_error.as_deref(),
+                Some("Invalid username or password")
+            );
+        }
+
+        // Even with the correct password, the 7th attempt inside the 1s window is blocked.
+        s.password = TextEdit::new("admin");
+        s.login();
+        assert_eq!(s.route, Route::Login);
+        assert_eq!(
+            s.form_error.as_deref(),
+            Some("Too many failed login attempts. Try again in 1 second.")
+        );
+
+        s.db().set_login_now(Some(now + Duration::from_secs(1)));
+        s.login();
+        assert_eq!(s.route, Route::ForcedChange);
+        assert!(s.form_error.is_none());
+    }
+
+    #[test]
     fn forced_change_screen_snapshot() {
         let tmp = tempfile::tempdir().unwrap();
         let mut s = forced_state(tmp.path());
-        s.new_password = TextEdit::new("s3cret");
-        s.repeat_password = TextEdit::new("other");
+        s.new_password = TextEdit::new("s3cret12");
+        s.repeat_password = TextEdit::new("other123");
         s.finish_forced_change();
         assert_eq!(s.route, Route::ForcedChange);
         assert_eq!(
@@ -450,8 +485,17 @@ mod tests {
     fn forced_change_then_shell_then_logout() {
         let tmp = tempfile::tempdir().unwrap();
         let mut s = forced_state(tmp.path());
-        s.new_password = TextEdit::new("s3cret");
-        s.repeat_password = TextEdit::new("s3cret");
+        s.new_password = TextEdit::new("1234");
+        s.repeat_password = TextEdit::new("1234");
+        s.finish_forced_change();
+        assert_eq!(s.route, Route::ForcedChange);
+        assert_eq!(
+            s.form_error.as_deref(),
+            Some("New password must be at least 8 characters")
+        );
+
+        s.new_password = TextEdit::new("s3cret12");
+        s.repeat_password = TextEdit::new("s3cret12");
         s.finish_forced_change();
         assert_eq!(s.route, Route::Shell(Section::Dashboard));
         assert!(!s.session.as_ref().unwrap().must_change_password);
@@ -475,7 +519,7 @@ mod tests {
         assert!(s.session.is_none());
 
         s.username = TextEdit::new("admin");
-        s.password = TextEdit::new("s3cret");
+        s.password = TextEdit::new("s3cret12");
         s.login();
         assert_eq!(s.route, Route::Shell(Section::Dashboard));
         s.toast = None;
@@ -955,6 +999,101 @@ mod tests {
                     .unwrap()
                     .starts_with("data:image/png")
             );
+        });
+    }
+
+    #[test]
+    fn employee_transfer_by_keyboard_and_edit_form() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut rt = runtime(employees_state(tmp.path()));
+
+        // Press `t` to open the Transfer modal on the selected employee.
+        let (emp_id, from_agency, other_agency) = read(&mut rt, |s| {
+            let e = &s.employees.list[0].employee;
+            let other = s
+                .employees
+                .agencies
+                .iter()
+                .find(|a| a.id != e.agency_id)
+                .unwrap()
+                .id;
+            (e.id, e.agency_id, other)
+        });
+        press(&mut rt, "t");
+        assert!(read(&mut rt, |s| s.employees.transfer.is_some()));
+        assert!(rt.find("employee-transfer-dialog").is_some());
+        rt.update(|s, _| {
+            s.employees.transfer_agency = Some(other_agency);
+            s.employees.transfer_date = TextEdit::new("2026-11-16");
+        });
+        press(&mut rt, "Enter");
+        rt.update(|s, _| {
+            assert_eq!(s.form_error, None);
+            assert!(s.employees.transfer.is_none());
+            let h = s.db().agency_history(emp_id).unwrap();
+            assert_eq!(h.len(), 2);
+            assert_eq!(h[0].agency_id, from_agency);
+            assert_eq!(h[1].agency_id, other_agency);
+            assert_eq!(h[1].effective_from.to_string(), "2026-11-16");
+            // Monthly report splits 15 days / 15 days in November 2026.
+            let a_rep = s
+                .db()
+                .monthly_report(2026, 11, &worksy_core::Scope::Agencies(vec![from_agency]))
+                .unwrap();
+            let b_rep = s
+                .db()
+                .monthly_report(2026, 11, &worksy_core::Scope::Agencies(vec![other_agency]))
+                .unwrap();
+            assert_eq!(
+                a_rep
+                    .rows
+                    .iter()
+                    .find(|r| r.employee_id == emp_id)
+                    .unwrap()
+                    .total_days,
+                15.0
+            );
+            assert_eq!(
+                b_rep
+                    .rows
+                    .iter()
+                    .find(|r| r.employee_id == emp_id)
+                    .unwrap()
+                    .total_days,
+                15.0
+            );
+        });
+
+        // Changing agency inside Edit employee reveals transfer date + carry-over note and saves atomically.
+        press(&mut rt, "j");
+        press(&mut rt, "e");
+        let (second_id, second_from, second_to) = read(&mut rt, |s| {
+            let id = s.employees.form.flatten().unwrap();
+            let orig = s.employees.original_agency.unwrap();
+            let to = s
+                .employees
+                .agencies
+                .iter()
+                .find(|a| a.id != orig)
+                .unwrap()
+                .id;
+            (id, orig, to)
+        });
+        assert!(rt.find("employee-transfer-date").is_none());
+        rt.update(|s, _| {
+            s.employees.form_agency = Some(second_to);
+            s.employees.transfer_date = TextEdit::new("2026-11-16");
+        });
+        rt.frame(0.1);
+        assert!(rt.find("employee-transfer-date").is_some());
+        assert!(rt.find("transfer-mode-note").is_some());
+        press(&mut rt, "Enter");
+        rt.update(|s, _| {
+            assert_eq!(s.form_error, None);
+            assert!(s.employees.form.is_none());
+            let h = s.db().agency_history(second_id).unwrap();
+            assert_eq!(h.len(), 2);
+            assert_eq!((h[0].agency_id, h[1].agency_id), (second_from, second_to));
         });
     }
 
@@ -3039,6 +3178,141 @@ mod tests {
                 .count()
         });
         assert_eq!(marked, 3, "agency 3's two, and employee 5");
+    }
+
+    /// #136: when employees come from different source dates, the preview lists each employee's
+    /// source date, uses a neutral heading/note, and toasts accurately.
+    #[test]
+    fn copy_day_mixed_source_dates_show_in_preview_and_toast() {
+        let tmp = tempfile::tempdir().unwrap();
+        let s = copy_state(tmp.path());
+        let db = s.db();
+        db.mark_attendance(
+            "2026-11-26".parse().unwrap(),
+            &[worksy_core::Mark {
+                employee_id: 22,
+                status: AttendanceStatus::OnSite,
+                attendance_type: None,
+                remarks: Some("early".into()),
+            }],
+            "admin",
+        )
+        .unwrap();
+        db.mark_attendance(
+            "2026-11-27".parse().unwrap(),
+            &[worksy_core::Mark {
+                employee_id: 22,
+                status: AttendanceStatus::WeeklyOff,
+                attendance_type: None,
+                remarks: None,
+            }],
+            "admin",
+        )
+        .unwrap();
+
+        let mut rt = runtime(s);
+        rt.update(|s, _| s.filter_attendance(Some(3)));
+        press(&mut rt, "Y");
+
+        let title = rt
+            .elements()
+            .iter()
+            .find(|e| e.path.ends_with("/copy-day-dialog/header/modal-title"))
+            .and_then(|e| e.text.clone());
+        assert_eq!(
+            title.as_deref(),
+            Some("Copy previous working day to Mon 30 Nov")
+        );
+        let note = rt
+            .elements()
+            .iter()
+            .find(|e| e.path.ends_with("/modal-note"))
+            .and_then(|e| e.text.clone())
+            .unwrap_or_default();
+        assert!(
+            note.contains("across multiple source dates (see Source)"),
+            "{note}"
+        );
+
+        let cell_text = |rt: &mut Runtime<State>, emp_id: i64| -> Vec<String> {
+            let prefix = format!("/rows/copy-{emp_id}/source/");
+            rt.elements()
+                .iter()
+                .filter(|e| e.path.contains(&prefix))
+                .filter_map(|e| e.text.clone())
+                .collect()
+        };
+        assert_eq!(cell_text(&mut rt, 22), vec!["Thu 26 Nov"]);
+        assert_eq!(cell_text(&mut rt, 23), vec!["Fri 27 Nov"]);
+
+        // Copy both: toast says previous working days.
+        press(&mut rt, "y");
+        assert_eq!(
+            toast_text(&mut rt).as_deref(),
+            Some("Copied 2 marks from previous working days")
+        );
+        rt.update(|s, _| {
+            assert_eq!(status_of(s, 22), Some(AttendanceStatus::OnSite));
+            assert_eq!(status_of(s, 23), Some(AttendanceStatus::Present));
+        });
+
+        // Clear Mon 30 for agency 3, copy only employee 22 -> toast names Thu 26 Nov.
+        rt.update(|s, _| {
+            s.db()
+                .conn()
+                .execute(
+                    "DELETE FROM attendance_records WHERE date = '2026-11-30' AND employee_id IN (22, 23)",
+                    [],
+                )
+                .unwrap();
+            s.show_day("2026-11-30".parse().unwrap());
+        });
+        press(&mut rt, "Y");
+        press(&mut rt, "j");
+        press(&mut rt, "x");
+        press(&mut rt, "y");
+        assert_eq!(
+            toast_text(&mut rt).as_deref(),
+            Some("Copied 1 mark from Thu 26 Nov")
+        );
+
+        // Give employee 23 WeeklyOff on Fri 27 too -> all filtered rows share Thu 26 Nov.
+        rt.update(|s, _| {
+            let db = s.db();
+            db.mark_attendance(
+                "2026-11-27".parse().unwrap(),
+                &[worksy_core::Mark {
+                    employee_id: 23,
+                    status: AttendanceStatus::WeeklyOff,
+                    attendance_type: None,
+                    remarks: None,
+                }],
+                "admin",
+            )
+            .unwrap();
+            db.conn()
+                .execute(
+                    "DELETE FROM attendance_records WHERE date = '2026-11-30' AND employee_id IN (22, 23)",
+                    [],
+                )
+                .unwrap();
+            s.show_day("2026-11-30".parse().unwrap());
+        });
+        press(&mut rt, "Y");
+        let shared_title = rt
+            .elements()
+            .iter()
+            .find(|e| e.path.ends_with("/copy-day-dialog/header/modal-title"))
+            .and_then(|e| e.text.clone());
+        assert_eq!(
+            shared_title.as_deref(),
+            Some("Copy Thu 26 Nov to Mon 30 Nov")
+        );
+        press(&mut rt, "y");
+        assert_eq!(
+            toast_text(&mut rt).as_deref(),
+            Some("Copied 2 marks from Thu 26 Nov")
+        );
     }
 
     /// The record of `employee_id` on the shown day: (status, loss of pay).
@@ -7194,13 +7468,13 @@ mod tests {
         press(&mut rt, "Enter");
         typ(&mut rt, "admin");
         rt.update(|s, _| {
-            s.new_password = TextEdit::new("s3cret");
-            s.repeat_password = TextEdit::new("s3cret");
+            s.new_password = TextEdit::new("s3cret12");
+            s.repeat_password = TextEdit::new("s3cret12");
         });
         press(&mut rt, "Ctrl+Enter");
         assert!(!read(&mut rt, |s| s.form_open()), "saved and closed");
         assert_eq!(toast_text(&mut rt).as_deref(), Some("Password changed"));
-        read(&mut rt, |s| s.db().login("admin", "s3cret").unwrap());
+        read(&mut rt, |s| s.db().login("admin", "s3cret12").unwrap());
         let shown = read(&mut rt, |s| s.profile.account.as_ref().unwrap().updated_at);
         let stored = read(&mut rt, |s| {
             s.db().all::<worksy_core::models::User>().unwrap()[0].updated_at
@@ -7491,7 +7765,7 @@ mod tests {
     #[test]
     fn every_screen_uses_embedded_font_and_never_clips_ui_text() {
         type Open = fn(&std::path::Path) -> State;
-        let screens: [(&str, Open); 34] = [
+        let screens: [(&str, Open); 35] = [
             ("first_run", |d| State::new(d.to_path_buf(), None)),
             ("refused", |d| {
                 State::refused(d.to_path_buf(), "Database corrupt".into())
@@ -7550,6 +7824,13 @@ mod tests {
                 let first = s.employees.list[0].clone();
                 s.ask_delete_employee(&first);
                 s.employees.exit_date = TextEdit::new("2026-12-01");
+                s
+            }),
+            ("employee_transfer", |d| {
+                let mut s = employees_state(d);
+                let first = s.employees.list[0].clone();
+                s.open_transfer_form(&first);
+                s.employees.transfer_date = TextEdit::new("2026-11-16");
                 s
             }),
             ("agencies", agencies_state),

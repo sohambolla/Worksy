@@ -1,9 +1,9 @@
 //! Rows of the 9 baseline tables, `holidays` (migration 2), `attendance_type` (migration 3),
 //! `loss_of_pay` (migration 4), `ledger_kind` (migration 5), the month carry-forward rules
 //! (migration 6), the employee details (migration 7), the last sign-in (migration 8), the
-//! exit date (migration 9) and the policy accrual flag (migration 10), typed so that reading a
-//! row and writing it back stores exactly what
-//! TypeORM stored (see `oracle/README.md`, TypeORM sqlite storage formats).
+//! exit date (migration 9), employee agency history (migration 10) and the policy accrual flag
+//! (migration 11), typed so that reading a row and writing it back stores exactly what TypeORM
+//! stored (see `oracle/README.md`, TypeORM sqlite storage formats).
 
 use chrono::{NaiveDate, NaiveDateTime};
 use rusqlite::types::{FromSql, FromSqlError, FromSqlResult, ToSql, ToSqlOutput, ValueRef};
@@ -270,6 +270,10 @@ text_enum!(
     /// Only `Standard` holidays are non-working; `Optional` ones stay working days.
     HolidayKind { Standard = "STANDARD", Optional = "OPTIONAL" }
 );
+text_enum!(
+    /// How leave balances are handled when an employee transfers to another agency (#141).
+    TransferMode { CarryOver = "CARRY_OVER", StartAfresh = "START_AFRESH" }
+);
 
 /// A table row type. `COLUMNS` lists every column of the table, in schema order.
 pub trait Table: Sized {
@@ -371,6 +375,19 @@ table!(Employee = "employees" {
     // Last working day when deactivated (migration 9), cleared on reactivation.
     exit_date: Option<Date>,
 });
+
+table!(
+    /// Effective agency assignment range (migration 10, #141).
+    EmployeeAgencyHistory = "employee_agency_history" {
+        id: i64,
+        employee_id: i64,
+        agency_id: i64,
+        effective_from: Date,
+        effective_to: Option<Date>,
+        transfer_mode: TransferMode,
+        created_at: DateTime,
+    }
+);
 
 table!(AttendanceRecord = "attendance_records" {
     id: i64,

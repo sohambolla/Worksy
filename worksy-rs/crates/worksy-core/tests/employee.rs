@@ -537,3 +537,91 @@ fn the_payroll_details_are_saved_trimmed_and_cleared_when_blank() {
     let stored = stored.iter().find(|x| x.id == e.id).unwrap();
     assert_eq!(stored.designation.as_deref(), Some("SDE1"));
 }
+
+#[test]
+fn transfer_employee_records_history_and_validates() {
+    let tmp = tempfile::tempdir().unwrap();
+    let db = fixture_db(tmp.path());
+    let agencies = db.agencies("").unwrap();
+    let (a, b) = (agencies[0].id, agencies[1].id);
+    let e = db
+        .create_employee(&input("Transfer Person", "transfer@example.com", a))
+        .unwrap()
+        .employee;
+    assert_eq!(db.agency_history(e.id).unwrap().len(), 1);
+
+    let nov_16: Date = "2026-11-16".parse().unwrap();
+    let nov_15: Date = "2026-11-15".parse().unwrap();
+    let nov_02: Date = "2026-11-02".parse().unwrap();
+
+    // Validation refusals leave history untouched.
+    assert_eq!(
+        refusal(db.transfer_employee(e.id, a, nov_16, "admin")),
+        "Employee is already in this agency"
+    );
+    assert_eq!(
+        refusal(db.transfer_employee(e.id, b, "2026-11-01".parse().unwrap(), "admin")),
+        "Transfer date cannot be before date of joining (2026-11-02)"
+    );
+    assert_eq!(
+        refusal(db.transfer_employee(e.id, b, nov_02, "admin")),
+        "Transfer date must be after the current agency start date (2026-11-02)"
+    );
+    assert_eq!(
+        refusal(db.transfer_employee(e.id, 1, nov_16, "admin")),
+        "Agency not found"
+    );
+
+    let transferred = db.transfer_employee(e.id, b, nov_16, "admin").unwrap();
+    assert_eq!(transferred.agency_id, b);
+    let history = db.agency_history(e.id).unwrap();
+    assert_eq!(history.len(), 2);
+    assert_eq!(
+        (
+            history[0].agency_id,
+            history[0].effective_from,
+            history[0].effective_to
+        ),
+        (a, nov_02, Some(nov_15))
+    );
+    assert_eq!(
+        (
+            history[1].agency_id,
+            history[1].effective_from,
+            history[1].effective_to
+        ),
+        (b, nov_16, None)
+    );
+
+    // Once transferred, update_employee cannot silently change agency_id or move joining past transfer.
+    let mut direct_change = input("Transfer Person", "transfer@example.com", a);
+    assert_eq!(
+        refusal(db.update_employee(e.id, &direct_change)),
+        "Use the transfer flow to change an employee's agency"
+    );
+    direct_change.agency_id = Some(b);
+    direct_change.date_of_joining = "2026-11-17".into();
+    assert_eq!(
+        refusal(db.update_employee(e.id, &direct_change)),
+        "Date of joining cannot be after the first transfer date (2026-11-16)"
+    );
+
+    // Atomic update + transfer back to A on Nov 25.
+    let mut edit = input("Transfer Person Renamed", "transfer@example.com", b);
+    edit.department = "Ops".into();
+    let updated = db
+        .update_and_transfer_employee(e.id, &edit, a, "2026-11-25".parse().unwrap(), "admin")
+        .unwrap();
+    assert_eq!(updated.full_name, "Transfer Person Renamed");
+    assert_eq!(updated.department.as_deref(), Some("Ops"));
+    assert_eq!(updated.agency_id, a);
+    assert_eq!(db.agency_history(e.id).unwrap().len(), 3);
+
+    // Inactive employees cannot be transferred.
+    db.delete_employee(e.id, "2026-11-30".parse().unwrap())
+        .unwrap();
+    assert_eq!(
+        refusal(db.transfer_employee(e.id, b, "2026-12-01".parse().unwrap(), "admin")),
+        "Cannot transfer an inactive employee"
+    );
+}

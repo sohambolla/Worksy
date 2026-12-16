@@ -352,3 +352,238 @@ fn a_weekly_off_a_holiday_or_a_future_day_is_refused() {
         Some(d("2026-11-26"))
     );
 }
+
+#[test]
+fn each_employee_copies_from_their_own_previous_working_day() {
+    let (_t, db) = fixture();
+    // Employee 3 stays Present on Fri 27.
+    // Employee 4 has a Weekly off on Fri 27 and On site on Thu 26.
+    // Employee 6 has a Weekly off on Fri 27, a Holiday mark on Thu 26, and Present on Wed 25.
+    db.mark_attendance(
+        d("2026-11-25"),
+        &[Mark {
+            employee_id: 6,
+            status: S::Present,
+            attendance_type: None,
+            remarks: Some("site-c".into()),
+        }],
+        "admin",
+    )
+    .unwrap();
+    db.mark_attendance(
+        d("2026-11-26"),
+        &[
+            Mark {
+                employee_id: 4,
+                status: S::OnSite,
+                attendance_type: None,
+                remarks: Some("site-b".into()),
+            },
+            Mark {
+                employee_id: 6,
+                status: S::Holiday,
+                attendance_type: None,
+                remarks: None,
+            },
+        ],
+        "admin",
+    )
+    .unwrap();
+    db.mark_attendance(
+        d("2026-11-27"),
+        &[
+            Mark {
+                employee_id: 4,
+                status: S::WeeklyOff,
+                attendance_type: None,
+                remarks: None,
+            },
+            Mark {
+                employee_id: 6,
+                status: S::WeeklyOff,
+                attendance_type: None,
+                remarks: None,
+            },
+        ],
+        "admin",
+    )
+    .unwrap();
+
+    let preview = db.copy_preview(d("2026-11-30"), None).unwrap();
+    assert_eq!(preview.source, d("2026-11-27"));
+    assert_eq!(preview.single_source(), None);
+
+    let row = |id| preview.rows.iter().find(|r| r.employee_id == id).unwrap();
+    assert_eq!(row(3).source, d("2026-11-27"));
+    assert_eq!(row(3).status, S::Present);
+    assert_eq!(row(3).skip, None);
+
+    assert_eq!(row(4).source, d("2026-11-26"));
+    assert_eq!(row(4).status, S::OnSite);
+    assert_eq!(row(4).remarks.as_deref(), Some("site-b"));
+    assert_eq!(row(4).skip, None);
+    assert!(row(4).ticked());
+
+    assert_eq!(row(6).source, d("2026-11-25"));
+    assert_eq!(row(6).status, S::Present);
+    assert_eq!(row(6).remarks.as_deref(), Some("site-c"));
+    assert_eq!(row(6).skip, None);
+    assert!(row(6).ticked());
+
+    // Copying only employee 4 reports only Thu 26 as the copied source date.
+    let single_report = db
+        .copy_previous_day(d("2026-11-30"), None, &[4], "admin")
+        .unwrap();
+    assert_eq!(single_report.sources, vec![d("2026-11-26")]);
+    assert_eq!(status_on(&db, 4, "2026-11-30"), Some(S::OnSite));
+
+    // Copying 3 and 6 reports both source dates in chronological order.
+    let multi_report = db
+        .copy_previous_day(d("2026-11-30"), None, &[3, 6], "admin")
+        .unwrap();
+    assert_eq!(multi_report.sources, vec![d("2026-11-25"), d("2026-11-27")]);
+    assert_eq!(status_on(&db, 3, "2026-11-30"), Some(S::Present));
+    assert_eq!(status_on(&db, 6, "2026-11-30"), Some(S::Present));
+}
+
+#[test]
+fn day_off_walk_stops_at_leave_or_unmarked_working_day() {
+    let (_t, db) = fixture();
+    // Employee 7: Present Wed 25, PaidLeave Thu 26, WeeklyOff Fri 27 -> stops at Thu 26 (Leave).
+    // Employee 8: Present Wed 25, unmarked Thu 26, WeeklyOff Fri 27 -> stops at Thu 26 (no row).
+    db.mark_attendance(
+        d("2026-11-25"),
+        &[
+            Mark {
+                employee_id: 7,
+                status: S::Present,
+                attendance_type: None,
+                remarks: None,
+            },
+            Mark {
+                employee_id: 8,
+                status: S::Present,
+                attendance_type: None,
+                remarks: None,
+            },
+        ],
+        "admin",
+    )
+    .unwrap();
+    db.mark_attendance(
+        d("2026-11-26"),
+        &[Mark {
+            employee_id: 7,
+            status: S::PaidLeave,
+            attendance_type: None,
+            remarks: None,
+        }],
+        "admin",
+    )
+    .unwrap();
+    db.conn()
+        .execute(
+            "DELETE FROM attendance_records WHERE employee_id = 8 AND date = '2026-11-26'",
+            [],
+        )
+        .unwrap();
+    db.mark_attendance(
+        d("2026-11-27"),
+        &[
+            Mark {
+                employee_id: 7,
+                status: S::WeeklyOff,
+                attendance_type: None,
+                remarks: None,
+            },
+            Mark {
+                employee_id: 8,
+                status: S::WeeklyOff,
+                attendance_type: None,
+                remarks: None,
+            },
+        ],
+        "admin",
+    )
+    .unwrap();
+
+    let preview = db.copy_preview(d("2026-11-30"), None).unwrap();
+    let seven = preview.rows.iter().find(|r| r.employee_id == 7).unwrap();
+    assert_eq!(seven.source, d("2026-11-26"));
+    assert_eq!(seven.skip, Some(CopySkip::Leave));
+    assert!(!seven.ticked());
+    assert!(preview.rows.iter().all(|r| r.employee_id != 8));
+
+    db.copy_previous_day(d("2026-11-30"), None, &[7, 8], "admin")
+        .unwrap();
+    assert_eq!(status_on(&db, 7, "2026-11-30"), None);
+    assert_eq!(status_on(&db, 8, "2026-11-30"), None);
+}
+
+#[test]
+fn day_off_walk_skips_calendar_holidays_and_respects_joining_date() {
+    let (_t, db) = fixture();
+    // Thu 26 is a standard holiday; Employee 4 had WeeklyOff on Fri 27 -> lands on Wed 25.
+    db.add_holiday(
+        d("2026-11-26"),
+        "Midweek holiday",
+        worksy_core::models::HolidayKind::Standard,
+    )
+    .unwrap();
+    db.mark_attendance(
+        d("2026-11-25"),
+        &[Mark {
+            employee_id: 4,
+            status: S::OnSite,
+            attendance_type: None,
+            remarks: None,
+        }],
+        "admin",
+    )
+    .unwrap();
+    db.mark_attendance(
+        d("2026-11-27"),
+        &[Mark {
+            employee_id: 4,
+            status: S::WeeklyOff,
+            attendance_type: None,
+            remarks: None,
+        }],
+        "admin",
+    )
+    .unwrap();
+
+    // Employee 10 joined on Fri 27 and took WeeklyOff on Fri 27; any earlier record is before
+    // joining so it cannot be copied.
+    db.conn()
+        .execute(
+            "UPDATE employees SET date_of_joining = '2026-11-27' WHERE id = 10",
+            [],
+        )
+        .unwrap();
+    db.mark_attendance(
+        d("2026-11-27"),
+        &[Mark {
+            employee_id: 10,
+            status: S::WeeklyOff,
+            attendance_type: None,
+            remarks: None,
+        }],
+        "admin",
+    )
+    .unwrap();
+
+    let preview = db.copy_preview(d("2026-11-30"), None).unwrap();
+    let four = preview.rows.iter().find(|r| r.employee_id == 4).unwrap();
+    assert_eq!(four.source, d("2026-11-25"));
+    assert_eq!(four.status, S::OnSite);
+    assert_eq!(four.skip, None);
+
+    if let Some(ten) = preview.rows.iter().find(|r| r.employee_id == 10) {
+        assert_eq!(ten.skip, Some(CopySkip::JoinedLater));
+    }
+    db.copy_previous_day(d("2026-11-30"), None, &[4, 10], "admin")
+        .unwrap();
+    assert_eq!(status_on(&db, 4, "2026-11-30"), Some(S::OnSite));
+    assert_eq!(status_on(&db, 10, "2026-11-30"), None);
+}

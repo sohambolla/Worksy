@@ -72,6 +72,8 @@ pub enum Cmd {
     NextFilter,
     /// Reactivate the selected inactive employee.
     Reactivate,
+    /// Transfer the selected active employee to another agency.
+    Transfer,
     SetFlag(FlagStatus),
     ImportEmployees,
     /// Pick an opening-balance workbook (#19).
@@ -344,6 +346,12 @@ const EMPLOYEES: &[Binding] = &[
         "Reactivate the selected employee",
         Screen,
         Reactivate,
+    ),
+    bind(
+        &["t"],
+        "Transfer the selected employee to another agency",
+        Screen,
+        Transfer,
     ),
     bind(
         &["I"],

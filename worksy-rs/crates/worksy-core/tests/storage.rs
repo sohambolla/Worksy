@@ -103,6 +103,13 @@ fn migrate_copies_rows_and_leaves_source_bytes_unchanged() {
                 e.id
             );
         }
+        // Migration 0010 backfills employee_agency_history from date_of_joining.
+        let history = db.agency_history(e.id).unwrap();
+        assert_eq!(history.len(), 1, "history for employee {}", e.id);
+        assert_eq!(history[0].agency_id, e.agency_id);
+        assert_eq!(history[0].effective_from, e.date_of_joining);
+        assert_eq!(history[0].effective_to, None);
+        assert_eq!(history[0].transfer_mode, TransferMode::CarryOver);
     }
 }
 
@@ -165,6 +172,7 @@ fn every_column_of_every_table_round_trips() {
     round_trip::<LeaveTransaction>(&from, &to);
     round_trip::<AttendanceFlag>(&from, &to);
     round_trip::<AttendanceReportApproval>(&from, &to);
+    round_trip::<EmployeeAgencyHistory>(&from, &to);
     let names = [
         User::NAME,
         Agency::NAME,
@@ -405,7 +413,7 @@ fn db_backup_succeeds_while_db_holds_instance_lock() {
 }
 
 #[test]
-fn migration_10_backfills_policy_accrual_only_for_system_and_monthly_accruals() {
+fn migration_11_backfills_policy_accrual_only_for_system_and_monthly_accruals() {
     let s = setup();
     let src = Connection::open(&s.source).unwrap();
     src.execute(
@@ -439,4 +447,157 @@ fn migration_10_backfills_policy_accrual_only_for_system_and_monthly_accruals() 
         .find(|r| r.remarks.as_deref() == Some("Bonus"))
         .expect("manual bonus row");
     assert!(!dec_manual.policy_accrual);
+}
+
+#[test]
+fn start_and_manual_backup_preserve_migrated_source_backups() {
+    let s = setup();
+    let src_backups = s.source.parent().unwrap().join("backups");
+    fs::create_dir(&src_backups).unwrap();
+    let migrated_names: Vec<String> = (1..=12)
+        .map(|day| format!("worksy-2026-11-{day:02}T10-00-00-000Z.sqlite"))
+        .collect();
+    for name in &migrated_names {
+        fs::write(src_backups.join(name), b"migrated").unwrap();
+    }
+
+    let report = worksy_core::migrate(s.source.parent().unwrap(), &s.data, false).unwrap();
+    assert_eq!(report.backups_copied, 12);
+
+    for _ in 0..12 {
+        drop(worksy_core::start(&s.data).unwrap().expect("database"));
+    }
+    for _ in 0..12 {
+        worksy_core::backup(&s.data).unwrap();
+    }
+
+    let dest_backups = s.data.join("backups");
+    for name in &migrated_names {
+        assert!(
+            dest_backups.join(name).is_file(),
+            "migrated backup {name} should survive start and manual backup rotation"
+        );
+    }
+}
+
+#[test]
+fn start_and_manual_backup_preserve_migrate_force_prereplace_backup() {
+    let s = setup();
+    worksy_core::migrate(&s.source, &s.data, false).unwrap();
+    let report = worksy_core::migrate(&s.source, &s.data, true).unwrap();
+    let prereplace = report.replaced_backup.expect("pre-replace backup created");
+    assert!(prereplace.is_file());
+
+    for _ in 0..12 {
+        drop(worksy_core::start(&s.data).unwrap().expect("database"));
+    }
+    for _ in 0..12 {
+        worksy_core::backup(&s.data).unwrap();
+    }
+
+    assert!(
+        prereplace.is_file(),
+        "pre-replace backup {} must never be deleted by rotation",
+        prereplace.display()
+    );
+    assert_eq!(counts_of(&prereplace), report.row_counts);
+}
+
+#[test]
+fn launching_many_times_in_one_day_preserves_prior_days_daily_backups() {
+    let s = setup();
+    worksy_core::migrate(&s.source, &s.data, false).unwrap();
+    let backups_dir = s.data.join("backups");
+    fs::create_dir_all(&backups_dir).unwrap();
+
+    // Seed prior days' automatic backups, including two on the same earlier day.
+    let stale_intraday = "auto-2026-11-01T09-00-00-000Z.sqlite";
+    let prior_daily = [
+        "auto-2026-11-01T17-00-00-000Z.sqlite",
+        "auto-2026-11-02T10-00-00-000Z.sqlite",
+        "auto-2026-11-03T10-00-00-000Z.sqlite",
+        "auto-2026-11-04T10-00-00-000Z.sqlite",
+        "auto-2026-11-05T10-00-00-000Z.sqlite",
+    ];
+    fs::write(backups_dir.join(stale_intraday), b"stale").unwrap();
+    for name in &prior_daily {
+        fs::write(backups_dir.join(name), b"daily").unwrap();
+    }
+
+    // Also create a manual backup to verify auto rotation never deletes manual backups.
+    let manual = worksy_core::backup(&s.data).unwrap();
+
+    // Launch 12 times in one day.
+    for _ in 0..12 {
+        drop(worksy_core::start(&s.data).unwrap().expect("database"));
+    }
+
+    for name in &prior_daily {
+        assert!(
+            backups_dir.join(name).is_file(),
+            "prior daily backup {name} should be preserved"
+        );
+    }
+    assert!(
+        !backups_dir.join(stale_intraday).exists(),
+        "older intra-day backup {stale_intraday} should be pruned once newer backups fill the count window"
+    );
+    assert!(manual.is_file(), "manual backup should remain intact");
+
+    let auto_count = fs::read_dir(&backups_dir)
+        .unwrap()
+        .filter_map(|e| e.ok()?.file_name().into_string().ok())
+        .filter(|n| n.starts_with("auto-") && n.ends_with(".sqlite"))
+        .count();
+    assert_eq!(auto_count, 5 + 10, "5 prior daily + 10 newest from today");
+}
+
+#[test]
+fn auto_backup_daily_retention_caps_at_ten_days_and_last_backup_orders_by_time() {
+    let s = setup();
+    worksy_core::migrate(&s.source, &s.data, false).unwrap();
+    let backups_dir = s.data.join("backups");
+    fs::create_dir_all(&backups_dir).unwrap();
+
+    // Seed 11 distinct prior days; launching today makes 12 distinct days total, so the
+    // oldest 2 days (Nov 01 and Nov 02) are pruned and Nov 03..Nov 11 + today remain.
+    for day in 1..=11 {
+        fs::write(
+            backups_dir.join(format!("auto-2026-11-{day:02}T10-00-00-000Z.sqlite")),
+            b"daily",
+        )
+        .unwrap();
+    }
+    drop(worksy_core::start(&s.data).unwrap().expect("database"));
+
+    for day in 1..=2 {
+        assert!(
+            !backups_dir
+                .join(format!("auto-2026-11-{day:02}T10-00-00-000Z.sqlite"))
+                .exists()
+        );
+    }
+    for day in 3..=11 {
+        assert!(
+            backups_dir
+                .join(format!("auto-2026-11-{day:02}T10-00-00-000Z.sqlite"))
+                .is_file()
+        );
+    }
+
+    // `last_backup` orders by parsed timestamp across prefixes, not by filename prefix.
+    fs::write(
+        backups_dir.join("worksy-2090-01-01T00-00-00-000Z.sqlite"),
+        b"older-than-auto",
+    )
+    .unwrap();
+    fs::write(
+        backups_dir.join("auto-2095-05-06T07-08-09-000Z.sqlite"),
+        b"newest",
+    )
+    .unwrap();
+    assert_eq!(
+        worksy_core::last_backup(&s.data).unwrap().to_string(),
+        "2095-05-06 07:08:09"
+    );
 }

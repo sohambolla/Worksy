@@ -19,7 +19,7 @@ use rusqlite::params;
 use crate::calendar::{DayKind, days_in_month, kind_of};
 use crate::db::{Db, Error, Result};
 use crate::leave::{DayCount, round_days};
-use crate::models::{Agency, AttendanceRecord, Date, Employee};
+use crate::models::{AttendanceRecord, Date, Employee, Table};
 
 /// Whose rows a report has. One employee is `Employees(vec![id])`.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -127,6 +127,13 @@ fn left_on(e: &Employee) -> Option<Date> {
     (!e.active).then(|| e.exit_date.unwrap_or_else(|| Date(e.updated_at.0.date())))
 }
 
+struct AgencySpan {
+    agency_id: i64,
+    agency_name: String,
+    effective_from: Date,
+    effective_to: Option<Date>,
+}
+
 impl Db {
     /// The monthly report for `month` (1–12) of `year`: every employee in `scope` who was
     /// employed some day of it, by name.
@@ -148,20 +155,50 @@ impl Db {
             .map(|d| kind_of(day(d), holidays.remove(&day(d))))
             .collect();
 
-        let agencies: HashMap<i64, String> = self
-            .all::<Agency>()?
-            .into_iter()
-            .map(|a| (a.id, a.name))
-            .collect();
-        let mut employees: Vec<Employee> = self
-            .select::<Employee>(
-                "date_of_joining <= ?1 AND (active = 1 OR coalesce(exit_date, date(updated_at)) >= ?2)",
-                params![last, first],
-            )?
-            .into_iter()
-            .filter(|e| scope.holds(e))
-            .collect();
-        employees.sort_by(|a, b| a.full_name.cmp(&b.full_name).then(a.id.cmp(&b.id)));
+        let emp_cols: String = Employee::COLUMNS
+            .iter()
+            .map(|c| format!("e.\"{c}\""))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let emp_sql = format!(
+            "SELECT {emp_cols}, coalesce(a.name, '') AS fallback_agency_name \
+             FROM employees e LEFT JOIN agencies a ON a.id = e.agency_id \
+             WHERE e.date_of_joining <= ?1 \
+             AND (e.active = 1 OR coalesce(e.exit_date, date(e.updated_at)) >= ?2) \
+             ORDER BY e.id"
+        );
+        let mut emp_stmt = self.conn().prepare_cached(&emp_sql)?;
+        let mut employees: Vec<(Employee, String)> = emp_stmt
+            .query_map(params![last, first], |r| {
+                let e = Employee::from_row(r)?;
+                let name: String = r.get("fallback_agency_name")?;
+                Ok((e, name))
+            })?
+            .collect::<rusqlite::Result<_>>()?;
+        if let Scope::Employees(ids) = scope {
+            employees.retain(|(e, _)| ids.contains(&e.id));
+        }
+        employees.sort_by(|(a, _), (b, _)| a.full_name.cmp(&b.full_name).then(a.id.cmp(&b.id)));
+
+        let mut history: HashMap<i64, Vec<AgencySpan>> = HashMap::new();
+        {
+            let mut h_stmt = self.conn().prepare_cached(
+                "SELECT h.employee_id, h.agency_id, coalesce(a.name, ''), h.effective_from, h.effective_to \
+                 FROM employee_agency_history h LEFT JOIN agencies a ON a.id = h.agency_id \
+                 WHERE h.effective_from <= ?1 AND (h.effective_to IS NULL OR h.effective_to >= ?2) \
+                 ORDER BY h.effective_from, h.id",
+            )?;
+            let mut h_rows = h_stmt.query(params![last, first])?;
+            while let Some(r) = h_rows.next()? {
+                let emp_id: i64 = r.get(0)?;
+                history.entry(emp_id).or_default().push(AgencySpan {
+                    agency_id: r.get(1)?,
+                    agency_name: r.get(2)?,
+                    effective_from: r.get(3)?,
+                    effective_to: r.get(4)?,
+                });
+            }
+        }
 
         let mut records: HashMap<(i64, Date), AttendanceRecord> = self
             .select::<AttendanceRecord>("date >= ?1 AND date <= ?2", params![first, last])?
@@ -171,13 +208,35 @@ impl Db {
 
         let rows = employees
             .into_iter()
-            .map(|e| {
+            .filter_map(|(e, fallback_agency_name)| {
                 let left = left_on(&e);
+                let spans = history.remove(&e.id).unwrap_or_default();
+                let mut report_agency: Option<(i64, String)> = None;
                 let days: Vec<ReportDay> = (1..=n)
                     .map(|d| {
                         let date = day(d);
                         if date < e.date_of_joining || left.is_some_and(|l| date > l) {
                             return ReportDay::NotEmployed;
+                        }
+                        let (day_agency_id, day_agency_name) = spans
+                            .iter()
+                            .rfind(|s| {
+                                s.effective_from <= date
+                                    && s.effective_to.is_none_or(|to| date <= to)
+                            })
+                            .map_or((e.agency_id, fallback_agency_name.as_str()), |s| {
+                                (s.agency_id, s.agency_name.as_str())
+                            });
+                        if let Scope::Agencies(ids) = scope
+                            && !ids.contains(&day_agency_id)
+                        {
+                            return ReportDay::NotEmployed;
+                        }
+                        if report_agency
+                            .as_ref()
+                            .is_none_or(|(id, _)| *id != day_agency_id)
+                        {
+                            report_agency = Some((day_agency_id, day_agency_name.to_owned()));
                         }
                         match (records.remove(&(e.id, date)), &calendar[d as usize - 1]) {
                             (Some(r), _) => ReportDay::Record(r),
@@ -187,6 +246,7 @@ impl Db {
                         }
                     })
                     .collect();
+                let (agency_id, agency_name) = report_agency?;
                 let mut count = DayCount::default();
                 let mut total_days = 0.0;
                 for c in days.iter().filter_map(ReportDay::count) {
@@ -194,10 +254,10 @@ impl Db {
                     total_days += 1.0;
                 }
                 let r = round_days;
-                ReportRow {
+                Some(ReportRow {
                     employee_id: e.id,
-                    agency_name: agencies.get(&e.agency_id).cloned().unwrap_or_default(),
-                    agency_id: e.agency_id,
+                    agency_name,
+                    agency_id,
                     name: e.full_name,
                     days,
                     total_days,
@@ -210,7 +270,7 @@ impl Db {
                         holiday: r(count.holiday),
                         absent: r(count.absent),
                     },
-                }
+                })
             })
             .collect();
         Ok(MonthReport {

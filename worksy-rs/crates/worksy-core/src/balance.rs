@@ -8,7 +8,7 @@ use chrono::{Datelike, NaiveDate};
 use rusqlite::params;
 
 use crate::db::{Db, Error, Result};
-use crate::leave::round_days;
+use crate::leave::{month_start, round_days};
 use crate::models::{Date, Employee, LeaveTransaction, LeaveTransactionType as T, LedgerKind};
 
 fn refused<T>(msg: impl Into<String>) -> Result<T> {
@@ -54,14 +54,23 @@ impl Db {
             )
             .unwrap_or_default();
         let policy = self.active_policy(e.agency_id)?;
-        if let Some(p) = &policy {
-            if year == self.today().year() {
-                self.initialize_leaves(employee_id, year, "system")?;
+        let today = self.today();
+        if year == today.year() {
+            match self.initialize_leaves(employee_id, year, "system") {
+                Ok(_) => {}
+                Err(Error::Refused(_)) if policy.is_none() => {}
+                Err(err) => return Err(err),
             }
-            // Lapses and carry-forwards due by today, written lazily like accruals (#24).
-            self.materialize_policy(&e, p, self.today())?;
         }
-        let (start, end, cutoff, exclude_lapse_on) = self.leave_year_window(policy.as_ref(), year);
+        // Lapses and carry-forwards due by today, written lazily like accruals (#24).
+        self.materialize_policy(&e, today)?;
+        let (mut start, end, cutoff, exclude_lapse_on) =
+            self.leave_year_window(policy.as_ref(), year);
+        if let Some(p) = &policy
+            && let Ok(eff_start) = self.effective_cycle_start(&e, p, cutoff)
+        {
+            start = start.max(eff_start);
+        }
         let rows = self.leave_year_transactions(employee_id, start, cutoff, exclude_lapse_on)?;
         let total = |kinds: &[T]| {
             round_days(
@@ -83,13 +92,25 @@ impl Db {
                 let join = (e.date_of_joining.year(), e.date_of_joining.0.month());
                 let first = join.max((start.year(), start.0.month()));
                 let end_ym = (end.year(), end.0.month());
-                let to_months = |(y, m): (i32, u32)| y * 12 + m as i32;
-                let months = (to_months(end_ym) - to_months(first) + 1).max(0) as u32;
+                let mut months = 0u32;
+                let mut expected_accruals = 0.0;
+                let (mut y, mut m) = first;
+                while (y, m) <= end_ym {
+                    let on = month_start(y, m);
+                    if on >= start {
+                        months += 1;
+                        expected_accruals += self
+                            .effective_policy_on(&e, on.max(e.date_of_joining))?
+                            .map_or(0.0, |mp| mp.leaves_per_month);
+                    }
+                    m += 1;
+                    if m > 12 {
+                        (m, y) = (1, y + 1);
+                    }
+                }
                 // Lapses so far; later ones depend on leave not yet taken.
-                let projected = round_days(
-                    carry_forward + f64::from(months) * p.leaves_per_month - deducted + adjustments
-                        - lapsed,
-                );
+                let projected =
+                    round_days(carry_forward + expected_accruals - deducted + adjustments - lapsed);
                 (p.leaves_per_month, Some(months), projected)
             }
         };
@@ -143,7 +164,13 @@ impl Db {
     pub fn leave_ledger(&self, employee_id: i64, year: i32) -> Result<Vec<LeaveTransaction>> {
         let e = self.employee(employee_id)?;
         let policy = self.active_policy(e.agency_id)?;
-        let (start, _, cutoff, exclude_lapse_on) = self.leave_year_window(policy.as_ref(), year);
+        let (mut start, _, cutoff, exclude_lapse_on) =
+            self.leave_year_window(policy.as_ref(), year);
+        if let Some(p) = &policy
+            && let Ok(eff_start) = self.effective_cycle_start(&e, p, cutoff)
+        {
+            start = start.max(eff_start);
+        }
         let mut rows =
             self.leave_year_transactions(employee_id, start, cutoff, exclude_lapse_on)?;
         rows.sort_by_key(|t| (t.date, t.id));
@@ -257,22 +284,24 @@ impl Db {
     }
 
     /// Re-reconciles `e`'s paid leave and HDPL on `date` and after.
-    fn reconcile_from(&self, e: &Employee, date: Date, by: &str) -> Result<()> {
+    pub(crate) fn reconcile_from(&self, e: &Employee, date: Date, by: &str) -> Result<()> {
         let before = Date(date.0.pred_opt().expect("after year 1"));
         self.reconcile_later(e, before, by)
     }
 
-    /// Writes the policy's monthly accrual for each month of `year` up to this month that has
-    /// none, from the joining month on and after any opening balance (the old
+    /// Writes the monthly accrual for each month of `year` up to this month that has none,
+    /// using the policy of the agency in force on the 1st of that month (or joining date for the
+    /// joining month), from the joining month on and after any opening balance (the old
     /// `initializeLeaves`). Returns how many were written. Paid leave after them is
     /// re-reconciled in the same transaction.
     pub fn initialize_leaves(&self, employee_id: i64, year: i32, by: &str) -> Result<usize> {
         let e = self.employee(employee_id)?;
-        let Some(policy) = self.active_policy(e.agency_id)? else {
-            return refused("No active leave policy for this agency");
-        };
+        let current_policy = self.active_policy(e.agency_id)?;
         let today = self.today();
-        if year > today.year() || policy.leaves_per_month <= 0.0 {
+        if year > today.year() {
+            if current_policy.is_none() {
+                return refused("No active leave policy for this agency");
+            }
             return Ok(0);
         }
         let last = if year < today.year() {
@@ -291,8 +320,16 @@ impl Db {
         let join = (e.date_of_joining.year(), e.date_of_joining.0.month());
         let tx = self.conn().unchecked_transaction()?;
         let (mut first, mut written) = (None, 0);
+        let mut saw_policy = current_policy.is_some();
         for month in 1..=last {
             let on = Date(NaiveDate::from_ymd_opt(year, month, 1).expect("month 1-12"));
+            let Some(policy) = self.effective_policy_on(&e, on.max(e.date_of_joining))? else {
+                continue;
+            };
+            saw_policy = true;
+            if policy.leaves_per_month <= 0.0 {
+                continue;
+            }
             if (year, month) < join || opening.is_some_and(|o| on <= o) {
                 continue;
             }
@@ -315,6 +352,9 @@ impl Db {
                 first.get_or_insert(on);
                 written += 1;
             }
+        }
+        if !saw_policy {
+            return refused("No active leave policy for this agency");
         }
         if let Some(first) = first {
             self.reconcile_from(&e, first, by)?;

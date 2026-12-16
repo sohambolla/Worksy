@@ -21,7 +21,8 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0007_employee_details.sql"),
     include_str!("../migrations/0008_last_sign_in.sql"),
     include_str!("../migrations/0009_exit_date.sql"),
-    include_str!("../migrations/0010_policy_accrual.sql"),
+    include_str!("../migrations/0010_employee_agency_history.sql"),
+    include_str!("../migrations/0011_policy_accrual.sql"),
 ];
 
 /// Schema version this build writes.
@@ -45,6 +46,30 @@ pub const DB_FILE: &str = "worksy.sqlite";
 const LOCK_FILE: &str = "worksy.lock";
 const BACKUP_DIR: &str = "backups";
 const KEEP_BACKUPS: usize = 10;
+const AUTO_BACKUP_PREFIX: &str = "auto-";
+const MANUAL_BACKUP_PREFIX: &str = "manual-";
+const PRE_REPLACE_BACKUP_PREFIX: &str = "pre-replace-";
+const LEGACY_BACKUP_PREFIX: &str = "worksy-";
+
+#[derive(Clone, Copy)]
+enum BackupKind {
+    /// Automatic startup backup created by `start()`.
+    Auto,
+    /// Manual backup created by `worksy backup` or the Profile page.
+    Manual,
+    /// Pre-replace backup created before `migrate --force` overwrites an existing DB.
+    PreReplace,
+}
+
+impl BackupKind {
+    fn prefix(self) -> &'static str {
+        match self {
+            BackupKind::Auto => AUTO_BACKUP_PREFIX,
+            BackupKind::Manual => MANUAL_BACKUP_PREFIX,
+            BackupKind::PreReplace => PRE_REPLACE_BACKUP_PREFIX,
+        }
+    }
+}
 
 #[derive(Debug)]
 pub enum Error {
@@ -330,6 +355,10 @@ pub struct Db {
     today: std::cell::Cell<Option<crate::models::Date>>,
     /// Exclusive instance lock on `<data_dir>/worksy.lock`, held while open.
     lock: Option<InstanceLock>,
+    /// In-memory consecutive failed login tracking and backoff window.
+    pub(crate) login_throttle: std::cell::Cell<crate::auth::LoginThrottle>,
+    /// Clock override for deterministic login backoff tests.
+    pub(crate) login_now: std::cell::Cell<Option<std::time::Instant>>,
 }
 
 impl Db {
@@ -346,6 +375,8 @@ impl Db {
             conn,
             today: Default::default(),
             lock,
+            login_throttle: Default::default(),
+            login_now: Default::default(),
         })
     }
 
@@ -372,6 +403,8 @@ impl Db {
             conn,
             today: Default::default(),
             lock,
+            login_throttle: Default::default(),
+            login_now: Default::default(),
         })
     }
 
@@ -393,7 +426,7 @@ impl Db {
             }
             Some(InstanceLock::acquire(data_dir)?)
         };
-        backup_locked(data_dir)
+        backup_locked(data_dir, BackupKind::Manual)
     }
 
     /// Pins the date the rules treat as today (accruals run up to it). For tests that replay
@@ -543,7 +576,7 @@ pub fn migrate(from: &Path, data_dir: &Path, force: bool) -> Result<MigrateRepor
                 target.display()
             ));
         }
-        Some(backup_locked(data_dir)?)
+        Some(backup_locked(data_dir, BackupKind::PreReplace)?)
     } else {
         None
     };
@@ -595,7 +628,8 @@ pub fn migrate(from: &Path, data_dir: &Path, force: bool) -> Result<MigrateRepor
     })
 }
 
-/// Opens the data dir's database for the app: backs it up first (keeping the newest 10),
+/// Opens the data dir's database for the app: writes an automatic startup backup first
+/// (retaining the newest 10 plus one daily restore point per calendar day for 10 days),
 /// opens it and seeds the admin. `None` when there is no database yet.
 pub fn start(data_dir: &Path) -> Result<Option<Db>> {
     if !data_dir.is_dir() {
@@ -606,7 +640,7 @@ pub fn start(data_dir: &Path) -> Result<Option<Db>> {
     if !path.is_file() {
         return Ok(None);
     }
-    backup_locked(data_dir)?;
+    backup_locked(data_dir, BackupKind::Auto)?;
     let db = Db::open_with_lock(&path, Some(lock))?;
     db.seed_admin()?;
     Ok(Some(db))
@@ -621,8 +655,8 @@ pub fn start_empty(data_dir: &Path) -> Result<Db> {
     Ok(db)
 }
 
-/// Copies the data dir's database to `backups/worksy-<UTC time>.sqlite` (the Windows app's
-/// naming) and keeps the newest 10 backups.
+/// Copies the data dir's database to `backups/manual-<UTC time>.sqlite` and keeps the newest 10
+/// manual backups without touching migrated, pre-replace or automatic backups.
 pub fn backup(data_dir: &Path) -> Result<PathBuf> {
     if !data_dir.is_dir() {
         return refused(format!(
@@ -631,10 +665,10 @@ pub fn backup(data_dir: &Path) -> Result<PathBuf> {
         ));
     }
     let _lock = InstanceLock::acquire(data_dir)?;
-    backup_locked(data_dir)
+    backup_locked(data_dir, BackupKind::Manual)
 }
 
-fn backup_locked(data_dir: &Path) -> Result<PathBuf> {
+fn backup_locked(data_dir: &Path, kind: BackupKind) -> Result<PathBuf> {
     let db = data_dir.join(DB_FILE);
     if !db.is_file() {
         return refused(format!("no database at {}", db.display()));
@@ -642,12 +676,13 @@ fn backup_locked(data_dir: &Path) -> Result<PathBuf> {
     let conn = connect(&db)?;
     let dir = data_dir.join(BACKUP_DIR);
     create_private_dir(&dir)?;
+    let prefix = kind.prefix();
     let path = loop {
         let now: String =
             conn.query_row("SELECT strftime('%Y-%m-%dT%H-%M-%f', 'now')", [], |r| {
                 r.get(0)
             })?;
-        let p = dir.join(format!("worksy-{}Z.sqlite", now.replace('.', "-")));
+        let p = dir.join(format!("{prefix}{}Z.sqlite", now.replace('.', "-")));
         if !p.exists() {
             break p;
         }
@@ -655,31 +690,77 @@ fn backup_locked(data_dir: &Path) -> Result<PathBuf> {
     };
     conn.execute("VACUUM INTO ?1", [path_str(&path)?])?;
 
-    for old in backup_names(&dir)?.iter().skip(KEEP_BACKUPS) {
-        fs::remove_file(dir.join(old))?;
+    match kind {
+        BackupKind::Auto => prune_auto_backups(&dir)?,
+        BackupKind::Manual => prune_manual_backups(&dir)?,
+        BackupKind::PreReplace => {}
     }
     Ok(path)
 }
 
-/// The backups' file names in `dir`, newest first (they are named by UTC time).
-fn backup_names(dir: &Path) -> Result<Vec<String>> {
-    let mut names: Vec<_> = fs::read_dir(dir)?
+fn parse_backup_timestamp(name: &str, prefix: &str) -> Option<chrono::NaiveDateTime> {
+    let rest = name.strip_prefix(prefix)?.strip_suffix(".sqlite")?;
+    chrono::NaiveDateTime::parse_from_str(rest, "%Y-%m-%dT%H-%M-%S-%3fZ").ok()
+}
+
+/// Matching backup files in `dir` for `prefixes`, sorted newest first by parsed UTC timestamp.
+fn dated_backups(dir: &Path, prefixes: &[&str]) -> Result<Vec<(String, chrono::NaiveDateTime)>> {
+    let mut entries: Vec<_> = fs::read_dir(dir)?
         .filter_map(|e| e.ok()?.file_name().into_string().ok())
-        .filter(|n| n.starts_with("worksy-") && n.ends_with(".sqlite"))
+        .filter_map(|name| {
+            let ts = prefixes
+                .iter()
+                .find_map(|prefix| parse_backup_timestamp(&name, prefix))?;
+            Some((name, ts))
+        })
         .collect();
-    names.sort_unstable_by(|a, b| b.cmp(a));
-    Ok(names)
+    entries.sort_unstable_by(|a, b| b.1.cmp(&a.1).then_with(|| b.0.cmp(&a.0)));
+    Ok(entries)
+}
+
+fn prune_manual_backups(dir: &Path) -> Result<()> {
+    for (old, _) in dated_backups(dir, &[MANUAL_BACKUP_PREFIX])?
+        .into_iter()
+        .skip(KEEP_BACKUPS)
+    {
+        fs::remove_file(dir.join(old))?;
+    }
+    Ok(())
+}
+
+/// Retains the newest `KEEP_BACKUPS` automatic backups plus the latest automatic backup for each
+/// of the newest `KEEP_BACKUPS` calendar days so multiple launches in one day never evict prior
+/// days' restore points.
+fn prune_auto_backups(dir: &Path) -> Result<()> {
+    let mut seen_days = std::collections::HashSet::new();
+    for (idx, (name, ts)) in dated_backups(dir, &[AUTO_BACKUP_PREFIX])?
+        .into_iter()
+        .enumerate()
+    {
+        let is_daily = seen_days.insert(ts.date()) && seen_days.len() <= KEEP_BACKUPS;
+        let is_recent = idx < KEEP_BACKUPS;
+        if !is_recent && !is_daily {
+            fs::remove_file(dir.join(name))?;
+        }
+    }
+    Ok(())
 }
 
 /// When the data dir's newest backup was taken (UTC, from its name). `None` without one.
 pub fn last_backup(data_dir: &Path) -> Option<crate::models::DateTime> {
-    let names = backup_names(&data_dir.join(BACKUP_DIR)).ok()?;
-    names.iter().find_map(|n| {
-        chrono::NaiveDateTime::parse_from_str(n, "worksy-%Y-%m-%dT%H-%M-%S-%3fZ.sqlite")
-            .ok()
-            .and_then(|t| chrono::Timelike::with_nanosecond(&t, 0))
-            .map(crate::models::DateTime)
-    })
+    let entries = dated_backups(
+        &data_dir.join(BACKUP_DIR),
+        &[
+            AUTO_BACKUP_PREFIX,
+            MANUAL_BACKUP_PREFIX,
+            PRE_REPLACE_BACKUP_PREFIX,
+            LEGACY_BACKUP_PREFIX,
+        ],
+    )
+    .ok()?;
+    entries
+        .into_iter()
+        .find_map(|(_, ts)| chrono::Timelike::with_nanosecond(&ts, 0).map(crate::models::DateTime))
 }
 
 /// Health of the data dir's database.

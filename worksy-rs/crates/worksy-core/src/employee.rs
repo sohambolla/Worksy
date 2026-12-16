@@ -8,7 +8,7 @@ use base64::engine::general_purpose::STANDARD as BASE64;
 use rusqlite::{OptionalExtension, params};
 
 use crate::db::{Db, Error, Result};
-use crate::models::{Agency, Date, Employee, User};
+use crate::models::{Agency, Date, Employee, EmployeeAgencyHistory, User};
 
 /// Largest profile photo, in bytes of image data. 100 KB itself is refused.
 pub const PHOTO_MAX_BYTES: usize = 100 * 1024;
@@ -422,6 +422,11 @@ impl Db {
         )?;
         let id = self.conn().last_insert_rowid();
         self.conn().execute(
+            "INSERT INTO employee_agency_history (employee_id, agency_id, effective_from, transfer_mode) \
+             VALUES (?1, ?2, ?3, 'CARRY_OVER')",
+            params![id, agency_id, input.date_of_joining.trim()],
+        )?;
+        self.conn().execute(
             "INSERT INTO users (username, password_hash, role, employee_id, must_change_password) \
              VALUES (?1, ?2, 'EMPLOYEE', ?3, 1)",
             params![username, hash, id],
@@ -432,6 +437,44 @@ impl Db {
         })
     }
 
+    /// Chronological agency assignment history for `employee_id`.
+    pub fn agency_history(&self, employee_id: i64) -> Result<Vec<EmployeeAgencyHistory>> {
+        let mut rows: Vec<EmployeeAgencyHistory> =
+            self.select("employee_id = ?1", [employee_id])?;
+        rows.sort_by_key(|h| (h.effective_from, h.id));
+        Ok(rows)
+    }
+
+    /// The agency `employee_id` belonged to on `date`, from `employee_agency_history`.
+    pub(crate) fn agency_on(&self, employee_id: i64, date: Date) -> Result<Option<i64>> {
+        Ok(self
+            .conn()
+            .query_row(
+                "SELECT agency_id FROM employee_agency_history \
+                 WHERE employee_id = ?1 AND effective_from <= ?2 \
+                 AND (effective_to IS NULL OR effective_to >= ?2) \
+                 ORDER BY effective_from DESC, id DESC LIMIT 1",
+                params![employee_id, date],
+                |r| r.get(0),
+            )
+            .optional()?)
+    }
+
+    /// The agency in force for `employee` on `date`, falling back to their earliest history
+    /// row (or current `agency_id`) before joining so pre-joining validations keep their agency
+    /// context.
+    pub(crate) fn effective_agency_on(&self, employee: &Employee, date: Date) -> Result<i64> {
+        if let Some(id) = self.agency_on(employee.id, date)? {
+            return Ok(id);
+        }
+        if date < employee.date_of_joining
+            && let Some(first) = self.agency_history(employee.id)?.into_iter().next()
+        {
+            return Ok(first.agency_id);
+        }
+        Ok(employee.agency_id)
+    }
+
     /// Changes the employee's details. Their login keeps its username and password.
     pub fn update_employee(&self, id: i64, input: &EmployeeInput) -> Result<Employee> {
         self.employee(id)?;
@@ -440,9 +483,60 @@ impl Db {
         self.check_email_free(&email, Some(id))?;
         let photo = check_photo(&input.profile_photo)?;
         let tx = self.conn().unchecked_transaction()?;
+        self.update_employee_tx(id, input, &email, photo.as_deref())?;
+        tx.commit()?;
+        self.employee(id)
+    }
+
+    fn update_employee_tx(
+        &self,
+        id: i64,
+        input: &EmployeeInput,
+        email: &str,
+        photo: Option<&str>,
+    ) -> Result<()> {
+        let old = self.employee(id)?;
         let agency_id = self.employee_agency(input)?;
+        let doj: Date = input
+            .date_of_joining
+            .trim()
+            .parse()
+            .map_err(Error::Refused)?;
+        let history = self.agency_history(id)?;
+        match history.as_slice() {
+            [] => {
+                self.conn().execute(
+                    "INSERT INTO employee_agency_history (employee_id, agency_id, effective_from, transfer_mode) \
+                     VALUES (?1, ?2, ?3, 'CARRY_OVER')",
+                    params![id, agency_id, doj],
+                )?;
+            }
+            [only] => {
+                self.conn().execute(
+                    "UPDATE employee_agency_history SET agency_id = ?1, effective_from = ?2 WHERE id = ?3",
+                    params![agency_id, doj, only.id],
+                )?;
+            }
+            [first, ..] => {
+                if agency_id != old.agency_id {
+                    return refused("Use the transfer flow to change an employee's agency");
+                }
+                if let Some(end) = first.effective_to
+                    && doj > end
+                {
+                    let transfer = end.0.succ_opt().map(Date).unwrap_or(end);
+                    return refused(format!(
+                        "Date of joining cannot be after the first transfer date ({transfer})"
+                    ));
+                }
+                self.conn().execute(
+                    "UPDATE employee_agency_history SET effective_from = ?1 WHERE id = ?2",
+                    params![doj, first.id],
+                )?;
+            }
+        }
         let [code, department, designation, project] = input.details();
-        tx.execute(
+        self.conn().execute(
             "UPDATE employees SET full_name = ?1, email = ?2, phone = ?3, agency_id = ?4, \
              date_of_joining = ?5, profile_photo = ?6, employee_code = ?7, department = ?8, \
              designation = ?9, project_code = ?10, updated_at = datetime('now') WHERE id = ?11",
@@ -451,7 +545,7 @@ impl Db {
                 email,
                 input.phone.trim(),
                 agency_id,
-                input.date_of_joining.trim(),
+                doj,
                 photo,
                 code,
                 department,
@@ -460,8 +554,129 @@ impl Db {
                 id
             ],
         )?;
+        Ok(())
+    }
+
+    /// Transfers an active employee to `to_agency_id` effective `effective_date` (carrying over
+    /// existing leave balances) and re-reconciles any leave records from `effective_date` on.
+    pub fn transfer_employee(
+        &self,
+        id: i64,
+        to_agency_id: i64,
+        effective_date: Date,
+        by: &str,
+    ) -> Result<Employee> {
+        let tx = self.conn().unchecked_transaction()?;
+        self.transfer_employee_tx(id, to_agency_id, effective_date, by)?;
         tx.commit()?;
         self.employee(id)
+    }
+
+    /// Updates an employee's details and transfers them to `to_agency_id` effective
+    /// `effective_date` in one transaction.
+    pub fn update_and_transfer_employee(
+        &self,
+        id: i64,
+        input: &EmployeeInput,
+        to_agency_id: i64,
+        effective_date: Date,
+        by: &str,
+    ) -> Result<Employee> {
+        let old = self.employee(id)?;
+        input.check()?;
+        let email = input.email.trim().to_lowercase();
+        self.check_email_free(&email, Some(id))?;
+        let photo = check_photo(&input.profile_photo)?;
+        let tx = self.conn().unchecked_transaction()?;
+        let mut keep_agency = input.clone();
+        keep_agency.agency_id = Some(old.agency_id);
+        keep_agency.agency_name.clear();
+        self.update_employee_tx(id, &keep_agency, &email, photo.as_deref())?;
+        self.transfer_employee_tx(id, to_agency_id, effective_date, by)?;
+        tx.commit()?;
+        self.employee(id)
+    }
+
+    fn transfer_employee_tx(
+        &self,
+        id: i64,
+        to_agency_id: i64,
+        effective_date: Date,
+        by: &str,
+    ) -> Result<()> {
+        let e = self.employee(id)?;
+        if !e.active {
+            return refused("Cannot transfer an inactive employee");
+        }
+        if self
+            .select::<Agency>("id = ?1 AND active = 1", [to_agency_id])?
+            .is_empty()
+        {
+            return refused("Agency not found");
+        }
+        if to_agency_id == e.agency_id {
+            return refused("Employee is already in this agency");
+        }
+        if effective_date < e.date_of_joining {
+            return refused(format!(
+                "Transfer date cannot be before date of joining ({})",
+                e.date_of_joining
+            ));
+        }
+        let history = self.agency_history(id)?;
+        if let Some(current) = history.last() {
+            if effective_date <= current.effective_from {
+                return refused(format!(
+                    "Transfer date must be after the current agency start date ({})",
+                    current.effective_from
+                ));
+            }
+            let prev_end = Date(
+                effective_date
+                    .0
+                    .pred_opt()
+                    .ok_or_else(|| Error::Refused("Invalid transfer date".into()))?,
+            );
+            self.conn().execute(
+                "UPDATE employee_agency_history SET effective_to = ?1 WHERE id = ?2",
+                params![prev_end, current.id],
+            )?;
+        } else {
+            let prev_end = Date(
+                effective_date
+                    .0
+                    .pred_opt()
+                    .ok_or_else(|| Error::Refused("Invalid transfer date".into()))?,
+            );
+            self.conn().execute(
+                "INSERT INTO employee_agency_history (employee_id, agency_id, effective_from, effective_to, transfer_mode) \
+                 VALUES (?1, ?2, ?3, ?4, 'CARRY_OVER')",
+                params![id, e.agency_id, e.date_of_joining, prev_end],
+            )?;
+        }
+        self.conn().execute(
+            "INSERT INTO employee_agency_history (employee_id, agency_id, effective_from, transfer_mode) \
+             VALUES (?1, ?2, ?3, 'CARRY_OVER')",
+            params![id, to_agency_id, effective_date],
+        )?;
+        self.conn().execute(
+            "UPDATE employees SET agency_id = ?1, updated_at = datetime('now') WHERE id = ?2",
+            params![to_agency_id, id],
+        )?;
+
+        let updated = self.employee(id)?;
+        // Drop any auto-written monthly accruals on or after the transfer date so they
+        // re-materialize under the new agency's policy.
+        let removed = self.conn().execute(
+            "DELETE FROM leave_transactions WHERE employee_id = ?1 AND ledger_kind = 'PL' \
+             AND type = 'ACCRUAL' AND date >= ?2 AND policy_accrual = 1",
+            params![id, effective_date],
+        )?;
+        self.reconcile_from(&updated, effective_date, by)?;
+        if removed > 0 {
+            self.materialize_to(&updated, self.today().max(effective_date))?;
+        }
+        Ok(())
     }
 
     /// Deactivates the employee with their last working day (`exit_date`) and turns off their

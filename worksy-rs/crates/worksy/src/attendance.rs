@@ -54,7 +54,6 @@ fn skip_label(skip: CopySkip) -> &'static str {
     match skip {
         CopySkip::AlreadyMarked => "Already marked",
         CopySkip::Leave => "Leave isn't copied",
-        CopySkip::DayOff => "A day off isn't copied",
         CopySkip::JoinedLater => "Joined after that day",
     }
 }
@@ -348,10 +347,13 @@ impl State {
                 self.close_copy_day();
                 self.load_day();
                 let n = report.copied.len();
+                let from = match report.sources.as_slice() {
+                    [d] => short_day(*d),
+                    _ => "previous working days".to_owned(),
+                };
                 self.toast = Some(Toast::info(format!(
-                    "Copied {n} mark{} from {}",
+                    "Copied {n} mark{} from {from}",
                     if n == 1 { "" } else { "s" },
-                    short_day(report.source)
                 )));
             }
             Err(e) => self.form_error = Some(e.to_string()),
@@ -990,7 +992,10 @@ fn copy_modal(s: &State, k: &Kit, layer: &mut Vec<El>) {
     let Some(c) = &s.attendance.copy else {
         return;
     };
-    let source = short_day(c.preview.source);
+    let single = c.preview.single_source();
+    let mut source_samples: Vec<String> =
+        c.preview.rows.iter().map(|r| short_day(r.source)).collect();
+    source_samples.push(short_day(c.preview.source));
     let ticked = c.ticked.iter().filter(|&&t| t).count();
     let kit = k.clone();
     let table = DataTable::new(
@@ -1006,7 +1011,7 @@ fn copy_modal(s: &State, k: &Kit, layer: &mut Vec<El>) {
     .column("name", "Name", 0.0, Align::Start)
     .column("agency", "Agency", 120.0, Align::Start)
     .low()
-    .fit("source", "Source", [&source], Align::End)
+    .fit("source", "Source", &source_samples, Align::End)
     .fit(
         "status",
         "Status",
@@ -1042,7 +1047,7 @@ fn copy_modal(s: &State, k: &Kit, layer: &mut Vec<El>) {
             }
             ("name", _) => Cell::text(&r.name),
             ("agency", _) => Cell::text(&r.agency_name),
-            ("source", _) => Cell::text(short_day(c.preview.source)),
+            ("source", _) => Cell::text(short_day(r.source)),
             ("status", None) => {
                 return Cell::el(chip(&kit, status_tone(r.status, 0.0), r.status.label()));
             }
@@ -1061,25 +1066,36 @@ fn copy_modal(s: &State, k: &Kit, layer: &mut Vec<El>) {
             c.cursor.row = i;
         }
     })
-    .empty(format!("Nobody was marked on {source}."))
+    .empty("Nobody was marked on their previous working day.")
     .build(s, k);
     let scope = s
         .attendance
         .agency_name(s.attendance.agency)
         .map_or(String::new(), |a| format!(" in {a}"));
-    let mut modal = FormModal::new(
-        "copy-day",
-        format!("Copy {source} to {}", short_day(c.preview.target)),
-        State::close_copy_day,
-    )
-    .note(format!(
-        "{ticked} of {} mark(s){scope} ticked. Present and On site are ticked; tick Half day \
-         and Absent by hand. Existing marks and leave are never copied.",
-        c.preview.rows.len()
-    ))
-    .width(COPY_TABLE_W + 32.0)
-    .focus_cancel()
-    .child(col().key("copy-table-box").w_full().child(table));
+    let target = short_day(c.preview.target);
+    let title = match single {
+        Some(d) => format!("Copy {} to {target}", short_day(d)),
+        None => format!("Copy previous working day to {target}"),
+    };
+    let note = if single.is_some() || c.preview.rows.is_empty() {
+        format!(
+            "{ticked} of {} mark(s){scope} ticked. Present and On site are ticked; tick Half day \
+             and Absent by hand. Existing marks and leave are never copied.",
+            c.preview.rows.len()
+        )
+    } else {
+        format!(
+            "{ticked} of {} mark(s){scope} ticked across multiple source dates (see Source). \
+             Present and On site are ticked; tick Half day and Absent by hand. \
+             Existing marks and leave are never copied.",
+            c.preview.rows.len()
+        )
+    };
+    let mut modal = FormModal::new("copy-day", title, State::close_copy_day)
+        .note(note)
+        .width(COPY_TABLE_W + 32.0)
+        .focus_cancel()
+        .child(col().key("copy-table-box").w_full().child(table));
     if ticked > 0 {
         modal = modal.save(format!("Copy {ticked} mark(s)"), |s, _| s.finish_copy_day());
     }
