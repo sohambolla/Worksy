@@ -254,6 +254,35 @@ fn opening_balance_and_joining_date_still_refuse() {
 }
 
 #[test]
+fn editing_before_the_opening_balance_skips_leave_already_inside_it() {
+    let (_t, db, e) = setup(1.0);
+    mark(&db, e, "2026-05-11", S::PaidLeave).unwrap();
+    db.conn()
+        .execute(
+            "INSERT INTO leave_transactions (employee_id, type, amount, date, year) \
+             VALUES (?1, 'OPENING_BALANCE', 5, '2026-06-30', 2026)",
+            [e],
+        )
+        .unwrap();
+    let before = state(&db, e, "2026-05-11");
+    mark(&db, e, "2026-05-04", S::Present).unwrap();
+    assert_eq!(
+        state(&db, e, "2026-05-11"),
+        before,
+        "the old PL is left alone"
+    );
+    for date in ["2026-05-12", "2026-06-30"] {
+        for status in [S::PaidLeave, S::HalfDayPl] {
+            assert_eq!(
+                mark(&db, e, date, status).unwrap_err().to_string(),
+                "Paid Leave on or before 2026-06-30 is already included in Asha Rao's imported balance",
+                "new {status:?} on {date} is still refused"
+            );
+        }
+    }
+}
+
+#[test]
 fn day_counts_follow_the_pay_rules() {
     let (_t, db, e) = setup(0.25);
     mark(&db, e, "2026-01-05", S::HalfDayPl).unwrap(); // 0.25 covered
