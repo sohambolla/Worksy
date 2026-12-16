@@ -186,7 +186,7 @@ impl State {
 
     /// Writes a backup now (the same as at start-up) and shows its time.
     pub fn back_up_now(&mut self) {
-        match worksy_core::backup(&self.data_dir) {
+        match self.db().backup(&self.data_dir) {
             Ok(path) => {
                 let last = worksy_core::last_backup(&self.data_dir).map(local);
                 if let Some(i) = &mut self.profile.info {

@@ -360,6 +360,50 @@ mod tests {
     }
 
     #[test]
+    fn second_instance_and_cli_commands_are_refused_while_open() {
+        let tmp = tempfile::tempdir().unwrap();
+        let data = tmp.path().join("data");
+        let report = worksy_core::migrate(std::path::Path::new(FIXTURE), &data, false).unwrap();
+        assert!(report.target.is_file());
+
+        let first = initial_state(Some(data.clone()));
+        assert_eq!(first.route, Route::Login);
+
+        let second = initial_state(Some(data.clone()));
+        assert_eq!(second.route, Route::Refused);
+        assert!(
+            second
+                .refused
+                .as_deref()
+                .unwrap()
+                .contains("another Worksy"),
+            "{:?}",
+            second.refused
+        );
+
+        let err = run(Command::Backup, Some(data.clone())).unwrap_err();
+        assert!(
+            matches!(err, worksy_core::Error::Refused(ref m) if m.contains("another Worksy")),
+            "{err}"
+        );
+        let err = run(
+            Command::Migrate {
+                from: PathBuf::from(FIXTURE),
+                force: true,
+            },
+            Some(data.clone()),
+        )
+        .unwrap_err();
+        assert!(
+            matches!(err, worksy_core::Error::Refused(ref m) if m.contains("another Worksy")),
+            "{err}"
+        );
+
+        drop(first);
+        assert!(run(Command::Backup, Some(data)).unwrap());
+    }
+
+    #[test]
     fn login_screen_snapshot() {
         let tmp = tempfile::tempdir().unwrap();
         let mut s = fresh_state(tmp.path());
