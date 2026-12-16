@@ -1003,6 +1003,101 @@ mod tests {
     }
 
     #[test]
+    fn employee_transfer_by_keyboard_and_edit_form() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut rt = runtime(employees_state(tmp.path()));
+
+        // Press `t` to open the Transfer modal on the selected employee.
+        let (emp_id, from_agency, other_agency) = read(&mut rt, |s| {
+            let e = &s.employees.list[0].employee;
+            let other = s
+                .employees
+                .agencies
+                .iter()
+                .find(|a| a.id != e.agency_id)
+                .unwrap()
+                .id;
+            (e.id, e.agency_id, other)
+        });
+        press(&mut rt, "t");
+        assert!(read(&mut rt, |s| s.employees.transfer.is_some()));
+        assert!(rt.find("employee-transfer-dialog").is_some());
+        rt.update(|s, _| {
+            s.employees.transfer_agency = Some(other_agency);
+            s.employees.transfer_date = TextEdit::new("2026-11-16");
+        });
+        press(&mut rt, "Enter");
+        rt.update(|s, _| {
+            assert_eq!(s.form_error, None);
+            assert!(s.employees.transfer.is_none());
+            let h = s.db().agency_history(emp_id).unwrap();
+            assert_eq!(h.len(), 2);
+            assert_eq!(h[0].agency_id, from_agency);
+            assert_eq!(h[1].agency_id, other_agency);
+            assert_eq!(h[1].effective_from.to_string(), "2026-11-16");
+            // Monthly report splits 15 days / 15 days in November 2026.
+            let a_rep = s
+                .db()
+                .monthly_report(2026, 11, &worksy_core::Scope::Agencies(vec![from_agency]))
+                .unwrap();
+            let b_rep = s
+                .db()
+                .monthly_report(2026, 11, &worksy_core::Scope::Agencies(vec![other_agency]))
+                .unwrap();
+            assert_eq!(
+                a_rep
+                    .rows
+                    .iter()
+                    .find(|r| r.employee_id == emp_id)
+                    .unwrap()
+                    .total_days,
+                15.0
+            );
+            assert_eq!(
+                b_rep
+                    .rows
+                    .iter()
+                    .find(|r| r.employee_id == emp_id)
+                    .unwrap()
+                    .total_days,
+                15.0
+            );
+        });
+
+        // Changing agency inside Edit employee reveals transfer date + carry-over note and saves atomically.
+        press(&mut rt, "j");
+        press(&mut rt, "e");
+        let (second_id, second_from, second_to) = read(&mut rt, |s| {
+            let id = s.employees.form.flatten().unwrap();
+            let orig = s.employees.original_agency.unwrap();
+            let to = s
+                .employees
+                .agencies
+                .iter()
+                .find(|a| a.id != orig)
+                .unwrap()
+                .id;
+            (id, orig, to)
+        });
+        assert!(rt.find("employee-transfer-date").is_none());
+        rt.update(|s, _| {
+            s.employees.form_agency = Some(second_to);
+            s.employees.transfer_date = TextEdit::new("2026-11-16");
+        });
+        rt.frame(0.1);
+        assert!(rt.find("employee-transfer-date").is_some());
+        assert!(rt.find("transfer-mode-note").is_some());
+        press(&mut rt, "Enter");
+        rt.update(|s, _| {
+            assert_eq!(s.form_error, None);
+            assert!(s.employees.form.is_none());
+            let h = s.db().agency_history(second_id).unwrap();
+            assert_eq!(h.len(), 2);
+            assert_eq!((h[0].agency_id, h[1].agency_id), (second_from, second_to));
+        });
+    }
+
+    #[test]
     fn employee_keys_new_fill_save_move_delete() {
         let tmp = tempfile::tempdir().unwrap();
         let mut rt = runtime(employees_state(tmp.path()));
@@ -7670,7 +7765,7 @@ mod tests {
     #[test]
     fn every_screen_uses_embedded_font_and_never_clips_ui_text() {
         type Open = fn(&std::path::Path) -> State;
-        let screens: [(&str, Open); 34] = [
+        let screens: [(&str, Open); 35] = [
             ("first_run", |d| State::new(d.to_path_buf(), None)),
             ("refused", |d| {
                 State::refused(d.to_path_buf(), "Database corrupt".into())
@@ -7729,6 +7824,13 @@ mod tests {
                 let first = s.employees.list[0].clone();
                 s.ask_delete_employee(&first);
                 s.employees.exit_date = TextEdit::new("2026-12-01");
+                s
+            }),
+            ("employee_transfer", |d| {
+                let mut s = employees_state(d);
+                let first = s.employees.list[0].clone();
+                s.open_transfer_form(&first);
+                s.employees.transfer_date = TextEdit::new("2026-11-16");
                 s
             }),
             ("agencies", agencies_state),

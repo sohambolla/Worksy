@@ -41,6 +41,8 @@ pub enum Picker {
     Status,
     /// The form's agency.
     Agency,
+    /// The transfer modal's target agency.
+    TransferAgency,
 }
 
 /// Which employees the list shows.
@@ -103,6 +105,11 @@ pub struct Page {
     /// The open deactivate modal: `(employee_id, full_name)`.
     pub deactivate: Option<(i64, String)>,
     pub exit_date: TextEdit,
+    /// The open transfer modal: `(employee_id, full_name, from_agency_id)`.
+    pub transfer: Option<(i64, String, i64)>,
+    pub transfer_agency: Option<i64>,
+    pub transfer_date: TextEdit,
+    pub original_agency: Option<i64>,
     pub name: TextEdit,
     pub email: TextEdit,
     pub phone: TextEdit,
@@ -177,6 +184,7 @@ impl State {
     }
 
     pub fn open_employee_form(&mut self, e: Option<&ListedEmployee>) {
+        let today = self.db().today().to_string();
         let p = &mut self.employees;
         let e = e.map(|l| &l.employee);
         p.name = TextEdit::new(e.map_or("", |e| &e.full_name));
@@ -194,10 +202,13 @@ impl State {
         p.designation = detail(|e| &e.designation);
         p.project = detail(|e| &e.project_code);
         // A new employee goes to the filtered agency, else the first one.
+        p.original_agency = e.map(|e| e.agency_id);
         p.form_agency = e
             .map(|e| e.agency_id)
             .or(p.agency)
             .or(p.agencies.first().map(|a| a.id));
+        p.transfer_date = TextEdit::new(today);
+        p.transfer = None;
         p.form = Some(e.map(|e| e.id));
         p.picker = None;
         if let Some(e) = e {
@@ -210,9 +221,16 @@ impl State {
 
     pub fn close_employee_form(&mut self) {
         self.employees.form = None;
+        self.employees.original_agency = None;
         self.employees.picker = None;
         self.employees.preview = None;
         self.form_error = None;
+    }
+
+    fn actor(&self) -> String {
+        self.session
+            .as_ref()
+            .map_or_else(|| "admin".to_owned(), |s| s.username.clone())
     }
 
     /// Saves the form. The saved or new employee's row is selected and in view after, and
@@ -235,7 +253,23 @@ impl State {
             project_code: p.project.text.clone(),
             ..EmployeeInput::default()
         };
+        let agency_changed = id.is_some() && p.form_agency != p.original_agency;
         let saved = match id {
+            Some(id) if agency_changed => {
+                let Ok(transfer_date) = p.transfer_date.text.trim().parse::<Date>() else {
+                    self.form_error =
+                        Some("Transfer date must be a real date written YYYY-MM-DD".into());
+                    return;
+                };
+                let Some(to_agency) = p.form_agency else {
+                    self.form_error = Some("Choose a target agency".into());
+                    return;
+                };
+                let by = self.actor();
+                self.db()
+                    .update_and_transfer_employee(id, &input, to_agency, transfer_date, &by)
+                    .map(|_| None)
+            }
             Some(id) => self.db().update_employee(id, &input).map(|_| None),
             None => self.db().create_employee(&input).map(Some),
         };
@@ -253,6 +287,7 @@ impl State {
                 }
                 self.toast = Some(Toast::info(match &created {
                     Some(c) => format!("{} added", c.employee.full_name),
+                    None if agency_changed => "Employee updated and transferred".into(),
                     None => "Employee updated".into(),
                 }));
                 if let Some(c) = created {
@@ -357,6 +392,68 @@ impl State {
                 self.toast = Some(Toast::info(format!("{name} reactivated")));
             }
             Err(e) => self.toast = Some(Toast::error(e.to_string())),
+        }
+    }
+
+    pub fn open_transfer_form(&mut self, e: &ListedEmployee) {
+        let emp = &e.employee;
+        if !emp.active {
+            self.toast = Some(Toast::error("Cannot transfer an inactive employee"));
+            return;
+        }
+        self.employees
+            .cursor
+            .select(&self.employees.list, |x| x.employee.id == emp.id);
+        let default_target = self
+            .employees
+            .agencies
+            .iter()
+            .find(|a| a.id != emp.agency_id)
+            .map(|a| a.id);
+        self.employees.transfer_agency = default_target;
+        self.employees.transfer_date = TextEdit::new(self.db().today().to_string());
+        self.employees.transfer = Some((emp.id, emp.full_name.clone(), emp.agency_id));
+        self.employees.picker = None;
+        self.form_error = None;
+    }
+
+    pub fn close_transfer_form(&mut self) {
+        self.employees.transfer = None;
+        self.employees.picker = None;
+        self.form_error = None;
+    }
+
+    pub fn save_transfer_form(&mut self, tx: &mut Tx) {
+        let Some((id, name, _)) = self.employees.transfer.clone() else {
+            return;
+        };
+        let Some(to_agency) = self.employees.transfer_agency else {
+            self.form_error = Some("Choose a target agency".into());
+            return;
+        };
+        let Ok(effective_date) = self.employees.transfer_date.text.trim().parse::<Date>() else {
+            self.form_error = Some("Transfer date must be a real date written YYYY-MM-DD".into());
+            return;
+        };
+        let by = self.actor();
+        match self
+            .db()
+            .transfer_employee(id, to_agency, effective_date, &by)
+        {
+            Ok(_) => {
+                self.close_transfer_form();
+                self.load_employees();
+                tx.blur();
+                if self
+                    .employees
+                    .cursor
+                    .select(&self.employees.list, |e| e.employee.id == id)
+                {
+                    tx.scroll_into_view_in("employee-table", format!("employee-{id}"));
+                }
+                self.toast = Some(Toast::info(format!("{name} transferred")));
+            }
+            Err(e) => self.form_error = Some(e.to_string()),
         }
     }
 
@@ -494,11 +591,17 @@ impl State {
                 }
             }
             Cmd::Reactivate => self.ask_reactivate_employee(&e),
+            Cmd::Transfer => {
+                self.open_transfer_form(&e);
+                if self.employees.transfer.is_some() {
+                    tx.focus("transfer-date", true);
+                }
+            }
             _ => {}
         }
     }
 
-    /// Esc: closes the import dialog, else an open drop-down, else the deactivate or edit form.
+    /// Esc: closes the import dialog, else an open drop-down, else the deactivate, transfer or edit form.
     pub fn employee_escape(&mut self) {
         if self.employees.import.take().is_some() {
             return;
@@ -506,6 +609,8 @@ impl State {
         if self.employees.picker.take().is_none() {
             if self.employees.deactivate.is_some() {
                 self.close_deactivate_form();
+            } else if self.employees.transfer.is_some() {
+                self.close_transfer_form();
             } else {
                 self.close_employee_form();
             }
@@ -658,6 +763,7 @@ pub fn page(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         form_modal(s, k, id, layer);
     }
     deactivate_modal(s, k, layer);
+    transfer_modal(s, k, layer);
     import_dialog(s, k, layer);
     page = page.child(
         Panel::new("employee-panel")
@@ -741,6 +847,16 @@ fn form_modal(s: &State, k: &Kit, id: Option<i64>, layer: &mut Vec<El>) {
             &mut s.employees.phone
         }),
         Field::new().label("Agency").control(agency).build(k),
+    ];
+    if id.is_some() && p.form_agency != p.original_agency {
+        fields.extend(transfer_fields(
+            k,
+            "employee-transfer-date",
+            &p.transfer_date,
+            |s, tx| s.save_employee_form(tx),
+        ));
+    }
+    fields.extend([
         input(
             k,
             "employee-joined",
@@ -773,7 +889,7 @@ fn form_modal(s: &State, k: &Kit, id: Option<i64>, layer: &mut Vec<El>) {
             |s| &mut s.employees.project,
         ),
         photo_row(s, k),
-    ];
+    ]);
     if id.is_none() {
         fields.push(muted(
             k,
@@ -826,6 +942,79 @@ fn deactivate_modal(s: &State, k: &Kit, layer: &mut Vec<El>) {
             .build(k),
     )
     .save("Deactivate", State::save_deactivate_form)
+    .build(s, k, layer);
+}
+
+fn transfer_fields(
+    k: &Kit,
+    date_key: &str,
+    date: &TextEdit,
+    submit: fn(&mut State, &mut Tx),
+) -> [El; 2] {
+    [
+        Field::new()
+            .label("Effective transfer date (YYYY-MM-DD)")
+            .control(
+                TextInput::new(date)
+                    .label("Effective transfer date (YYYY-MM-DD)")
+                    .placeholder("2026-11-16")
+                    .width(None)
+                    .on_edit(|s: &mut State| &mut s.employees.transfer_date)
+                    .on_submit(submit)
+                    .build(k)
+                    .key(date_key),
+            )
+            .build(k),
+        muted(
+            k,
+            "transfer-mode-note",
+            "Leave balance: Carry over (previous leave balance carries forward to the new agency).",
+        ),
+    ]
+}
+
+fn transfer_modal(s: &State, k: &Kit, layer: &mut Vec<El>) {
+    let p = &s.employees;
+    let Some((_, name, from_agency)) = &p.transfer else {
+        return;
+    };
+    let current = p.agency_name(Some(*from_agency)).unwrap_or("Unknown");
+    let mut popups = Vec::new();
+    let names: Vec<&str> = p
+        .agencies
+        .iter()
+        .filter(|a| a.id != *from_agency)
+        .map(|a| a.name.as_str())
+        .collect();
+    let agency = Select::new("transfer-agency", &names)
+        .label("New agency")
+        .placeholder("Choose a new agency")
+        .current(p.agency_name(p.transfer_agency))
+        .fill()
+        .open(p.picker == Some(Picker::TransferAgency))
+        .on_toggle(|s: &mut State| toggle(s, Picker::TransferAgency))
+        .on_close(|s: &mut State| s.employees.picker = None)
+        .on_choose(|s: &mut State, v: &str, _: &mut Tx| {
+            s.employees.transfer_agency = s.employees.agency_id(v);
+            s.employees.picker = None;
+        })
+        .build(k, &mut popups);
+    let mut fields = vec![Field::new().label("New agency").control(agency).build(k)];
+    fields.extend(transfer_fields(
+        k,
+        "transfer-date",
+        &p.transfer_date,
+        State::save_transfer_form,
+    ));
+    FormModal::new(
+        "employee-transfer",
+        "Transfer employee",
+        State::close_transfer_form,
+    )
+    .subtitle(format!("{name} · Current: {current}"))
+    .children(fields)
+    .popups(popups)
+    .save("Transfer", State::save_transfer_form)
     .build(s, k, layer);
 }
 

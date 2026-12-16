@@ -449,3 +449,67 @@ fn the_migration_adds_four_null_details() {
             .is_empty()
     );
 }
+
+#[test]
+fn mid_month_transfer_splits_payroll_export() {
+    let (_t, db) = fixture();
+    db.set_today(Some(d("2026-12-02")));
+    let agencies = db.agencies("").unwrap();
+    let (a, b) = (agencies[0].id, agencies[1].id);
+    let e = db
+        .create_employee(&EmployeeInput {
+            full_name: "Split Payroll".into(),
+            email: "split.payroll@example.com".into(),
+            phone: "9876543210".into(),
+            agency_id: Some(a),
+            date_of_joining: "2026-01-01".into(),
+            employee_code: "99001122".into(),
+            ..EmployeeInput::default()
+        })
+        .unwrap()
+        .employee
+        .id;
+    for day in 1..=30 {
+        let ds = format!("2026-11-{day:02}");
+        if !worksy_core::is_weekly_off(d(&ds)) {
+            mark(&db, e, &ds, S::Present, None);
+        }
+    }
+    db.transfer_employee(e, b, d("2026-11-16"), "admin")
+        .unwrap();
+
+    let exp_a = db
+        .attendance_export(2026, 11, &Scope::Agencies(vec![a]))
+        .unwrap();
+    let s_a = sheets(&exp_a.xlsx);
+    let sum_a = &s_a[0];
+    let emp_row_a = (1..)
+        .find(|&r| sum_a.at(r, 1) == "Split Payroll")
+        .expect("employee in A summary");
+    assert_eq!(sum_a.at(emp_row_a, 2), agencies[0].name);
+    assert_eq!(sum_a.at(emp_row_a, 3), "15"); // Total Days = 15
+    assert_eq!(sum_a.at(emp_row_a, 10), "15"); // Total Payable = 15
+    let sheet_a = s_a.iter().find(|s| s.name == "Split Payroll").unwrap();
+    assert_eq!(sheet_a.at(2, 1), agencies[0].name);
+    assert_eq!(sheet_a.at(15 + 13, 2), "P"); // Nov 13 (Friday -> P)
+    assert_eq!(sheet_a.at(15 + 15, 2), "WO"); // Nov 15 (Sunday -> WO)
+    assert_eq!(sheet_a.at(15 + 16, 2), ""); // Nov 16 -> not in A
+    assert_eq!(sheet_a.at(15 + 16, 5), "Not employed");
+
+    let exp_b = db
+        .attendance_export(2026, 11, &Scope::Agencies(vec![b]))
+        .unwrap();
+    let s_b = sheets(&exp_b.xlsx);
+    let sum_b = &s_b[0];
+    let emp_row_b = (1..)
+        .find(|&r| sum_b.at(r, 1) == "Split Payroll")
+        .expect("employee in B summary");
+    assert_eq!(sum_b.at(emp_row_b, 2), agencies[1].name);
+    assert_eq!(sum_b.at(emp_row_b, 3), "15"); // Total Days = 15
+    assert_eq!(sum_b.at(emp_row_b, 10), "15"); // Total Payable = 15
+    let sheet_b = s_b.iter().find(|s| s.name == "Split Payroll").unwrap();
+    assert_eq!(sheet_b.at(2, 1), agencies[1].name);
+    assert_eq!(sheet_b.at(15 + 13, 2), ""); // Nov 13 -> not in B
+    assert_eq!(sheet_b.at(15 + 13, 5), "Not employed");
+    assert_eq!(sheet_b.at(15 + 16, 2), "P"); // Nov 16 -> P in B
+}

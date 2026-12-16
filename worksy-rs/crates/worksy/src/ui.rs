@@ -465,6 +465,8 @@ impl State {
         }
         if section == Section::Employees {
             self.close_employee_form();
+            self.close_deactivate_form();
+            self.close_transfer_form();
             self.close_employee_import();
             self.load_employees();
         }
@@ -509,7 +511,9 @@ impl State {
         match self.route {
             Route::Shell(Section::Agencies) => self.agencies.form.is_some(),
             Route::Shell(Section::Employees) => {
-                self.employees.form.is_some() || self.employees.deactivate.is_some()
+                self.employees.form.is_some()
+                    || self.employees.deactivate.is_some()
+                    || self.employees.transfer.is_some()
             }
             Route::Shell(Section::Calendar) => self.holidays.form.is_some(),
             Route::Shell(Section::Flags) => self.flags.review.is_some(),
@@ -539,6 +543,8 @@ impl State {
             Route::Shell(Section::Employees) => {
                 if self.employees.deactivate.is_some() {
                     self.save_deactivate_form(tx);
+                } else if self.employees.transfer.is_some() {
+                    self.save_transfer_form(tx);
                 } else {
                     self.save_employee_form(tx);
                 }

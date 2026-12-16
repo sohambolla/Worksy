@@ -103,6 +103,13 @@ fn migrate_copies_rows_and_leaves_source_bytes_unchanged() {
                 e.id
             );
         }
+        // Migration 0010 backfills employee_agency_history from date_of_joining.
+        let history = db.agency_history(e.id).unwrap();
+        assert_eq!(history.len(), 1, "history for employee {}", e.id);
+        assert_eq!(history[0].agency_id, e.agency_id);
+        assert_eq!(history[0].effective_from, e.date_of_joining);
+        assert_eq!(history[0].effective_to, None);
+        assert_eq!(history[0].transfer_mode, TransferMode::CarryOver);
     }
 }
 
@@ -165,6 +172,7 @@ fn every_column_of_every_table_round_trips() {
     round_trip::<LeaveTransaction>(&from, &to);
     round_trip::<AttendanceFlag>(&from, &to);
     round_trip::<AttendanceReportApproval>(&from, &to);
+    round_trip::<EmployeeAgencyHistory>(&from, &to);
     let names = [
         User::NAME,
         Agency::NAME,
