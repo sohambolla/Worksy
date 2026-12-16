@@ -53,3 +53,31 @@ fn bad_or_odd_values_fall_back_into_range() {
         assert_eq!(Settings::load(&file).zoom, want, "{text:?}");
     }
 }
+
+#[test]
+fn system_theme_persists_and_resolves_by_desktop_mode() {
+    use worksy_core::Theme;
+    let tmp = tempfile::tempdir().unwrap();
+    let file = tmp.path().join("settings.toml");
+    let mut s = Settings::default();
+    assert_eq!(
+        s.flavour(false),
+        Theme::Mocha,
+        "fixed flavour ignores the desktop"
+    );
+    s.system_theme = true;
+    s.save(&file).unwrap();
+    assert!(
+        std::fs::read_to_string(&file)
+            .unwrap()
+            .contains("theme = \"system\"")
+    );
+    let s = Settings::load(&file);
+    assert!(s.system_theme);
+    assert_eq!(s.flavour(false), Theme::Latte, "light desktop");
+    assert_eq!(s.flavour(true), Theme::Mocha, "dark desktop");
+    std::fs::write(&file, "theme = \"frappe\"\n").unwrap();
+    let s = Settings::load(&file);
+    assert!(!s.system_theme);
+    assert_eq!(s.flavour(false), Theme::Frappe);
+}

@@ -171,6 +171,8 @@ pub struct State {
     pub page_h: std::cell::Cell<f32>,
     /// Reduce Motion (the desktop's setting) as the view last saw it: no motion at all (#65).
     pub reduced_motion: std::cell::Cell<bool>,
+    /// The flavour the last view drew with: `settings.theme`, or the desktop's pick for System.
+    pub flavour: std::cell::Cell<Theme>,
     /// The section the view last drew, and whether its page rose in: only a page moved to
     /// from another does, never the first one (#65).
     page_shown: std::cell::Cell<Option<(Section, bool)>>,
@@ -230,6 +232,7 @@ impl State {
             window: std::cell::Cell::new([WINDOW.0, WINDOW.1]),
             page_h: std::cell::Cell::new(WINDOW.1 - 2.0 * PAGE_PAD),
             reduced_motion: std::cell::Cell::new(false),
+            flavour: std::cell::Cell::new(Theme::Mocha),
             page_shown: std::cell::Cell::new(None),
             nav_open: false,
             legend: false,
@@ -263,8 +266,17 @@ impl State {
 
     /// Switches the colour theme at once and saves it.
     pub fn set_theme(&mut self, theme: Theme) {
-        if self.settings.theme != theme {
+        if self.settings.theme != theme || self.settings.system_theme {
             self.settings.theme = theme;
+            self.settings.system_theme = false;
+            self.save_settings("theme");
+        }
+    }
+
+    /// Follows the desktop's light/dark setting from now on, and saves it.
+    pub fn set_system_theme(&mut self) {
+        if !self.settings.system_theme {
+            self.settings.system_theme = true;
             self.save_settings("theme");
         }
     }
@@ -615,8 +627,10 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     }
     let reduced = cx.is_reduced_motion();
     s.reduced_motion.set(reduced);
-    let k = theme::kit(s.settings.theme);
-    let t = theme::tokens_of(s.settings.theme);
+    let flavour = s.settings.flavour(cx.system_dark());
+    s.flavour.set(flavour);
+    let k = theme::kit(flavour);
+    let t = theme::tokens_of(flavour);
     // Tooltips (#79): the kit's bordered box in the theme's colours, wrapping at
     // `widgets::TOOLTIP_W`, 8 pt inside the window, shown at once on keyboard focus.
     let tip = rune_kit::TooltipStyle::from_kit(&k, rune_kit::TooltipAppearance::Standard)

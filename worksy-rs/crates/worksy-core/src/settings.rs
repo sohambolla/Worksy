@@ -47,6 +47,8 @@ pub struct Settings {
     /// UI zoom in percent: `ZOOM_MIN..=ZOOM_MAX`, a multiple of `ZOOM_STEP`.
     pub zoom: u16,
     pub theme: Theme,
+    /// Follow the desktop's light/dark preference (`theme = "system"`) instead of `theme`.
+    pub system_theme: bool,
     /// Animations jump to their end, whatever the desktop asks for.
     pub reduced_motion: bool,
 }
@@ -56,6 +58,7 @@ impl Default for Settings {
         Settings {
             zoom: 100,
             theme: Theme::Mocha,
+            system_theme: false,
             reduced_motion: false,
         }
     }
@@ -69,6 +72,16 @@ fn snap_zoom(pct: i64) -> u16 {
 }
 
 impl Settings {
+    /// The flavour to draw with: `theme`, or with `system_theme` Latte on a light desktop and
+    /// Mocha on a dark one.
+    pub fn flavour(&self, system_dark: bool) -> Theme {
+        match (self.system_theme, system_dark) {
+            (false, _) => self.theme,
+            (true, true) => Theme::Mocha,
+            (true, false) => Theme::Latte,
+        }
+    }
+
     /// Reads `path`. A missing or unreadable file, or a bad value, gives the default.
     pub fn load(path: &Path) -> Settings {
         let mut s = Settings::default();
@@ -86,7 +99,11 @@ impl Settings {
                         s.zoom = snap_zoom(pct);
                     }
                 }
-                "theme" => s.theme = Theme::parse(value.trim_matches('"')),
+                "theme" => {
+                    let name = value.trim_matches('"');
+                    s.system_theme = name == "system";
+                    s.theme = Theme::parse(name);
+                }
                 "reduced_motion" => s.reduced_motion = value == "true",
                 _ => {}
             }
@@ -103,10 +120,14 @@ impl Settings {
             path,
             format!(
                 "# Worksy settings. UI zoom in percent, {ZOOM_MIN} to {ZOOM_MAX}; theme is mocha,\n\
-                 # macchiato, frappe or latte; reduced_motion is true or false.\n\
+                 # macchiato, frappe, latte or system (follow the desktop); reduced_motion is true or false.\n\
                  zoom = {}\ntheme = \"{}\"\nreduced_motion = {}\n",
                 self.zoom,
-                self.theme.as_str(),
+                if self.system_theme {
+                    "system"
+                } else {
+                    self.theme.as_str()
+                },
                 self.reduced_motion
             ),
         )?;
@@ -171,6 +192,7 @@ mod tests {
                 let s = Settings {
                     zoom: 120,
                     theme,
+                    system_theme: false,
                     reduced_motion,
                 };
                 s.save(&path).unwrap();

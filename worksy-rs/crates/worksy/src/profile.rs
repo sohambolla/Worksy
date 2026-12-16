@@ -145,9 +145,17 @@ impl State {
         match card {
             Card::Account => self.open_password(tx),
             Card::Appearance => {
+                // System, then each flavour.
                 let i = Theme::ALL.iter().position(|&t| t == self.settings.theme);
-                let next = Theme::ALL[i.map_or(0, |i| (i + 1) % Theme::ALL.len())];
-                self.set_theme(next);
+                let next = match (self.settings.system_theme, i) {
+                    (true, _) => Some(Theme::ALL[0]),
+                    (false, Some(i)) if i + 1 < Theme::ALL.len() => Some(Theme::ALL[i + 1]),
+                    _ => None,
+                };
+                match next {
+                    Some(t) => self.set_theme(t),
+                    None => self.set_system_theme(),
+                }
                 self.toast = Some(Toast::info(format!("Theme {}", theme::name(next))));
             }
             Card::Data => self.back_up_now(),
@@ -364,10 +372,14 @@ fn appearance(s: &State, k: &Kit) -> El {
 /// applies it at once and saves it.
 fn theme_picker(s: &State, k: &Kit) -> El {
     let t = theme::tokens(k);
-    let option = |flavour: Theme| {
+    // `None` is System: it shows the swatch of the flavour the desktop picks now.
+    let option = |choice: Option<Theme>| {
+        let flavour = choice.unwrap_or_else(|| s.flavour.get());
         let p = theme::colours(flavour);
         let accent = theme::tokens_of(flavour).accent;
-        let on = flavour == s.settings.theme;
+        let on = choice.is_none() == s.settings.system_theme
+            && (choice.is_none() || flavour == s.settings.theme);
+        let name = theme::name(choice);
         let swatch = row().key("swatch").gap(3.0).children(
             [p.base, p.surface1, p.text, accent, p.green, p.peach, p.red].map(|c| {
                 rune::el()
@@ -377,7 +389,7 @@ fn theme_picker(s: &State, k: &Kit) -> El {
                     .border(1.0, t.border)
             }),
         );
-        let mut b = Button::new(theme::name(flavour))
+        let mut b = Button::new(name)
             .variant(if on {
                 ButtonVariant::Ghost
             } else {
@@ -389,11 +401,14 @@ fn theme_picker(s: &State, k: &Kit) -> El {
                     .gap(8.0)
                     .items_center()
                     .child(swatch)
-                    .child(text(theme::name(flavour)).font(font).color(ink))
+                    .child(text(name).font(font).color(ink))
             })
-            .on_press(move |s: &mut State| s.set_theme(flavour))
+            .on_press(move |s: &mut State| match choice {
+                Some(t) => s.set_theme(t),
+                None => s.set_system_theme(),
+            })
             .build(k)
-            .key(format!("theme-{}", flavour.as_str()));
+            .key(format!("theme-{}", choice.map_or("system", Theme::as_str)));
         // The chosen flavour sits pressed in.
         if on {
             for sh in t.inset() {
@@ -406,7 +421,7 @@ fn theme_picker(s: &State, k: &Kit) -> El {
         .key("theme-row")
         .flex_wrap()
         .gap(12.0)
-        .children(Theme::ALL.map(option))
+        .children([None].into_iter().chain(Theme::ALL.map(Some)).map(option))
 }
 
 /// The zoom buttons, the same as Ctrl+- / Ctrl+0 / Ctrl+=.

@@ -142,12 +142,13 @@ pub fn colours(theme: Theme) -> Palette {
 pub const FONT_FAMILY: &str = "JetBrainsMono Nerd Font Propo";
 
 /// The flavour's name as the picker shows it.
-pub fn name(theme: Theme) -> &'static str {
+pub fn name(theme: Option<Theme>) -> &'static str {
     match theme {
-        Theme::Mocha => "Mocha",
-        Theme::Macchiato => "Macchiato",
-        Theme::Frappe => "Frappé",
-        Theme::Latte => "Latte",
+        None => "System",
+        Some(Theme::Mocha) => "Mocha",
+        Some(Theme::Macchiato) => "Macchiato",
+        Some(Theme::Frappe) => "Frappé",
+        Some(Theme::Latte) => "Latte",
     }
 }
 
