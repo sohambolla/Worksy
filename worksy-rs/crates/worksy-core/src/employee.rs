@@ -340,12 +340,25 @@ impl Db {
     /// Active employees whose name, email or phone contains `query` (any case), in `agency`
     /// when given, by name. A blank query lists all.
     pub fn employees(&self, query: &str, agency: Option<i64>) -> Result<Vec<ListedEmployee>> {
+        self.employees_filtered(query, agency, Some(true))
+    }
+
+    /// Employees matching `query` (any case), `agency`, and optionally `active` (`Some(true)` for
+    /// active, `Some(false)` for inactive, `None` for all), by name.
+    pub fn employees_filtered(
+        &self,
+        query: &str,
+        agency: Option<i64>,
+        active: Option<bool>,
+    ) -> Result<Vec<ListedEmployee>> {
+        let active_val = active.map(i32::from);
         let mut found = self.select::<Employee>(
-            "active = 1 AND (?2 IS NULL OR agency_id = ?2) AND (instr(lower(full_name), lower(?1)) > 0 \
+            "(?3 IS NULL OR active = ?3) AND (?2 IS NULL OR agency_id = ?2) \
+             AND (instr(lower(full_name), lower(?1)) > 0 \
              OR instr(lower(email), lower(?1)) > 0 OR instr(phone, ?1) > 0)",
-            params![query.trim(), agency],
+            params![query.trim(), agency, active_val],
         )?;
-        found.sort_by(|a, b| a.full_name.cmp(&b.full_name));
+        found.sort_by(|a, b| a.full_name.cmp(&b.full_name).then(a.id.cmp(&b.id)));
         let agencies: HashMap<i64, String> = self
             .all::<Agency>()?
             .into_iter()
@@ -451,19 +464,25 @@ impl Db {
         self.employee(id)
     }
 
-    /// Deactivates the employee and their login, as the old app did. Their attendance, leave
-    /// and history rows are kept.
-    pub fn delete_employee(&self, id: i64) -> Result<()> {
-        if self
+    /// Deactivates the employee with their last working day (`exit_date`) and turns off their
+    /// login, as the old app did. Their attendance, leave and history rows are kept.
+    pub fn delete_employee(&self, id: i64, exit_date: Date) -> Result<()> {
+        let Some(e) = self
             .select::<Employee>("id = ?1 AND active = 1", [id])?
-            .is_empty()
-        {
+            .pop()
+        else {
             return refused("Employee not found");
+        };
+        if exit_date < e.date_of_joining {
+            return refused(format!(
+                "Exit date cannot be before date of joining ({})",
+                e.date_of_joining
+            ));
         }
         let tx = self.conn().unchecked_transaction()?;
         tx.execute(
-            "UPDATE employees SET active = 0, updated_at = datetime('now') WHERE id = ?1",
-            [id],
+            "UPDATE employees SET active = 0, exit_date = ?1, updated_at = datetime('now') WHERE id = ?2",
+            params![exit_date, id],
         )?;
         tx.execute(
             "UPDATE users SET active = 0, updated_at = datetime('now') WHERE employee_id = ?1",
@@ -471,6 +490,31 @@ impl Db {
         )?;
         tx.commit()?;
         Ok(())
+    }
+
+    /// Reactivates an inactive employee, clearing `exit_date`, and turns their login back on.
+    pub fn reactivate_employee(&self, id: i64) -> Result<Employee> {
+        let e = self.employee(id)?;
+        if e.active {
+            return refused("Employee is already active");
+        }
+        if self
+            .select::<Agency>("id = ?1 AND active = 1", [e.agency_id])?
+            .is_empty()
+        {
+            return refused("Cannot reactivate an employee whose agency is inactive");
+        }
+        let tx = self.conn().unchecked_transaction()?;
+        tx.execute(
+            "UPDATE employees SET active = 1, exit_date = NULL, updated_at = datetime('now') WHERE id = ?1",
+            [id],
+        )?;
+        tx.execute(
+            "UPDATE users SET active = 1, updated_at = datetime('now') WHERE employee_id = ?1",
+            [id],
+        )?;
+        tx.commit()?;
+        self.employee(id)
     }
 }
 

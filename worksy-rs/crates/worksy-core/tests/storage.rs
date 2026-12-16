@@ -90,6 +90,20 @@ fn migrate_copies_rows_and_leaves_source_bytes_unchanged() {
     assert_eq!(doctor.integrity, "ok");
     assert_eq!(doctor.foreign_key_violations, 0);
     assert_eq!(doctor.schema, Ok(worksy_core::LATEST_VERSION));
+
+    // Migration 0009 backfills inactive employees' exit_date once from date(updated_at).
+    for e in db.all::<Employee>().unwrap() {
+        if e.active {
+            assert_eq!(e.exit_date, None, "active employee {}", e.id);
+        } else {
+            assert_eq!(
+                e.exit_date,
+                Some(Date(e.updated_at.0.date())),
+                "inactive employee {}",
+                e.id
+            );
+        }
+    }
 }
 
 #[test]

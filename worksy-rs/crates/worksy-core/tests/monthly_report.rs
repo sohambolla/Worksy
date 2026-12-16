@@ -271,19 +271,9 @@ fn days_before_joining_and_after_leaving_are_not_counted() {
     let leaver = employee(&db, agency, 2, "2026-01-01");
     let gone = employee(&db, agency, 3, "2026-01-01");
     let future = employee(&db, agency, 4, "2026-12-01");
-    db.delete_employee(leaver).unwrap();
-    db.delete_employee(gone).unwrap();
     // Deactivated on the 20th; `gone` in October.
-    let left = |id: i64, at: &str| {
-        db.conn()
-            .execute(
-                "UPDATE employees SET updated_at = ?1 WHERE id = ?2",
-                (at, id),
-            )
-            .unwrap()
-    };
-    left(leaver, "2026-11-20 10:00:00");
-    left(gone, "2026-10-31 10:00:00");
+    db.delete_employee(leaver, d("2026-11-20")).unwrap();
+    db.delete_employee(gone, d("2026-10-31")).unwrap();
     let report = db.monthly_report(2026, 11, &Scope::All).unwrap();
     let ids: Vec<i64> = report.rows.iter().map(|r| r.employee_id).collect();
     assert_eq!(
@@ -305,6 +295,74 @@ fn days_before_joining_and_after_leaving_are_not_counted() {
         [20., 0., 0., 4., 0., 0., 0., 16., 4.]
     );
     assert_eq!(report.rows[1].days[20], ReportDay::NotEmployed);
+}
+
+#[test]
+fn exit_date_drives_report_and_survives_later_updates() {
+    let (_t, db, agency) = setup();
+    db.set_today(Some(d("2026-12-03")));
+    let id = employee(&db, agency, 1, "2026-01-01");
+    db.delete_employee(id, d("2026-11-10")).unwrap();
+
+    let nov = db
+        .monthly_report(2026, 11, &Scope::Employees(vec![id]))
+        .unwrap();
+    assert_eq!(nov.rows.len(), 1);
+    assert_eq!(nov.rows[0].total_days, 10.0);
+    assert!(
+        db.monthly_report(2026, 12, &Scope::Employees(vec![id]))
+            .unwrap()
+            .rows
+            .is_empty(),
+        "employee left in November, so December excludes them even though deactivated in December"
+    );
+
+    // Editing the inactive employee later updates updated_at without changing exit_date or
+    // rewriting November's report.
+    db.update_employee(
+        id,
+        &EmployeeInput {
+            full_name: "Employee 01 Updated".into(),
+            email: "e1@example.invalid".into(),
+            phone: "9000000001".into(),
+            agency_id: Some(agency),
+            date_of_joining: "2026-01-01".into(),
+            ..EmployeeInput::default()
+        },
+    )
+    .unwrap();
+    db.conn()
+        .execute(
+            "UPDATE employees SET updated_at = '2026-12-15 00:10:00' WHERE id = ?1",
+            [id],
+        )
+        .unwrap();
+
+    let e = db
+        .select::<worksy_core::models::Employee>("id = ?1", [id])
+        .unwrap()
+        .pop()
+        .unwrap();
+    assert_eq!(e.exit_date, Some(d("2026-11-10")));
+    let nov_after = db
+        .monthly_report(2026, 11, &Scope::Employees(vec![id]))
+        .unwrap();
+    assert_eq!(nov_after.rows[0].total_days, 10.0);
+    assert!(
+        db.monthly_report(2026, 12, &Scope::Employees(vec![id]))
+            .unwrap()
+            .rows
+            .is_empty()
+    );
+
+    // Reactivating clears exit_date.
+    let reactivated = db.reactivate_employee(id).unwrap();
+    assert!(reactivated.active);
+    assert_eq!(reactivated.exit_date, None);
+    let nov_reactivated = db
+        .monthly_report(2026, 11, &Scope::Employees(vec![id]))
+        .unwrap();
+    assert_eq!(nov_reactivated.rows[0].total_days, 30.0);
 }
 
 #[test]

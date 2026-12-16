@@ -107,8 +107,8 @@ pub enum Action {
     RemoveHoliday(i64),
     /// Delete the agency (id, name).
     DeleteAgency(i64, String),
-    /// Delete the employee (id, name).
-    DeleteEmployee(i64, String),
+    /// Reactivate an inactive employee (id, name).
+    ReactivateEmployee(i64, String),
     /// Move a resolved flag back to another status.
     SetFlagStatus(i64, worksy_core::models::FlagStatus),
     /// Delete the attendance record (id, employee name).
@@ -508,7 +508,9 @@ impl State {
     pub fn form_open(&self) -> bool {
         match self.route {
             Route::Shell(Section::Agencies) => self.agencies.form.is_some(),
-            Route::Shell(Section::Employees) => self.employees.form.is_some(),
+            Route::Shell(Section::Employees) => {
+                self.employees.form.is_some() || self.employees.deactivate.is_some()
+            }
             Route::Shell(Section::Calendar) => self.holidays.form.is_some(),
             Route::Shell(Section::Flags) => self.flags.review.is_some(),
             Route::Shell(Section::Attendance) => self.attendance.form.is_some(),
@@ -534,7 +536,13 @@ impl State {
     pub fn save_form(&mut self, tx: &mut Tx) {
         match self.route {
             Route::Shell(Section::Agencies) => self.save_agency_form(tx),
-            Route::Shell(Section::Employees) => self.save_employee_form(tx),
+            Route::Shell(Section::Employees) => {
+                if self.employees.deactivate.is_some() {
+                    self.save_deactivate_form(tx);
+                } else {
+                    self.save_employee_form(tx);
+                }
+            }
             Route::Shell(Section::Calendar) => self.save_holiday(tx),
             Route::Shell(Section::Flags) => self.resolve_reviewed_flag(tx),
             Route::Shell(Section::Attendance) => self.save_attendance_form(tx),
@@ -559,7 +567,7 @@ impl State {
             }
             Action::RemoveHoliday(id) => self.remove_holiday(id),
             Action::DeleteAgency(id, name) => self.delete_agency(id, &name),
-            Action::DeleteEmployee(id, name) => self.delete_employee(id, &name),
+            Action::ReactivateEmployee(id, name) => self.reactivate_employee(id, &name),
             Action::SetFlagStatus(id, status) => self.apply_flag_status(id, status),
             Action::DeleteAttendance(id, name) => self.delete_attendance(id, &name),
         }

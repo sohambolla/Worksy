@@ -3,7 +3,7 @@
 
 use std::path::Path;
 
-use worksy_core::models::{AttendanceRecord, Employee, LeaveTransaction, User};
+use worksy_core::models::{AttendanceRecord, Date, Employee, LeaveTransaction, User};
 use worksy_core::{Db, EmployeeInput, Error, PHOTO_MAX_BYTES};
 
 const FIXTURE: &str = concat!(
@@ -280,11 +280,13 @@ fn delete_hides_the_employee_and_their_login_and_keeps_history() {
     let db = fixture_db(tmp.path());
     let attendance = db.all::<AttendanceRecord>().unwrap();
     let ledger = db.all::<LeaveTransaction>().unwrap();
-    db.delete_employee(5).unwrap();
+    let exit_date: Date = "2026-11-20".parse().unwrap();
+    db.delete_employee(5, exit_date).unwrap();
 
     assert!(names(&db, "Employee 5", None).is_empty());
     let e = db.select::<Employee>("id = 5", []).unwrap().pop().unwrap();
     assert!(!e.active, "the row stays, inactive");
+    assert_eq!(e.exit_date, Some(exit_date));
     let u = db
         .select::<User>("employee_id = 5", [])
         .unwrap()
@@ -294,12 +296,85 @@ fn delete_hides_the_employee_and_their_login_and_keeps_history() {
     assert_eq!(db.all::<AttendanceRecord>().unwrap(), attendance);
     assert_eq!(db.all::<LeaveTransaction>().unwrap(), ledger);
 
-    assert_eq!(refusal(db.delete_employee(5)), "Employee not found");
-    assert_eq!(refusal(db.delete_employee(999)), "Employee not found");
+    assert_eq!(
+        refusal(db.delete_employee(5, exit_date)),
+        "Employee not found"
+    );
+    assert_eq!(
+        refusal(db.delete_employee(999, exit_date)),
+        "Employee not found"
+    );
+    // Refuses an exit date before date_of_joining.
+    assert_eq!(
+        refusal(db.delete_employee(3, "2025-08-31".parse().unwrap())),
+        "Exit date cannot be before date of joining (2025-09-01)"
+    );
     // The email stays taken, as in the old app (the column is unique).
     assert_eq!(
         refusal(db.create_employee(&input("A", "employee5@example.invalid", 3))),
         "An employee with this email already exists"
+    );
+}
+
+#[test]
+fn update_keeps_exit_date_and_reactivate_clears_it() {
+    let tmp = tempfile::tempdir().unwrap();
+    let db = fixture_db(tmp.path());
+    let exit_date: Date = "2026-11-10".parse().unwrap();
+    db.delete_employee(5, exit_date).unwrap();
+
+    let inactive = db
+        .employees_filtered("Employee 5", None, Some(false))
+        .unwrap();
+    assert_eq!(inactive.len(), 1);
+    assert_eq!(inactive[0].employee.exit_date, Some(exit_date));
+    assert!(
+        db.employees_filtered("Employee 5", None, None)
+            .unwrap()
+            .len()
+            == 1
+    );
+
+    // Updating an inactive employee preserves exit_date.
+    let updated = db
+        .update_employee(
+            5,
+            &EmployeeInput {
+                full_name: "Employee 5 Edited".into(),
+                email: "employee5@example.invalid".into(),
+                phone: "9000000005".into(),
+                agency_id: Some(inactive[0].employee.agency_id),
+                date_of_joining: inactive[0].employee.date_of_joining.to_string(),
+                ..EmployeeInput::default()
+            },
+        )
+        .unwrap();
+    assert!(!updated.active);
+    assert_eq!(updated.exit_date, Some(exit_date));
+
+    // Reactivating clears exit_date and turns the login back on.
+    let reactivated = db.reactivate_employee(5).unwrap();
+    assert!(reactivated.active);
+    assert_eq!(reactivated.exit_date, None);
+    let u = db
+        .select::<User>("employee_id = 5", [])
+        .unwrap()
+        .pop()
+        .unwrap();
+    assert!(u.active);
+    assert!(!names(&db, "Employee 5 Edited", None).is_empty());
+
+    assert_eq!(
+        refusal(db.reactivate_employee(5)),
+        "Employee is already active"
+    );
+    assert_eq!(refusal(db.reactivate_employee(999)), "Employee not found");
+
+    // Refuses reactivating an employee whose agency is inactive (Employee 1's Agency 4).
+    db.delete_agency(4).unwrap();
+    assert_eq!(
+        refusal(db.reactivate_employee(1)),
+        "Cannot reactivate an employee whose agency is inactive"
     );
 }
 

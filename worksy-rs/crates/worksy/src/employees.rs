@@ -10,7 +10,7 @@ use rune::{
 use rune_kit::{
     Button, ButtonVariant, Cell, ControlSize, Field, Kit, Select, TableState, TextInput,
 };
-use worksy_core::models::Agency;
+use worksy_core::models::{Agency, Date};
 use worksy_core::{EmployeeInput, ImportReport, ImportRow, ListedEmployee};
 
 use crate::keymap::{Cmd, Cursor};
@@ -37,8 +37,55 @@ pub struct Importing {
 pub enum Picker {
     /// The list's agency filter.
     Filter,
+    /// The list's active/inactive status filter.
+    Status,
     /// The form's agency.
     Agency,
+}
+
+/// Which employees the list shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum StatusFilter {
+    #[default]
+    Active,
+    Inactive,
+    All,
+}
+
+impl StatusFilter {
+    const ALL: [Self; 3] = [Self::Active, Self::Inactive, Self::All];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Active => "Active",
+            Self::Inactive => "Inactive",
+            Self::All => "All",
+        }
+    }
+
+    fn active_param(self) -> Option<bool> {
+        match self {
+            Self::Active => Some(true),
+            Self::Inactive => Some(false),
+            Self::All => None,
+        }
+    }
+
+    fn from_label(s: &str) -> Self {
+        match s {
+            "Inactive" => Self::Inactive,
+            "All" => Self::All,
+            _ => Self::Active,
+        }
+    }
+
+    fn next(self) -> Self {
+        match self {
+            Self::Active => Self::Inactive,
+            Self::Inactive => Self::All,
+            Self::All => Self::Active,
+        }
+    }
 }
 
 #[derive(Default)]
@@ -46,11 +93,16 @@ pub struct Page {
     pub query: TextEdit,
     /// The agency filter; `None` is every agency.
     pub agency: Option<i64>,
+    /// Active, inactive, or all employees.
+    pub status: StatusFilter,
     /// Active agencies, for the filter and the picker.
     pub agencies: Vec<Agency>,
     pub list: Vec<ListedEmployee>,
     /// The open form: a new employee (`Some(None)`) or editing one.
     pub form: Option<Option<i64>>,
+    /// The open deactivate modal: `(employee_id, full_name)`.
+    pub deactivate: Option<(i64, String)>,
+    pub exit_date: TextEdit,
     pub name: TextEdit,
     pub email: TextEdit,
     pub phone: TextEdit,
@@ -93,7 +145,9 @@ impl State {
     pub fn load_employees(&mut self) {
         let p = &self.employees;
         let loaded = self.db().agencies("").and_then(|a| {
-            let list = self.db().employees(&p.query.text, p.agency)?;
+            let list =
+                self.db()
+                    .employees_filtered(&p.query.text, p.agency, p.status.active_param())?;
             Ok((a, list))
         });
         match loaded {
@@ -105,6 +159,13 @@ impl State {
     pub fn filter_employees(&mut self, agency: Option<i64>) {
         self.employees.agency = agency;
         self.employees.picker = None;
+        self.load_employees();
+    }
+
+    pub fn set_employee_status(&mut self, status: StatusFilter) {
+        self.employees.status = status;
+        self.employees.picker = None;
+        self.employees.cursor = Cursor::default();
         self.load_employees();
     }
 
@@ -226,26 +287,74 @@ impl State {
 
     pub fn ask_delete_employee(&mut self, e: &ListedEmployee) {
         let e = &e.employee;
-        self.confirm = Some(Confirm {
-            title: "Delete employee?".into(),
-            body: format!(
-                "Remove {} from active employees? Their login is turned off. Their attendance, \
-                 leave and history are kept.",
-                e.full_name
-            ),
-            verb: "Delete employee".into(),
-            action: Action::DeleteEmployee(e.id, e.full_name.clone()),
-        });
+        if !e.active {
+            return;
+        }
+        self.employees
+            .cursor
+            .select(&self.employees.list, |x| x.employee.id == e.id);
+        self.employees.exit_date = TextEdit::new(self.db().today().to_string());
+        self.employees.deactivate = Some((e.id, e.full_name.clone()));
+        self.employees.picker = None;
+        self.form_error = None;
     }
 
-    pub fn delete_employee(&mut self, id: i64, name: &str) {
-        match self.db().delete_employee(id) {
+    pub fn close_deactivate_form(&mut self) {
+        self.employees.deactivate = None;
+        self.form_error = None;
+    }
+
+    pub fn save_deactivate_form(&mut self, tx: &mut Tx) {
+        let Some((id, name)) = self.employees.deactivate.clone() else {
+            return;
+        };
+        let Ok(exit_date) = self.employees.exit_date.text.trim().parse::<Date>() else {
+            self.form_error = Some("Exit date must be a real date written YYYY-MM-DD".into());
+            return;
+        };
+        match self.db().delete_employee(id, exit_date) {
             Ok(()) => {
+                self.close_deactivate_form();
                 if self.employees.form == Some(Some(id)) {
                     self.close_employee_form();
                 }
                 self.load_employees();
-                self.toast = Some(Toast::info(format!("{name} removed")));
+                tx.blur();
+                if self
+                    .employees
+                    .cursor
+                    .select(&self.employees.list, |e| e.employee.id == id)
+                {
+                    tx.scroll_into_view_in("employee-table", format!("employee-{id}"));
+                }
+                self.toast = Some(Toast::info(format!("{name} deactivated")));
+            }
+            Err(e) => self.form_error = Some(e.to_string()),
+        }
+    }
+
+    pub fn ask_reactivate_employee(&mut self, e: &ListedEmployee) {
+        let e = &e.employee;
+        if e.active {
+            return;
+        }
+        self.confirm = Some(Confirm {
+            title: "Reactivate employee?".into(),
+            body: format!(
+                "Restore {} to active employees? Their login is turned back on and their exit \
+                 date is cleared.",
+                e.full_name
+            ),
+            verb: "Reactivate".into(),
+            action: Action::ReactivateEmployee(e.id, e.full_name.clone()),
+        });
+    }
+
+    pub fn reactivate_employee(&mut self, id: i64, name: &str) {
+        match self.db().reactivate_employee(id) {
+            Ok(_) => {
+                self.load_employees();
+                self.toast = Some(Toast::info(format!("{name} reactivated")));
             }
             Err(e) => self.toast = Some(Toast::error(e.to_string())),
         }
@@ -357,6 +466,11 @@ impl State {
                 p.picker = Some(Picker::Filter);
                 return;
             }
+            Cmd::NextFilter => {
+                let next = p.status.next();
+                self.set_employee_status(next);
+                return;
+            }
             Cmd::New => {
                 self.open_employee_form(None);
                 return tx.focus("employee-name", true);
@@ -373,18 +487,28 @@ impl State {
                 self.open_employee_form(Some(&e));
                 tx.focus("employee-name", true);
             }
-            Cmd::Delete => self.ask_delete_employee(&e),
+            Cmd::Delete => {
+                self.ask_delete_employee(&e);
+                if self.employees.deactivate.is_some() {
+                    tx.focus("employee-exit-date", true);
+                }
+            }
+            Cmd::Reactivate => self.ask_reactivate_employee(&e),
             _ => {}
         }
     }
 
-    /// Esc: closes the import dialog, else an open drop-down, else the form.
+    /// Esc: closes the import dialog, else an open drop-down, else the deactivate or edit form.
     pub fn employee_escape(&mut self) {
         if self.employees.import.take().is_some() {
             return;
         }
         if self.employees.picker.take().is_none() {
-            self.close_employee_form();
+            if self.employees.deactivate.is_some() {
+                self.close_deactivate_form();
+            } else {
+                self.close_employee_form();
+            }
         }
     }
 }
@@ -468,6 +592,18 @@ pub fn page(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
             s.filter_employees(id);
         })
         .build(k, layer);
+    let status_labels: Vec<&str> = StatusFilter::ALL.iter().map(|s| s.label()).collect();
+    let status_filter = Select::new("employee-status-filter", &status_labels)
+        .label("Filter by status")
+        .current(Some(p.status.label()))
+        .width(120.0)
+        .open(p.picker == Some(Picker::Status))
+        .on_toggle(|s: &mut State| toggle(s, Picker::Status))
+        .on_close(|s: &mut State| s.employees.picker = None)
+        .on_choose(|s: &mut State, v: &str, _: &mut Tx| {
+            s.set_employee_status(StatusFilter::from_label(v));
+        })
+        .build(k, layer);
     let centre = vec![
         search(
             k,
@@ -478,6 +614,7 @@ pub fn page(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
             State::load_employees,
         ),
         filter,
+        status_filter,
     ];
     let add = Button::new("Add employee")
         .variant(ButtonVariant::Contrast)
@@ -520,6 +657,7 @@ pub fn page(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
     if let Some(id) = p.form {
         form_modal(s, k, id, layer);
     }
+    deactivate_modal(s, k, layer);
     import_dialog(s, k, layer);
     page = page.child(
         Panel::new("employee-panel")
@@ -658,14 +796,50 @@ fn form_modal(s: &State, k: &Kit, id: Option<i64>, layer: &mut Vec<El>) {
     .build(s, k, layer);
 }
 
+fn deactivate_modal(s: &State, k: &Kit, layer: &mut Vec<El>) {
+    let Some((_, name)) = &s.employees.deactivate else {
+        return;
+    };
+    FormModal::new(
+        "employee-deactivate",
+        "Deactivate employee",
+        State::close_deactivate_form,
+    )
+    .subtitle(name.clone())
+    .note(
+        "Remove from active employees? Their login is turned off. Their attendance, leave and \
+         history are kept.",
+    )
+    .child(
+        Field::new()
+            .label("Exit date (last working day, YYYY-MM-DD)")
+            .control(
+                TextInput::new(&s.employees.exit_date)
+                    .label("Exit date (last working day, YYYY-MM-DD)")
+                    .placeholder("2026-12-31")
+                    .width(None)
+                    .on_edit(|s: &mut State| &mut s.employees.exit_date)
+                    .on_submit(|s: &mut State, tx: &mut Tx| s.save_deactivate_form(tx))
+                    .build(k)
+                    .key("employee-exit-date"),
+            )
+            .build(k),
+    )
+    .save("Deactivate", State::save_deactivate_form)
+    .build(s, k, layer);
+}
+
 fn table(s: &State, k: &Kit) -> El {
     let p = &s.employees;
-    let empty = if p.query.text.trim().is_empty() && p.agency.is_none() {
-        "No employees yet. Add one to get started."
-    } else {
-        "No employees match the search."
-    };
-    DataTable::new(
+    let empty =
+        if p.query.text.trim().is_empty() && p.agency.is_none() && p.status == StatusFilter::Active
+        {
+            "No employees yet. Add one to get started."
+        } else {
+            "No employees match the filter."
+        };
+    let show_inactive = p.status != StatusFilter::Active;
+    let mut t = DataTable::new(
         "employee-table",
         (|s| &s.employees.table, |s| &mut s.employees.table),
         |s| s.employees.list.len(),
@@ -682,8 +856,14 @@ fn table(s: &State, k: &Kit) -> El {
         Align::End,
     )
     .low()
-    .column("username", "Username", 140.0, Align::Start)
-    .cells(|s, i, col| {
+    .column("username", "Username", 140.0, Align::Start);
+    if show_inactive {
+        t = t
+            .fit("status", "Status", ["Active", "Inactive"], Align::Start)
+            .date("exit_date", "Exit date")
+            .low();
+    }
+    t.cells(|s, i, col| {
         let l = &s.employees.list[i];
         let e = &l.employee;
         match col {
@@ -691,18 +871,34 @@ fn table(s: &State, k: &Kit) -> El {
             "agency" => Cell::text(&l.agency_name),
             "email" => Cell::text(&e.email),
             "phone" => Cell::text(&e.phone).mono(),
+            "status" => Cell::text(if e.active { "Active" } else { "Inactive" }),
+            "exit_date" => {
+                Cell::text(e.exit_date.map_or_else(String::new, |d| d.to_string())).mono()
+            }
             _ => Cell::text(l.username.clone().unwrap_or_default()).muted(),
         }
     })
-    .actions(150.0, |s, i, k| {
+    .actions(if show_inactive { 190.0 } else { 150.0 }, |s, i, k| {
         let l = &s.employees.list[i];
-        let (edit, del) = (l.clone(), l.clone());
+        let (edit, action) = (l.clone(), l.clone());
+        let second = if l.employee.active {
+            row_button_tx(k, "delete", "Delete", move |s, tx| {
+                s.ask_delete_employee(&action);
+                if s.employees.deactivate.is_some() {
+                    tx.focus("employee-exit-date", true);
+                }
+            })
+        } else {
+            row_button(k, "reactivate", "Reactivate", move |s| {
+                s.ask_reactivate_employee(&action);
+            })
+        };
         vec![
             row_button_tx(k, "edit", "Edit", move |s, tx| {
                 s.open_employee_form(Some(&edit));
                 tx.focus("employee-name", true);
             }),
-            row_button(k, "delete", "Delete", move |s| s.ask_delete_employee(&del)),
+            second,
         ]
     })
     .selection(p.cursor.row, |s, i| s.employees.cursor.row = i)
