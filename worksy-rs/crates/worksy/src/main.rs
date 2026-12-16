@@ -3041,6 +3041,141 @@ mod tests {
         assert_eq!(marked, 3, "agency 3's two, and employee 5");
     }
 
+    /// #136: when employees come from different source dates, the preview lists each employee's
+    /// source date, uses a neutral heading/note, and toasts accurately.
+    #[test]
+    fn copy_day_mixed_source_dates_show_in_preview_and_toast() {
+        let tmp = tempfile::tempdir().unwrap();
+        let s = copy_state(tmp.path());
+        let db = s.db();
+        db.mark_attendance(
+            "2026-11-26".parse().unwrap(),
+            &[worksy_core::Mark {
+                employee_id: 22,
+                status: AttendanceStatus::OnSite,
+                attendance_type: None,
+                remarks: Some("early".into()),
+            }],
+            "admin",
+        )
+        .unwrap();
+        db.mark_attendance(
+            "2026-11-27".parse().unwrap(),
+            &[worksy_core::Mark {
+                employee_id: 22,
+                status: AttendanceStatus::WeeklyOff,
+                attendance_type: None,
+                remarks: None,
+            }],
+            "admin",
+        )
+        .unwrap();
+
+        let mut rt = runtime(s);
+        rt.update(|s, _| s.filter_attendance(Some(3)));
+        press(&mut rt, "Y");
+
+        let title = rt
+            .elements()
+            .iter()
+            .find(|e| e.path.ends_with("/copy-day-dialog/header/modal-title"))
+            .and_then(|e| e.text.clone());
+        assert_eq!(
+            title.as_deref(),
+            Some("Copy previous working day to Mon 30 Nov")
+        );
+        let note = rt
+            .elements()
+            .iter()
+            .find(|e| e.path.ends_with("/modal-note"))
+            .and_then(|e| e.text.clone())
+            .unwrap_or_default();
+        assert!(
+            note.contains("across multiple source dates (see Source)"),
+            "{note}"
+        );
+
+        let cell_text = |rt: &mut Runtime<State>, emp_id: i64| -> Vec<String> {
+            let prefix = format!("/rows/copy-{emp_id}/source/");
+            rt.elements()
+                .iter()
+                .filter(|e| e.path.contains(&prefix))
+                .filter_map(|e| e.text.clone())
+                .collect()
+        };
+        assert_eq!(cell_text(&mut rt, 22), vec!["Thu 26 Nov"]);
+        assert_eq!(cell_text(&mut rt, 23), vec!["Fri 27 Nov"]);
+
+        // Copy both: toast says previous working days.
+        press(&mut rt, "y");
+        assert_eq!(
+            toast_text(&mut rt).as_deref(),
+            Some("Copied 2 marks from previous working days")
+        );
+        rt.update(|s, _| {
+            assert_eq!(status_of(s, 22), Some(AttendanceStatus::OnSite));
+            assert_eq!(status_of(s, 23), Some(AttendanceStatus::Present));
+        });
+
+        // Clear Mon 30 for agency 3, copy only employee 22 -> toast names Thu 26 Nov.
+        rt.update(|s, _| {
+            s.db()
+                .conn()
+                .execute(
+                    "DELETE FROM attendance_records WHERE date = '2026-11-30' AND employee_id IN (22, 23)",
+                    [],
+                )
+                .unwrap();
+            s.show_day("2026-11-30".parse().unwrap());
+        });
+        press(&mut rt, "Y");
+        press(&mut rt, "j");
+        press(&mut rt, "x");
+        press(&mut rt, "y");
+        assert_eq!(
+            toast_text(&mut rt).as_deref(),
+            Some("Copied 1 mark from Thu 26 Nov")
+        );
+
+        // Give employee 23 WeeklyOff on Fri 27 too -> all filtered rows share Thu 26 Nov.
+        rt.update(|s, _| {
+            let db = s.db();
+            db.mark_attendance(
+                "2026-11-27".parse().unwrap(),
+                &[worksy_core::Mark {
+                    employee_id: 23,
+                    status: AttendanceStatus::WeeklyOff,
+                    attendance_type: None,
+                    remarks: None,
+                }],
+                "admin",
+            )
+            .unwrap();
+            db.conn()
+                .execute(
+                    "DELETE FROM attendance_records WHERE date = '2026-11-30' AND employee_id IN (22, 23)",
+                    [],
+                )
+                .unwrap();
+            s.show_day("2026-11-30".parse().unwrap());
+        });
+        press(&mut rt, "Y");
+        let shared_title = rt
+            .elements()
+            .iter()
+            .find(|e| e.path.ends_with("/copy-day-dialog/header/modal-title"))
+            .and_then(|e| e.text.clone());
+        assert_eq!(
+            shared_title.as_deref(),
+            Some("Copy Thu 26 Nov to Mon 30 Nov")
+        );
+        press(&mut rt, "y");
+        assert_eq!(
+            toast_text(&mut rt).as_deref(),
+            Some("Copied 2 marks from Thu 26 Nov")
+        );
+    }
+
     /// The record of `employee_id` on the shown day: (status, loss of pay).
     fn lop_of(s: &State, employee_id: i64) -> Option<(AttendanceStatus, f64)> {
         let r = s
