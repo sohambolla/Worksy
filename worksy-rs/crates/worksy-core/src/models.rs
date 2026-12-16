@@ -1,8 +1,8 @@
 //! Rows of the 9 baseline tables, `holidays` (migration 2), `attendance_type` (migration 3),
 //! `loss_of_pay` (migration 4), `ledger_kind` (migration 5), the month carry-forward rules
-//! (migration 6), the employee details (migration 7) and the last sign-in (migration 8),
-//! typed so that reading a row and writing it back stores exactly what TypeORM stored (see
-//! `oracle/README.md`, TypeORM sqlite storage formats).
+//! (migration 6), the employee details (migration 7), the last sign-in (migration 8) and the
+//! exit date (migration 9), typed so that reading a row and writing it back stores exactly what
+//! TypeORM stored (see `oracle/README.md`, TypeORM sqlite storage formats).
 
 use chrono::{NaiveDate, NaiveDateTime};
 use rusqlite::types::{FromSql, FromSqlError, FromSqlResult, ToSql, ToSqlOutput, ValueRef};
@@ -265,6 +265,8 @@ table!(Employee = "employees" {
     department: Option<String>,
     designation: Option<String>,
     project_code: Option<String>,
+    // Last working day when deactivated (migration 9), cleared on reactivation.
+    exit_date: Option<Date>,
 });
 
 table!(AttendanceRecord = "attendance_records" {

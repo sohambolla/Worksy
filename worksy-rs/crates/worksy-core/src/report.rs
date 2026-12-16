@@ -121,9 +121,10 @@ impl MonthReport {
     }
 }
 
-/// The day an inactive employee left: when they were deactivated.
+/// The day an inactive employee left: their stored exit date, falling back to `updated_at`
+/// when unset.
 fn left_on(e: &Employee) -> Option<Date> {
-    (!e.active).then(|| Date(e.updated_at.0.date()))
+    (!e.active).then(|| e.exit_date.unwrap_or_else(|| Date(e.updated_at.0.date())))
 }
 
 impl Db {
@@ -154,7 +155,7 @@ impl Db {
             .collect();
         let mut employees: Vec<Employee> = self
             .select::<Employee>(
-                "date_of_joining <= ?1 AND (active = 1 OR date(updated_at) >= ?2)",
+                "date_of_joining <= ?1 AND (active = 1 OR coalesce(exit_date, date(updated_at)) >= ?2)",
                 params![last, first],
             )?
             .into_iter()

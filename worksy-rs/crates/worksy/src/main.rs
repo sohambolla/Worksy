@@ -857,6 +857,7 @@ mod tests {
         let mut s = employees_state(tmp.path());
         let e = s.employees.list[0].clone();
         s.ask_delete_employee(&e);
+        s.employees.exit_date = TextEdit::new("2026-12-01");
         assert_snapshot("employee_delete_confirm", s);
     }
 
@@ -956,19 +957,77 @@ mod tests {
         press(&mut rt, "d");
         let (asked, want) = read(&mut rt, |s| {
             (
-                s.confirm.as_ref().map(|c| c.action.clone()),
+                s.employees.deactivate.clone(),
                 s.employees.list[1].employee.id,
             )
         });
-        let Some(ui::Action::DeleteEmployee(id, _)) = asked else {
-            panic!("dd asks first: {asked:?}")
+        let Some((id, _)) = asked else {
+            panic!("dd prompts for exit date: {asked:?}")
         };
         assert_eq!(id, want);
+        rt.update(|s, _| s.employees.exit_date = TextEdit::new("2026-11-10"));
+        press(&mut rt, "Enter");
+        rt.update(|s, _| {
+            assert_eq!(s.form_error, None);
+            assert!(s.employees.deactivate.is_none());
+            assert!(s.employees.list.iter().all(|l| l.employee.id != id));
+            let row = s
+                .db()
+                .all::<worksy_core::models::Employee>()
+                .unwrap()
+                .into_iter()
+                .find(|e| e.id == id)
+                .unwrap();
+            assert!(!row.active);
+            assert_eq!(row.exit_date, Some("2026-11-10".parse().unwrap()));
+        });
+
+        // f cycles to Inactive; the deactivated employee shows up and r + y reactivates them.
+        press(&mut rt, "f");
+        assert_eq!(
+            read(&mut rt, |s| s.employees.status),
+            employees::StatusFilter::Inactive
+        );
+        rt.update(|s, _| {
+            assert!(
+                s.employees
+                    .cursor
+                    .select(&s.employees.list, |l| l.employee.id == id)
+            );
+        });
+        press(&mut rt, "r");
+        let reactivating = read(&mut rt, |s| s.confirm.as_ref().map(|c| c.action.clone()));
+        assert_eq!(
+            reactivating,
+            Some(ui::Action::ReactivateEmployee(
+                id,
+                read(&mut rt, |s| s.employees.list[s.employees.cursor.row]
+                    .employee
+                    .full_name
+                    .clone())
+            ))
+        );
         press(&mut rt, "y");
         rt.update(|s, _| {
             assert!(s.confirm.is_none());
             assert!(s.employees.list.iter().all(|l| l.employee.id != id));
+            let row = s
+                .db()
+                .all::<worksy_core::models::Employee>()
+                .unwrap()
+                .into_iter()
+                .find(|e| e.id == id)
+                .unwrap();
+            assert!(row.active);
+            assert_eq!(row.exit_date, None);
         });
+        // Cycle back to Active (Inactive -> All -> Active).
+        press(&mut rt, "f");
+        press(&mut rt, "f");
+        assert_eq!(
+            read(&mut rt, |s| s.employees.status),
+            employees::StatusFilter::Active
+        );
 
         // e edits the selected row; Esc leaves the field, then closes the form.
         press(&mut rt, "e");
@@ -4852,6 +4911,7 @@ mod tests {
                 &[
                     ("employee-search", "panel-centre"),
                     ("employee-agency-filter-trigger", "panel-centre"),
+                    ("employee-status-filter-trigger", "panel-centre"),
                     ("add-employee", "panel-tools"),
                     ("import-employees", "panel-files"),
                     ("employee-export", "panel-files"),
@@ -7387,7 +7447,7 @@ mod tests {
     #[test]
     fn every_screen_uses_embedded_font_and_never_clips_ui_text() {
         type Open = fn(&std::path::Path) -> State;
-        let screens: [(&str, Open); 32] = [
+        let screens: [(&str, Open); 34] = [
             ("first_run", |d| State::new(d.to_path_buf(), None)),
             ("refused", |d| {
                 State::refused(d.to_path_buf(), "Database corrupt".into())
@@ -7430,10 +7490,22 @@ mod tests {
                 s
             }),
             ("employees", employees_state),
+            ("employees_inactive", |d| {
+                let mut s = employees_state(d);
+                s.set_employee_status(employees::StatusFilter::Inactive);
+                s
+            }),
             ("employee_edit", |d| {
                 let mut s = employees_state(d);
                 let first = s.employees.list[0].clone();
                 s.open_employee_form(Some(&first));
+                s
+            }),
+            ("employee_deactivate", |d| {
+                let mut s = employees_state(d);
+                let first = s.employees.list[0].clone();
+                s.ask_delete_employee(&first);
+                s.employees.exit_date = TextEdit::new("2026-12-01");
                 s
             }),
             ("agencies", agencies_state),

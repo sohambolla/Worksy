@@ -70,6 +70,8 @@ pub enum Cmd {
     AgencyFilter,
     /// The next status filter chip.
     NextFilter,
+    /// Reactivate the selected inactive employee.
+    Reactivate,
     SetFlag(FlagStatus),
     ImportEmployees,
     /// Pick an opening-balance workbook (#19).
@@ -336,6 +338,13 @@ const FLAGS: &[Binding] = &[
 ];
 const EMPLOYEES: &[Binding] = &[
     bind(&["a"], "Filter by agency", Screen, AgencyFilter),
+    bind(&["f"], "Next status filter", Screen, NextFilter),
+    bind(
+        &["r"],
+        "Reactivate the selected employee",
+        Screen,
+        Reactivate,
+    ),
     bind(
         &["I"],
         "Import employees from Excel",

@@ -426,12 +426,13 @@ fn the_migration_adds_four_null_details() {
         .unwrap()
         .map(Result::unwrap)
         .collect();
-    assert!(cols.ends_with(&[
-        "employee_code".into(),
-        "department".into(),
-        "designation".into(),
-        "project_code".into()
-    ]));
+    assert!(cols.windows(4).any(|w| w
+        == [
+            "employee_code".to_string(),
+            "department".to_string(),
+            "designation".to_string(),
+            "project_code".to_string(),
+        ]));
     let set: i64 = db
         .conn()
         .query_row(
