@@ -66,12 +66,14 @@
           "balance": 3.75,
           "leaves_per_month": 1.25,
           "total_eligible_months": 3,
-          "projected_year_end": 3.75,
+          "projected_year_end": 0,
           "employee_name": "Accrual Employee",
           "agency_name": "Accrual Employee",
           "date_of_joining": "2026-10-17"
         }
-      }
+      },
+      "superseded_by": "#143",
+      "superseded_reason": "Projection models the lapses still to come: no month carry-forward and no year carry-forward, so Dec 2026 lapses the 3.75 days and the year ends at 0"
     },
     {
       "call": "projected_balance",
@@ -93,12 +95,14 @@
           "balance": 3.75,
           "leaves_per_month": 1.25,
           "total_eligible_months": 3,
-          "projected_year_end": 3.75,
+          "projected_year_end": 0,
           "employee_name": "Accrual Employee",
           "agency_name": "Accrual Employee",
           "date_of_joining": "2026-10-17"
         }
-      }
+      },
+      "superseded_by": "#143",
+      "superseded_reason": "Projection models the lapses still to come: no month carry-forward and no year carry-forward, so Dec 2026 lapses the 3.75 days and the year ends at 0"
     }
   ],
   "expect_state": {

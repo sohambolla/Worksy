@@ -8,7 +8,7 @@ use chrono::{Datelike, NaiveDate};
 use rusqlite::params;
 
 use crate::db::{Db, Error, Result};
-use crate::leave::{month_start, round_days};
+use crate::leave::{Period, carry_forward as policy_carry, month_end, month_start, round_days};
 use crate::models::{Date, Employee, LeaveTransaction, LeaveTransactionType as T, LedgerKind};
 
 fn refused<T>(msg: impl Into<String>) -> Result<T> {
@@ -116,9 +116,23 @@ impl Db {
                         (m, y) = (1, y + 1);
                     }
                 }
-                // Lapses so far; later ones depend on leave not yet taken.
-                let projected =
-                    round_days(carry_forward + expected_accruals - deducted + adjustments - lapsed);
+                // A leave year in the future starts from nothing, the day before it begins.
+                let from = if start > today {
+                    Date(start.0.pred_opt().expect("after year 1"))
+                } else {
+                    cutoff
+                };
+                // A closed year has its lapses in the ledger already.
+                let future_lapses = if exclude_lapse_on.is_none() && start <= today {
+                    0.0
+                } else {
+                    self.future_lapses(&e, available, from, end)?
+                };
+                let projected = round_days(
+                    carry_forward + expected_accruals - deducted + adjustments
+                        - lapsed
+                        - future_lapses,
+                );
                 (p.leaves_per_month, Some(months), projected)
             }
         };
@@ -138,6 +152,41 @@ impl Db {
             eligible_months,
             projected_year_end,
         })
+    }
+
+    /// Days that will lapse after `from` up to `end` (the leave year's last day), on the
+    /// month and year rules of the policy in force at each month end, starting from `balance`
+    /// on `from` and accruing each later month (#24). No further leave is assumed taken.
+    fn future_lapses(&self, e: &Employee, balance: f64, from: Date, end: Date) -> Result<f64> {
+        let mut bal = balance;
+        let mut total = 0.0;
+        let (mut y, mut m) = (from.year(), from.0.month());
+        while (y, m) <= (end.year(), end.0.month()) {
+            let (first, last) = (month_start(y, m), month_end(y, m));
+            if first > from {
+                bal += self
+                    .effective_policy_on(e, first.max(e.date_of_joining))?
+                    .map_or(0.0, |p| p.leaves_per_month);
+            }
+            if last >= from
+                && let Some(p) = self.effective_policy_on(e, last)?
+                && p.carry_rules_from.is_none_or(|rules| last >= rules)
+            {
+                let period = if m == p.leave_year_end_month {
+                    Period::Year
+                } else {
+                    Period::Month
+                };
+                let (_, lapsed) = policy_carry(&p, bal, period);
+                bal -= lapsed;
+                total += lapsed;
+            }
+            m += 1;
+            if m > 12 {
+                (m, y) = (1, y + 1);
+            }
+        }
+        Ok(total)
     }
 
     /// Every active employee's [`Db::leave_balance`] in `year`, by name, for those whose name,

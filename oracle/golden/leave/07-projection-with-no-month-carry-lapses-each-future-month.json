@@ -1,0 +1,79 @@
+{
+  "name": "07-projection-with-no-month-carry-lapses-each-future-month",
+  "area": "leave",
+  "source": "docs/reviews/v1.0.0-review.md P6 (#143)",
+  "description": "1/month from January, month carry-forward off, year carry-forward on, as of 2026-03-15: January and February lapsed (2), March is left (available 1), and each later month end lapses its accrual, so the year-end projection is 0, not the 10 that \"every accrual survives\" gave.",
+  "origin": "captured",
+  "as_of": "2026-03-15",
+  "setup": {
+    "agencies": [
+      {
+        "id": 1,
+        "name": "Lapse Employee",
+        "agency_number": null,
+        "manager_email": null,
+        "active": true
+      }
+    ],
+    "policies": [
+      {
+        "id": 1,
+        "agency_id": 1,
+        "leaves_per_month": 1,
+        "paid_leave_deduction_days": 1,
+        "allow_negative_balance": false,
+        "leave_year_start_month": 1,
+        "leave_year_end_month": 12,
+        "carry_forward": true,
+        "max_carry_forward": 0,
+        "active": true,
+        "month_carry_forward": false,
+        "max_month_carry_forward": 0
+      }
+    ],
+    "employees": [
+      {
+        "id": 1,
+        "full_name": "Lapse Employee",
+        "email": "lapseemployee@example.com",
+        "phone": "1234567890",
+        "agency_id": 1,
+        "date_of_joining": "2026-01-01",
+        "profile_photo": null,
+        "active": true
+      }
+    ],
+    "users": [],
+    "attendance_records": [],
+    "leave_transactions": []
+  },
+  "steps": [
+    {
+      "call": "projected_balance",
+      "args": {
+        "employee_id": 1,
+        "year": 2026
+      },
+      "expect": {
+        "result": {
+          "employee_id": 1,
+          "year": 2026,
+          "total_accrued": 3,
+          "total_deducted": 0,
+          "leaves_taken": 0,
+          "total_adjustments": 0,
+          "manual_adjustments": 0,
+          "carry_forward": 0,
+          "available_balance": 1,
+          "balance": 1,
+          "leaves_per_month": 1,
+          "total_eligible_months": 12,
+          "projected_year_end": 0,
+          "employee_name": "Lapse Employee",
+          "agency_name": "Lapse Employee",
+          "date_of_joining": "2026-01-01"
+        }
+      }
+    }
+  ]
+}
