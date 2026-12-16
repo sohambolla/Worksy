@@ -486,7 +486,7 @@ fn frozen_widths(p: &Page, k: &Kit) -> (f32, f32) {
 /// lands clear of the frozen columns: rune reveals a cell at the viewport's left edge, under
 /// them (#78).
 fn reveal_lead(s: &State) -> usize {
-    let (p, k) = (&s.monthly, theme::kit(s.settings.theme));
+    let (p, k) = (&s.monthly, theme::kit(s.flavour.get()));
     let (name, agency) = frozen_widths(p, &k);
     let frozen = name
         + if s.breakpoint() == Breakpoint::Wide {

@@ -2581,6 +2581,62 @@ mod tests {
         assert_eq!(toast_text(&mut rt).as_deref(), Some("Zoom 100%"));
     }
 
+    /// #138: the System option follows the desktop's light/dark setting live, saves as
+    /// `theme = "system"`, comes back after a restart and fits at 100%, 200% and 640 pt.
+    #[test]
+    fn profile_system_theme_follows_the_desktop() {
+        use worksy_core::Theme;
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("settings.toml");
+        let s = signed_in(tmp.path(), Section::Profile).with_settings(Some(file.clone()));
+        let mut rt = runtime(s);
+        let page = |rt: &Runtime<State>| element(rt, "root").fill;
+        click(&mut rt, "theme-system", 1.0);
+        rt.frame(2.0);
+        assert!(read(&mut rt, |s| s.settings.system_theme));
+        // Headless desktops are light until told otherwise.
+        assert_eq!(
+            page(&rt),
+            theme::palette(Theme::Latte).base,
+            "light desktop"
+        );
+        rt.set_system_dark(true);
+        rt.frame(3.0);
+        assert_eq!(page(&rt), theme::palette(Theme::Mocha).base, "dark desktop");
+        assert!(
+            std::fs::read_to_string(&file)
+                .unwrap()
+                .contains("theme = \"system\"")
+        );
+        // Picking a flavour leaves System; the file says so.
+        click(&mut rt, "theme-frappe", 4.0);
+        assert!(!read(&mut rt, |s| s.settings.system_theme));
+        assert!(
+            std::fs::read_to_string(&file)
+                .unwrap()
+                .contains("theme = \"frappe\"")
+        );
+        click(&mut rt, "theme-system", 5.0);
+        // Restart: System is still chosen. The picker row fits whole at each size.
+        for (zoom, size) in [
+            (100u16, ui::WINDOW),
+            (200, ui::WINDOW),
+            (100, (640.0, 800.0)),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let mut s = signed_in(dir.path(), Section::Profile).with_settings(Some(file.clone()));
+            assert!(s.settings.system_theme);
+            s.settings.zoom = zoom;
+            let rt = runtime_at(s, size);
+            let row = element(&rt, "theme-row").rect;
+            let sys = element(&rt, "theme-system").rect;
+            assert!(
+                sys[0] >= row[0] && sys[0] + sys[2] <= row[0] + row[2] + 0.5,
+                "{zoom}% {size:?}"
+            );
+        }
+    }
+
     /// #57: Profile's picker switches the flavour live, saves it, and a restart keeps it.
     #[test]
     fn profile_theme_picker_applies_saves_and_restores() {
@@ -7543,7 +7599,8 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let file = tmp.path().join("settings.toml");
         let s = signed_in(tmp.path(), Section::Profile).with_settings(Some(file.clone()));
-        let mut rt = runtime(s);
+        // Taller than WINDOW: the theme picker wraps to two rows (#138), pushing Data down.
+        let mut rt = runtime_at(s, (ui::WINDOW.0, ui::WINDOW.1 + 100.0));
         let clipboard = rune::clipboard::memory();
         rt.use_clipboard(&clipboard);
 

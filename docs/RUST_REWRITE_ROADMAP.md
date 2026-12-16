@@ -219,7 +219,7 @@ Done when: every Jest golden case passes in Rust.
 - One `App` state struct, routes as an enum. Split per feature only if it gets hard to follow.
 - Login, forced password change, admin shell with sidebar.
 - Shared parts: table, date picker, modal, toast, confirm dialog.
-- Catppuccin themes (#57): Mocha (default), Macchiato, Frappé and Latte, picked on Profile and saved as `theme` in settings.toml. No system light/dark or Omarchy following.
+- Catppuccin themes (#57): Mocha (default), Macchiato, Frappé and Latte, picked on Profile and saved as `theme` in settings.toml. Plus System (#138): `theme = "system"` follows the desktop light/dark setting, Latte on light and Mocha on dark; Omarchy following is not done.
 - `Ctrl+K` search.
 
 Done when: login → admin shell → logout works on the real DB, with headless tree snapshots in CI.
