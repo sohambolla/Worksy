@@ -40,6 +40,14 @@ pub struct LeaveBalance {
     pub projected_year_end: f64,
 }
 
+/// A manual entry is a finite number of days, at most a year's worth (as for comp-offs).
+fn check_days(amount: f64) -> Result<()> {
+    if !amount.is_finite() || amount.abs() > 366.0 {
+        return refused("Days must be a number between -366 and 366");
+    }
+    Ok(())
+}
+
 impl Db {
     /// `employee_id`'s leave in `year`. For the current year, the policy's monthly accruals up
     /// to this month are written first, as [`Db::initialize_leaves`] does.
@@ -227,6 +235,7 @@ impl Db {
         reason: &str,
         by: &str,
     ) -> Result<LeaveTransaction> {
+        check_days(amount)?;
         if amount < 0.0 {
             self.check_available(employee_id, date, -amount)?;
         }
@@ -260,6 +269,7 @@ impl Db {
         reason: &str,
         by: &str,
     ) -> Result<LeaveTransaction> {
+        check_days(amount)?;
         let reason = reason.trim();
         if reason.is_empty() {
             return refused("Give a reason for the leave entry");
