@@ -601,3 +601,79 @@ fn auto_backup_daily_retention_caps_at_ten_days_and_last_backup_orders_by_time()
         "2095-05-06 07:08:09"
     );
 }
+
+fn mode(p: &Path) -> u32 {
+    use std::os::unix::fs::PermissionsExt;
+    fs::metadata(p).unwrap().permissions().mode() & 0o777
+}
+
+fn chmod(p: &Path, m: u32) {
+    use std::os::unix::fs::PermissionsExt;
+    fs::set_permissions(p, fs::Permissions::from_mode(m)).unwrap();
+}
+
+/// SD7/P9: a pre-existing loose data folder and database are locked down by `start()`.
+#[test]
+fn start_tightens_loose_data_dir_database_and_backups() {
+    let tmp = tempfile::tempdir().unwrap();
+    let data = tmp.path().join("data");
+    drop(worksy_core::start_empty(&data).unwrap());
+    worksy_core::backup(&data).unwrap();
+    let db = data.join("worksy.sqlite");
+    let backups = data.join("backups");
+    let backup = fs::read_dir(&backups)
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    chmod(&data, 0o755);
+    chmod(&db, 0o644);
+    chmod(&backups, 0o755);
+    chmod(&backup, 0o644);
+
+    let db_handle = worksy_core::start(&data).unwrap().unwrap();
+    assert_eq!(mode(&data), 0o700);
+    assert_eq!(mode(&db), 0o600);
+    assert_eq!(mode(&backups), 0o700);
+    for entry in fs::read_dir(&backups).unwrap() {
+        assert_eq!(mode(&entry.unwrap().path()), 0o600);
+    }
+    for suffix in ["-wal", "-shm"] {
+        let side = data.join(format!("worksy.sqlite{suffix}"));
+        if side.exists() {
+            assert_eq!(mode(&side), 0o600, "{suffix}");
+        }
+    }
+    drop(db_handle);
+}
+
+/// `migrate` into a pre-existing 0755 folder also ends 0700 / 0600.
+#[test]
+fn migrate_tightens_existing_data_dir() {
+    let s = setup();
+    fs::create_dir(&s.data).unwrap();
+    chmod(&s.data, 0o755);
+    worksy_core::migrate(&s.source, &s.data, false).unwrap();
+    assert_eq!(mode(&s.data), 0o700);
+    assert_eq!(mode(&s.data.join("worksy.sqlite")), 0o600);
+}
+
+/// `doctor` reports loose modes without changing them, and is quiet when tight.
+#[test]
+fn doctor_warns_about_loose_permissions() {
+    let tmp = tempfile::tempdir().unwrap();
+    let data = tmp.path().join("data");
+    drop(worksy_core::start_empty(&data).unwrap());
+    let tight = worksy_core::doctor(&data).unwrap();
+    assert!(!tight.to_string().contains("WARN"), "{tight}");
+
+    chmod(&data, 0o755);
+    chmod(&data.join("worksy.sqlite"), 0o644);
+    let loose = worksy_core::doctor(&data).unwrap().to_string();
+    assert!(
+        loose.contains("WARN") && loose.contains("0755") && loose.contains("0644"),
+        "{loose}"
+    );
+    assert_eq!(mode(&data), 0o755, "doctor must not change modes");
+}

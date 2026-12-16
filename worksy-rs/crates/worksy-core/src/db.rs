@@ -147,6 +147,35 @@ fn create_private_dir(dir: &Path) -> Result<()> {
     Ok(())
 }
 
+/// Sets `path`'s permission bits to `mode`; a missing path is skipped.
+fn chmod(path: &Path, mode: u32) -> Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    match fs::set_permissions(path, fs::Permissions::from_mode(mode)) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),
+        _ => Ok(()),
+    }
+}
+
+/// Locks down an existing data dir: 0700 on the folder and `backups/`, 0600 on the database,
+/// its WAL/SHM files, the lock file and every backup. Story 21: readable only by the owner.
+fn tighten_permissions(data_dir: &Path) -> Result<()> {
+    chmod(data_dir, 0o700)?;
+    for name in [DB_FILE, "worksy.sqlite-wal", "worksy.sqlite-shm", LOCK_FILE] {
+        chmod(&data_dir.join(name), 0o600)?;
+    }
+    let backups = data_dir.join(BACKUP_DIR);
+    if backups.is_dir() {
+        chmod(&backups, 0o700)?;
+        for entry in fs::read_dir(&backups)? {
+            let entry = entry?;
+            if entry.file_type()?.is_file() {
+                chmod(&entry.path(), 0o600)?;
+            }
+        }
+    }
+    Ok(())
+}
+
 fn path_str(path: &Path) -> Result<&str> {
     path.to_str().map_or_else(
         || refused(format!("path is not UTF-8: {}", path.display())),
@@ -618,6 +647,7 @@ pub fn migrate(from: &Path, data_dir: &Path, force: bool) -> Result<MigrateRepor
         }
     }
 
+    tighten_permissions(data_dir)?;
     Ok(MigrateReport {
         source,
         target,
@@ -643,6 +673,7 @@ pub fn start(data_dir: &Path) -> Result<Option<Db>> {
     backup_locked(data_dir, BackupKind::Auto)?;
     let db = Db::open_with_lock(&path, Some(lock))?;
     db.seed_admin()?;
+    tighten_permissions(data_dir)?;
     Ok(Some(db))
 }
 
@@ -652,6 +683,7 @@ pub fn start_empty(data_dir: &Path) -> Result<Db> {
     let lock = InstanceLock::acquire(data_dir)?;
     let db = Db::create_with_lock(&data_dir.join(DB_FILE), Some(lock))?;
     db.seed_admin()?;
+    tighten_permissions(data_dir)?;
     Ok(db)
 }
 
@@ -695,6 +727,7 @@ fn backup_locked(data_dir: &Path, kind: BackupKind) -> Result<PathBuf> {
         BackupKind::Manual => prune_manual_backups(&dir)?,
         BackupKind::PreReplace => {}
     }
+    tighten_permissions(data_dir)?;
     Ok(path)
 }
 
@@ -771,6 +804,8 @@ pub struct DoctorReport {
     pub foreign_key_violations: usize,
     /// The schema version, or why the schema is not recognized.
     pub schema: std::result::Result<u32, String>,
+    /// The data dir (wider than 0700) and database file (wider than 0600) with their modes.
+    pub loose_permissions: Vec<(PathBuf, u32)>,
 }
 
 impl DoctorReport {
@@ -796,9 +831,17 @@ impl fmt::Display for DoctorReport {
             self.foreign_key_violations
         )?;
         match &self.schema {
-            Ok(v) => write!(f, "ok   schema       version {v} (latest {LATEST_VERSION})"),
-            Err(e) => write!(f, "FAIL schema       {e}"),
+            Ok(v) => write!(f, "ok   schema       version {v} (latest {LATEST_VERSION})")?,
+            Err(e) => write!(f, "FAIL schema       {e}")?,
         }
+        for (path, mode) in &self.loose_permissions {
+            write!(
+                f,
+                "\nWARN permissions  {} is {mode:04o}; run `worksy backup` or start Worksy to fix",
+                path.display()
+            )?;
+        }
+        Ok(())
     }
 }
 
@@ -812,7 +855,16 @@ pub fn doctor(data_dir: &Path) -> Result<DoctorReport> {
         ));
     }
     let conn = connect(&database)?;
+    let loose_permissions = [(data_dir, 0o077), (database.as_path(), 0o177)]
+        .into_iter()
+        .filter_map(|(p, wider)| {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = fs::metadata(p).ok()?.permissions().mode() & 0o777;
+            (mode & wider != 0).then(|| (p.to_path_buf(), mode))
+        })
+        .collect();
     Ok(DoctorReport {
+        loose_permissions,
         integrity: integrity(&conn)?,
         foreign_key_violations: foreign_key_violations(&conn)?,
         schema: schema_version(&conn).map_err(|e| e.to_string()),
