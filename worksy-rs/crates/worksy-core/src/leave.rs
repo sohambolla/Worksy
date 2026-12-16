@@ -208,6 +208,40 @@ impl Db {
     }
 
     #[allow(clippy::too_many_arguments)]
+    fn insert_ledger(
+        &self,
+        ledger: LedgerKind,
+        employee_id: i64,
+        record_id: Option<i64>,
+        kind: T,
+        amount: f64,
+        date: Date,
+        year: i32,
+        remarks: String,
+        by: &str,
+        policy_accrual: bool,
+    ) -> Result<()> {
+        self.conn().execute(
+            "INSERT INTO leave_transactions (employee_id, attendance_record_id, type, amount, \
+             date, year, remarks, created_by, ledger_kind, policy_accrual) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+            params![
+                employee_id,
+                record_id,
+                kind,
+                amount,
+                date,
+                year,
+                remarks,
+                by,
+                ledger,
+                policy_accrual,
+            ],
+        )?;
+        Ok(())
+    }
+
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn add_ledger(
         &self,
         ledger: LedgerKind,
@@ -220,23 +254,43 @@ impl Db {
         remarks: String,
         by: &str,
     ) -> Result<()> {
-        self.conn().execute(
-            "INSERT INTO leave_transactions (employee_id, attendance_record_id, type, amount, \
-             date, year, remarks, created_by, ledger_kind) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
-            params![
-                employee_id,
-                record_id,
-                kind,
-                amount,
-                date,
-                year,
-                remarks,
-                by,
-                ledger
-            ],
-        )?;
-        Ok(())
+        self.insert_ledger(
+            ledger,
+            employee_id,
+            record_id,
+            kind,
+            amount,
+            date,
+            year,
+            remarks,
+            by,
+            false,
+        )
+    }
+
+    /// Writes an automatic monthly policy accrual row (`policy_accrual = true`) so it
+    /// deduplicates independently of manual `add_accrual` entries.
+    pub(crate) fn add_policy_accrual(
+        &self,
+        employee_id: i64,
+        amount: f64,
+        date: Date,
+        year: i32,
+        remarks: String,
+        by: &str,
+    ) -> Result<()> {
+        self.insert_ledger(
+            LedgerKind::PaidLeave,
+            employee_id,
+            None,
+            T::Accrual,
+            amount,
+            date,
+            year,
+            remarks,
+            by,
+            true,
+        )
     }
 
     /// The ledger from `start` up to `date`, without lapses dated `date` (they count from the
@@ -475,7 +529,7 @@ impl Db {
         let history = self.agency_history(employee.id)?;
         let mut accrued: Vec<Date> = self
             .select::<LeaveTransaction>(
-                "employee_id = ?1 AND type = 'ACCRUAL' AND ledger_kind = 'PL'",
+                "employee_id = ?1 AND type = 'ACCRUAL' AND ledger_kind = 'PL' AND policy_accrual = 1",
                 [employee.id],
             )?
             .into_iter()
@@ -528,11 +582,8 @@ impl Db {
                 && opening.as_ref().is_none_or(|o| on > o.date)
                 && !accrued.contains(&on)
             {
-                self.add_ledger(
-                    LedgerKind::PaidLeave,
+                self.add_policy_accrual(
                     employee.id,
-                    None,
-                    T::Accrual,
                     po.leaves_per_month,
                     on,
                     year,

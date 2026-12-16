@@ -413,6 +413,43 @@ fn db_backup_succeeds_while_db_holds_instance_lock() {
 }
 
 #[test]
+fn migration_11_backfills_policy_accrual_only_for_system_and_monthly_accruals() {
+    let s = setup();
+    let src = Connection::open(&s.source).unwrap();
+    src.execute(
+        "INSERT INTO leave_transactions (employee_id, type, amount, date, year, remarks, created_by) \
+         VALUES (3, 'ACCRUAL', 2.0, '2026-12-01', 2026, 'Bonus', 'admin')",
+        [],
+    )
+    .unwrap();
+    src.execute(
+        "INSERT INTO leave_transactions (employee_id, type, amount, date, year, remarks, created_by) \
+         VALUES (3, 'ACCRUAL', 1.0, '2026-01-01', 2026, 'Monthly accrual for January 2026', 'admin')",
+        [],
+    )
+    .unwrap();
+    drop(src);
+
+    let report = worksy_core::migrate(&s.source, &s.data, false).unwrap();
+    let db = Db::open(&report.target).unwrap();
+    let rows = db
+        .select::<LeaveTransaction>(
+            "employee_id = 3 AND type = 'ACCRUAL' AND date IN ('2026-01-01', '2026-12-01')",
+            [],
+        )
+        .unwrap();
+    assert!(
+        rows.iter()
+            .all(|r| r.date != "2026-01-01".parse().unwrap() || r.policy_accrual)
+    );
+    let dec_manual = rows
+        .iter()
+        .find(|r| r.remarks.as_deref() == Some("Bonus"))
+        .expect("manual bonus row");
+    assert!(!dec_manual.policy_accrual);
+}
+
+#[test]
 fn start_and_manual_backup_preserve_migrated_source_backups() {
     let s = setup();
     let src_backups = s.source.parent().unwrap().join("backups");

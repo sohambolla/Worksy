@@ -669,7 +669,7 @@ impl Db {
         // re-materialize under the new agency's policy.
         let removed = self.conn().execute(
             "DELETE FROM leave_transactions WHERE employee_id = ?1 AND ledger_kind = 'PL' \
-             AND type = 'ACCRUAL' AND date >= ?2 AND remarks LIKE 'Monthly accrual %'",
+             AND type = 'ACCRUAL' AND date >= ?2 AND policy_accrual = 1",
             params![id, effective_date],
         )?;
         self.reconcile_from(&updated, effective_date, by)?;

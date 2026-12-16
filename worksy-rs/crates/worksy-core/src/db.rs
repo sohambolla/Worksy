@@ -22,6 +22,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0008_last_sign_in.sql"),
     include_str!("../migrations/0009_exit_date.sql"),
     include_str!("../migrations/0010_employee_agency_history.sql"),
+    include_str!("../migrations/0011_policy_accrual.sql"),
 ];
 
 /// Schema version this build writes.
