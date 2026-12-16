@@ -225,6 +225,43 @@ fn comp_off_entries_stay_out_of_paid_leave() {
         .unwrap();
 }
 
+#[test]
+fn non_finite_and_huge_amounts_are_refused_and_leave_the_ledger_intact() {
+    let (_t, db, e) = setup();
+    let ledger = |db: &Db| {
+        db.select::<LeaveTransaction>("employee_id = ?1", [e])
+            .unwrap()
+            .len()
+    };
+    db.initialize_leaves(e, 2026, "admin").unwrap();
+    let before = ledger(&db);
+    for amount in [
+        f64::INFINITY,
+        f64::NEG_INFINITY,
+        f64::NAN,
+        1e300,
+        -1e300,
+        366.5,
+    ] {
+        assert!(
+            matches!(
+                db.add_adjustment(e, amount, d("2026-03-05"), "Bad", "admin"),
+                Err(Error::Refused(_))
+            ),
+            "adjustment {amount}"
+        );
+    }
+    assert!(
+        db.add_accrual(e, 1e300, d("2026-03-05"), "Bad", "admin")
+            .is_err()
+    );
+    assert_eq!(ledger(&db), before);
+    db.leave_balances(2026, "", None).unwrap();
+    // The limit itself is allowed.
+    db.add_adjustment(e, 366.0, d("2026-03-05"), "Max", "admin")
+        .unwrap();
+}
+
 /// Regression (#122 / M3): a manual accrual dated on the 1st of a month must add to, not replace,
 /// that month's automatic policy accrual.
 #[test]
