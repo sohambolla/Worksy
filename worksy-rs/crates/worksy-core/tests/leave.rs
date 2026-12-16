@@ -261,3 +261,81 @@ fn non_finite_and_huge_amounts_are_refused_and_leave_the_ledger_intact() {
     db.add_adjustment(e, 366.0, d("2026-03-05"), "Max", "admin")
         .unwrap();
 }
+
+/// Regression (#122 / M3): a manual accrual dated on the 1st of a month must add to, not replace,
+/// that month's automatic policy accrual.
+#[test]
+fn manual_accrual_on_the_first_adds_to_monthly_policy_accrual() {
+    let (_t, db, e) = setup();
+    db.set_today(Some(d("2026-12-10")));
+    db.conn()
+        .execute(
+            "UPDATE employees SET date_of_joining = '2026-12-01' WHERE id = ?1",
+            [e],
+        )
+        .unwrap();
+
+    db.add_accrual(e, 2.0, d("2026-12-01"), "Bonus leave", "admin")
+        .unwrap();
+
+    assert_eq!(
+        db.paid_leave_balance(e, d("2026-12-06"))
+            .unwrap()
+            .map(|b| b.balance),
+        Some(3.0)
+    );
+
+    mark_pl(&db, e, "2026-12-07");
+    mark_pl(&db, e, "2026-12-08");
+    mark_pl(&db, e, "2026-12-09");
+    assert_eq!(lop(&db, e, "2026-12-07"), 0.0);
+    assert_eq!(lop(&db, e, "2026-12-08"), 0.0);
+    assert_eq!(lop(&db, e, "2026-12-09"), 0.0);
+
+    let b = db.leave_balance(e, 2026).unwrap();
+    assert_eq!((b.accrued, b.deducted, b.available), (3.0, 3.0, 0.0));
+    assert_eq!(db.initialize_leaves(e, 2026, "admin").unwrap(), 0);
+    assert_eq!(db.leave_balance(e, 2026).unwrap(), b);
+}
+
+/// `initialize_leaves` and `ensure_policy_accruals` deduplicate only policy accruals and never
+/// write a second policy accrual for the same month regardless of call order.
+#[test]
+fn initialize_and_policy_accruals_never_duplicate_after_manual_accrual_on_first() {
+    let (_t, db, e) = setup();
+    db.set_today(Some(d("2026-12-10")));
+    db.conn()
+        .execute(
+            "UPDATE employees SET date_of_joining = '2026-12-01' WHERE id = ?1",
+            [e],
+        )
+        .unwrap();
+
+    db.add_accrual(
+        e,
+        2.0,
+        d("2026-12-01"),
+        "Monthly accrual lookalike",
+        "system",
+    )
+    .unwrap();
+
+    assert_eq!(db.initialize_leaves(e, 2026, "admin").unwrap(), 1);
+    assert_eq!(db.initialize_leaves(e, 2026, "admin").unwrap(), 0);
+
+    let b = db.leave_balance(e, 2026).unwrap();
+    assert_eq!((b.accrued, b.available), (3.0, 3.0));
+
+    mark_pl(&db, e, "2026-12-07");
+    mark_pl(&db, e, "2026-12-08");
+    mark_pl(&db, e, "2026-12-09");
+    assert_eq!(lop(&db, e, "2026-12-09"), 0.0);
+
+    let accruals = db
+        .select::<LeaveTransaction>(
+            "employee_id = ?1 AND type = 'ACCRUAL' AND ledger_kind = 'PL'",
+            [e],
+        )
+        .unwrap();
+    assert_eq!(accruals.len(), 2);
+}
