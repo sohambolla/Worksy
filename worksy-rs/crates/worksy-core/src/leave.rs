@@ -21,7 +21,7 @@ use rusqlite::params;
 use crate::db::{Db, Error, Result};
 use crate::models::{
     AgencyLeavePolicy, AttendanceRecord, AttendanceStatus, Date, Employee, LeaveTransaction,
-    LeaveTransactionType as T, LedgerKind,
+    LeaveTransactionType as T, LedgerKind, TransferMode,
 };
 
 fn refused<T>(msg: impl Into<String>) -> Result<T> {
@@ -327,6 +327,18 @@ impl Db {
     ) -> Result<Date> {
         let c = cycle(date, policy)?;
         let history = self.agency_history(employee.id)?;
+        // "Start afresh" (#142): the new agency's cycle starts on the transfer date.
+        // A later carry-over transfer across leave years can still start the cycle after it.
+        let start = history
+            .iter()
+            .filter(|h| {
+                h.transfer_mode == TransferMode::StartAfresh
+                    && h.effective_from > c.start
+                    && h.effective_from <= date
+            })
+            .map(|h| h.effective_from)
+            .max()
+            .unwrap_or(c.start);
         for pair in history.windows(2).rev() {
             let [prev, next] = pair else { continue };
             let t_date = next.effective_from;
@@ -337,11 +349,11 @@ impl Db {
                     && (a.leave_year_start_month, a.leave_year_end_month)
                         != (b.leave_year_start_month, b.leave_year_end_month)
                 {
-                    return Ok(t_date);
+                    return Ok(t_date.max(start));
                 }
             }
         }
-        Ok(c.start)
+        Ok(start)
     }
 
     /// Start of the leave year containing `date` under the policy in force for `employee_id` on
@@ -527,6 +539,11 @@ impl Db {
         // lapse counts from the day after its date, a carry-forward from its own.
         let opened = |d: Date| opening.as_ref().is_some_and(|o| d < o.date);
         let history = self.agency_history(employee.id)?;
+        let afresh_on = |d: Date| {
+            history
+                .iter()
+                .any(|h| h.transfer_mode == TransferMode::StartAfresh && h.effective_from == d)
+        };
         let mut accrued: Vec<Date> = self
             .select::<LeaveTransaction>(
                 "employee_id = ?1 AND type = 'ACCRUAL' AND ledger_kind = 'PL' AND policy_accrual = 1",
@@ -548,6 +565,7 @@ impl Db {
                 && month == po.leave_year_start_month
                 && !frozen(po, on)
                 && opening.as_ref().is_none_or(|o| on > o.date)
+                && !afresh_on(on)
             {
                 let prev_day = Date(on.0.pred_opt().expect("after year 1"));
                 let p_prev = self.effective_policy_on(employee, prev_day)?;
@@ -605,6 +623,7 @@ impl Db {
                     && t_date <= last
                     && t_date <= date
                     && opening.as_ref().is_none_or(|o| t_date > o.date)
+                    && next.transfer_mode == TransferMode::CarryOver
                     && let (Some(pa), Some(pb)) = (
                         self.active_policy(prev.agency_id)?,
                         self.active_policy(next.agency_id)?,

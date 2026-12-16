@@ -1003,6 +1003,34 @@ mod tests {
     }
 
     #[test]
+    fn employee_transfer_start_afresh_is_saved() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut rt = runtime(employees_state(tmp.path()));
+        let (emp_id, other) = read(&mut rt, |s| {
+            let e = &s.employees.list[0].employee;
+            let o = s.employees.agencies.iter().find(|a| a.id != e.agency_id);
+            (e.id, o.unwrap().id)
+        });
+        press(&mut rt, "t");
+        assert!(rt.find("transfer-mode-note").is_some());
+        rt.update(|s, _| {
+            assert!(!s.employees.transfer_afresh);
+            s.employees.transfer_agency = Some(other);
+            s.employees.transfer_date = TextEdit::new("2026-11-16");
+            s.employees.transfer_afresh = true;
+        });
+        press(&mut rt, "Enter");
+        rt.update(|s, _| {
+            assert_eq!(s.form_error, None);
+            let h = s.db().agency_history(emp_id).unwrap();
+            assert_eq!(
+                h.last().unwrap().transfer_mode,
+                worksy_core::models::TransferMode::StartAfresh
+            );
+        });
+    }
+
+    #[test]
     fn employee_transfer_by_keyboard_and_edit_form() {
         let tmp = tempfile::tempdir().unwrap();
         let mut rt = runtime(employees_state(tmp.path()));
@@ -1035,6 +1063,11 @@ mod tests {
             assert_eq!(h[0].agency_id, from_agency);
             assert_eq!(h[1].agency_id, other_agency);
             assert_eq!(h[1].effective_from.to_string(), "2026-11-16");
+            // The dialog defaults to Carry over (#142).
+            assert_eq!(
+                h[1].transfer_mode,
+                worksy_core::models::TransferMode::CarryOver
+            );
             // Monthly report splits 15 days / 15 days in November 2026.
             let a_rep = s
                 .db()

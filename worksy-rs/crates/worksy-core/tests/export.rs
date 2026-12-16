@@ -218,8 +218,14 @@ fn mid_month_transfer_splits_attendance_grid_export() {
             .unwrap();
         }
     }
-    db.transfer_employee(e, b, "2026-11-16".parse().unwrap(), "admin")
-        .unwrap();
+    db.transfer_employee(
+        e,
+        b,
+        "2026-11-16".parse().unwrap(),
+        worksy_core::models::TransferMode::CarryOver,
+        "admin",
+    )
+    .unwrap();
 
     let (_, rows_a) = export(&db, &Scope::Agencies(vec![a]));
     let row_a = rows_a.iter().find(|r| r[1] == "Split Grid").unwrap();
