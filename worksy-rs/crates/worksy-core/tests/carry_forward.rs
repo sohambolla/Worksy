@@ -539,3 +539,56 @@ fn year_balance_projection_and_ledger_count_lapses() {
         (12.0, 12.0, 0.0, 0.0)
     );
 }
+
+#[test]
+fn mid_month_transfer_respects_historical_carry_rules_and_diff_leave_years() {
+    // 1. Different carry rules: A lapses monthly, B carries monthly.
+    // Transfer effective Nov 16 -> Oct 31 lapsed under A; Nov 30 carries under B!
+    let (_t, db, e) = setup(
+        &rules((false, 0.0), (false, 0.0)),
+        "2026-12-15",
+        "2026-10-01",
+    );
+    let agency_b = db
+        .create_agency(&AgencyInput {
+            name: "Carry B".into(),
+            agency_number: String::new(),
+        })
+        .unwrap()
+        .id;
+    db.create_leave_policy(agency_b, &rules((true, 0.0), (true, 0.0)))
+        .unwrap();
+    db.transfer_employee(e, agency_b, d("2026-11-16"), "admin")
+        .unwrap();
+    // Oct accrued 1.0 and lapsed on Oct 31 under A. Nov accrued 1.0 under A and carried on
+    // Nov 30 under B + Dec accrued 1.0 under B = 2.0 on Dec 15!
+    assert_eq!(balance(&db, e, "2026-10-31"), 1.0);
+    assert_eq!(balance(&db, e, "2026-11-15"), 1.0);
+    assert_eq!(balance(&db, e, "2026-12-15"), 2.0);
+    mark(&db, e, "2026-12-05", S::PaidLeave);
+    assert_eq!(lapses(&db, e), [("2026-10-31".into(), -1.0)]);
+
+    // 2. Different leave years: A is Jan-Dec, B is Apr-Mar.
+    // E joins 2026-01-01 in A (1/mo, carries), transfers to B (2/mo, Apr-Mar) on 2026-11-16.
+    // Jan-Nov = 11.0 carried into B's Apr-Mar cycle without dropping Jan-Mar!
+    let (_t2, db2, e2) = setup(&rules((true, 0.0), (true, 0.0)), "2026-12-15", "2026-01-01");
+    let mut b_apr_mar = rules((true, 0.0), (true, 0.0));
+    b_apr_mar.leaves_per_month = 2.0;
+    (
+        b_apr_mar.leave_year_start_month,
+        b_apr_mar.leave_year_end_month,
+    ) = (4, 3);
+    let agency_b2 = db2
+        .create_agency(&AgencyInput {
+            name: "AprMar B".into(),
+            agency_number: String::new(),
+        })
+        .unwrap()
+        .id;
+    db2.create_leave_policy(agency_b2, &b_apr_mar).unwrap();
+    db2.transfer_employee(e2, agency_b2, d("2026-11-16"), "admin")
+        .unwrap();
+    assert_eq!(balance(&db2, e2, "2026-11-15"), 11.0);
+    assert_eq!(balance(&db2, e2, "2026-11-20"), 11.0);
+    assert_eq!(balance(&db2, e2, "2026-12-15"), 13.0);
+}

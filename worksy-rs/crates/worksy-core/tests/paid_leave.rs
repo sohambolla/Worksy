@@ -300,6 +300,134 @@ fn migration_sets_loss_of_pay_for_old_absent_and_half_days() {
 }
 
 #[test]
+fn mid_month_transfer_reconciles_each_period_under_its_own_policy() {
+    let (_t, db, e) = setup(1.0);
+    let agency_a = db
+        .select::<worksy_core::models::Employee>("id = ?1", [e])
+        .unwrap()[0]
+        .agency_id;
+    let policy_a = db.active_policy(agency_a).unwrap().unwrap();
+    let agency_b = db
+        .create_agency(&AgencyInput {
+            name: "Agency B".into(),
+            agency_number: String::new(),
+        })
+        .unwrap()
+        .id;
+    let policy_b = db
+        .create_leave_policy(
+            agency_b,
+            &PolicyInput {
+                leaves_per_month: 2.0,
+                leave_year_start_month: 1,
+                leave_year_end_month: 12,
+                carry_forward: true,
+                max_carry_forward: 0.0,
+                month_carry_forward: true,
+                max_month_carry_forward: 0.0,
+            },
+        )
+        .unwrap();
+
+    // Transfer from A (1/mo) to B (2/mo) effective Nov 16, after Dec 1 accrual was already
+    // materialized once under A.
+    db.leave_balance(e, 2026).unwrap();
+    let dec_accrual_before: f64 = db
+        .conn()
+        .query_row(
+            "SELECT amount FROM leave_transactions WHERE employee_id = ?1 AND type = 'ACCRUAL' AND date = '2026-12-01'",
+            [e],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(dec_accrual_before, 1.0);
+
+    // Mark PL on Nov 10 (under A) before transfer, then transfer, then mark PL on Nov 20 (under B).
+    mark(&db, e, "2026-11-10", S::PaidLeave).unwrap();
+    db.transfer_employee(e, agency_b, d("2026-11-16"), "admin")
+        .unwrap();
+
+    // Nov 1 remains 1.0 (A's rate); Dec 1 re-materialized as 2.0 (B's rate).
+    let nov_accrual: f64 = db
+        .conn()
+        .query_row(
+            "SELECT amount FROM leave_transactions WHERE employee_id = ?1 AND type = 'ACCRUAL' AND date = '2026-11-01'",
+            [e],
+            |r| r.get(0),
+        )
+        .unwrap();
+    let dec_accrual_after: f64 = db
+        .conn()
+        .query_row(
+            "SELECT amount FROM leave_transactions WHERE employee_id = ?1 AND type = 'ACCRUAL' AND date = '2026-12-01'",
+            [e],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(nov_accrual, 1.0);
+    assert_eq!(dec_accrual_after, 2.0);
+
+    // Past day Nov 10 kept A's policy in its ledger remark; Nov 20 uses B's policy and carries
+    // forward A's remaining balance (11.0 accrued Jan-Nov - 1.0 used Nov 10 = 10.0 on Nov 20).
+    mark(&db, e, "2026-11-20", S::PaidLeave).unwrap();
+    let txns = db.all::<LeaveTransaction>().unwrap();
+    let nov_10_ded = txns
+        .iter()
+        .find(|t| t.date == d("2026-11-10") && t.amount < 0.0)
+        .unwrap();
+    assert!(
+        nov_10_ded
+            .remarks
+            .as_deref()
+            .unwrap()
+            .contains(&format!("policy #{}", policy_a.id)),
+        "{:?}",
+        nov_10_ded.remarks
+    );
+    let nov_20_ded = txns
+        .iter()
+        .find(|t| t.date == d("2026-11-20") && t.amount < 0.0)
+        .unwrap();
+    assert!(
+        nov_20_ded
+            .remarks
+            .as_deref()
+            .unwrap()
+            .contains(&format!("policy #{}", policy_b.id)),
+        "{:?}",
+        nov_20_ded.remarks
+    );
+
+    // Editing a pre-transfer date (Nov 11) AFTER transfer still reconciles against A's policy,
+    // and leaves Nov 20 reconciled under B's policy with zero LOP.
+    mark(&db, e, "2026-11-11", S::PaidLeave).unwrap();
+    let nov_11_ded = db
+        .all::<LeaveTransaction>()
+        .unwrap()
+        .into_iter()
+        .find(|t| t.date == d("2026-11-11") && t.amount < 0.0)
+        .unwrap();
+    assert!(
+        nov_11_ded
+            .remarks
+            .as_deref()
+            .unwrap()
+            .contains(&format!("policy #{}", policy_a.id)),
+        "{:?}",
+        nov_11_ded.remarks
+    );
+    assert_eq!(state(&db, e, "2026-11-11"), (S::PaidLeave, 0.0, -1.0));
+    assert_eq!(state(&db, e, "2026-11-20"), (S::PaidLeave, 0.0, -1.0));
+
+    // Year balance: 11 * 1.0 (Jan-Nov under A) + 1 * 2.0 (Dec under B) = 13.0 accrued, 3.0 taken.
+    let lb = db.leave_balance(e, 2026).unwrap();
+    assert_eq!(
+        (lb.accrued, lb.deducted, lb.available, lb.projected_year_end),
+        (13.0, 3.0, 10.0, 10.0)
+    );
+}
+
+#[test]
 fn balance_counts_accruals_due_without_writing_them() {
     let (_t, db, e) = setup(1.25);
     assert_eq!(

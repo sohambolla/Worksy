@@ -478,3 +478,96 @@ fn unmarked_future_days_count_toward_nothing() {
     db.set_today(Some(d("2026-11-17")));
     assert_eq!(november(&db, e).days[16], ReportDay::Unmarked);
 }
+
+#[test]
+fn mid_month_transfer_splits_agency_scoped_reports() {
+    let (_t, db, agency_a) = setup();
+    let agency_b = db
+        .create_agency(&AgencyInput {
+            name: "Agency B".into(),
+            agency_number: String::new(),
+        })
+        .unwrap()
+        .id;
+    db.create_leave_policy(
+        agency_b,
+        &PolicyInput {
+            leaves_per_month: 2.0,
+            ..PolicyInput::default()
+        },
+    )
+    .unwrap();
+
+    let e = employee(&db, agency_a, 1, "2026-01-01");
+    present_all_november(&db, e);
+    // Absent on Nov 10 (under A) and Absent on Nov 20 (under B).
+    mark(&db, e, "2026-11-10", S::Absent);
+    mark(&db, e, "2026-11-20", S::Absent);
+    db.transfer_employee(e, agency_b, d("2026-11-16"), "admin")
+        .unwrap();
+
+    // Nov 1..=15: 15 total days. Sundays 1, 8, 15 and 2nd Saturday 14 = 4 weekly offs;
+    // 11 working days (10 Present, 1 Absent on Nov 10). Payable = 14.
+    let rep_a = db
+        .monthly_report(2026, 11, &Scope::Agencies(vec![agency_a]))
+        .unwrap();
+    assert_eq!(rep_a.rows.len(), 1);
+    let row_a = &rep_a.rows[0];
+    assert_eq!(row_a.agency_id, agency_a);
+    assert_eq!(row_a.agency_name, "Agency");
+    assert_eq!(columns(row_a), [15., 10., 0., 4., 0., 0., 0., 1., 14.]);
+    assert!(matches!(row_a.days[12], ReportDay::Record(_))); // Nov 13 (Fri)
+    assert_eq!(
+        row_a.days[14],
+        ReportDay::Calendar(worksy_core::DayKind::WeeklyOff) // Nov 15 (Sun)
+    );
+    assert_eq!(row_a.days[15], ReportDay::NotEmployed);
+    assert_eq!(row_a.days[29], ReportDay::NotEmployed);
+
+    // Nov 16..=30: 15 total days. Sundays 22, 29 and 4th Saturday 28 = 3 weekly offs;
+    // 12 working days (11 Present, 1 Absent on Nov 20). Payable = 14.
+    let rep_b = db
+        .monthly_report(2026, 11, &Scope::Agencies(vec![agency_b]))
+        .unwrap();
+    assert_eq!(rep_b.rows.len(), 1);
+    let row_b = &rep_b.rows[0];
+    assert_eq!(row_b.agency_id, agency_b);
+    assert_eq!(row_b.agency_name, "Agency B");
+    assert_eq!(columns(row_b), [15., 11., 0., 3., 0., 0., 0., 1., 14.]);
+    assert_eq!(row_b.days[0], ReportDay::NotEmployed);
+    assert_eq!(row_b.days[14], ReportDay::NotEmployed);
+    assert!(matches!(row_b.days[15], ReportDay::Record(_)));
+
+    // Combined scope [A, B] or All shows one 30-day row with the latest agency in the month.
+    let rep_ab = db
+        .monthly_report(2026, 11, &Scope::Agencies(vec![agency_a, agency_b]))
+        .unwrap();
+    assert_eq!(rep_ab.rows.len(), 1);
+    assert_eq!(rep_ab.rows[0].agency_id, agency_b);
+    assert_eq!(
+        columns(&rep_ab.rows[0]),
+        [30., 21., 0., 7., 0., 0., 0., 2., 28.]
+    );
+
+    // October belongs wholly to A; December belongs wholly to B.
+    let oct_a = db
+        .monthly_report(2026, 10, &Scope::Agencies(vec![agency_a]))
+        .unwrap();
+    assert_eq!(oct_a.rows[0].total_days, 31.0);
+    assert!(
+        db.monthly_report(2026, 10, &Scope::Agencies(vec![agency_b]))
+            .unwrap()
+            .rows
+            .is_empty()
+    );
+    assert!(
+        db.monthly_report(2026, 12, &Scope::Agencies(vec![agency_a]))
+            .unwrap()
+            .rows
+            .is_empty()
+    );
+    let dec_b = db
+        .monthly_report(2026, 12, &Scope::Agencies(vec![agency_b]))
+        .unwrap();
+    assert_eq!(dec_b.rows[0].total_days, 2.0); // today is 2026-12-02
+}

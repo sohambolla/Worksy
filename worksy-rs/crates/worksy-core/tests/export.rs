@@ -184,3 +184,56 @@ fn each_scope_has_only_its_rows() {
     assert_eq!(names(&rows), std::slice::from_ref(&one.name));
     assert_eq!(rows[1][3 + 30..], pay(one)[..]);
 }
+
+#[test]
+fn mid_month_transfer_splits_attendance_grid_export() {
+    let (_t, db) = fixture();
+    let agencies = db.agencies("").unwrap();
+    let (a, b) = (agencies[0].id, agencies[1].id);
+    let e = db
+        .create_employee(&worksy_core::EmployeeInput {
+            full_name: "Split Grid".into(),
+            email: "split.grid@example.com".into(),
+            phone: "9876543210".into(),
+            agency_id: Some(a),
+            date_of_joining: "2026-01-01".into(),
+            ..Default::default()
+        })
+        .unwrap()
+        .employee
+        .id;
+    for day in 1..=30 {
+        let date: Date = format!("2026-11-{day:02}").parse().unwrap();
+        if !worksy_core::is_weekly_off(date) {
+            db.mark_attendance(
+                date,
+                &[worksy_core::Mark {
+                    employee_id: e,
+                    status: worksy_core::models::AttendanceStatus::Present,
+                    attendance_type: None,
+                    remarks: None,
+                }],
+                "admin",
+            )
+            .unwrap();
+        }
+    }
+    db.transfer_employee(e, b, "2026-11-16".parse().unwrap(), "admin")
+        .unwrap();
+
+    let (_, rows_a) = export(&db, &Scope::Agencies(vec![a]));
+    let row_a = rows_a.iter().find(|r| r[1] == "Split Grid").unwrap();
+    assert_eq!(row_a[2], agencies[0].name);
+    assert_eq!(row_a[3 + 12], "P"); // Nov 13
+    assert_eq!(row_a[3 + 15], ""); // Nov 16 blank
+    assert_eq!(row_a[3 + 30], "15"); // Total Days = 15
+    assert_eq!(row_a[3 + 30 + 8], "15"); // Payable = 15
+
+    let (_, rows_b) = export(&db, &Scope::Agencies(vec![b]));
+    let row_b = rows_b.iter().find(|r| r[1] == "Split Grid").unwrap();
+    assert_eq!(row_b[2], agencies[1].name);
+    assert_eq!(row_b[3 + 12], ""); // Nov 13 blank
+    assert_eq!(row_b[3 + 15], "P"); // Nov 16
+    assert_eq!(row_b[3 + 30], "15"); // Total Days = 15
+    assert_eq!(row_b[3 + 30 + 8], "15"); // Payable = 15
+}
