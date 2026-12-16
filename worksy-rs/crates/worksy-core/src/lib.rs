@@ -23,7 +23,7 @@ pub use agency::{AgencyInput, ListedPolicy, PolicyInput, carry_summary};
 pub use attendance::{
     CopyPreview, CopyReport, CopyRow, CopySkip, Day, DayRow, Mark, default_type, resolve_type,
 };
-pub use auth::{MIN_PASSWORD_LEN, Profile, Session};
+pub use auth::{MIN_PASSWORD_LEN, Profile, Session, login_backoff_delay};
 pub use balance::LeaveBalance;
 pub use calendar::{
     DayKind, HolidayCopyPreview, days_in_month, is_weekly_off, next_month, nth_in_month, today,

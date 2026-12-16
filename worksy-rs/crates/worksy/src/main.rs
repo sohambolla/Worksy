@@ -430,11 +430,46 @@ mod tests {
     }
 
     #[test]
+    fn login_backoff_shows_cooldown_error_until_elapsed() {
+        use std::time::{Duration, Instant};
+
+        let tmp = tempfile::tempdir().unwrap();
+        let mut s = fresh_state(tmp.path());
+        let now = Instant::now();
+        s.db().set_login_now(Some(now));
+        s.username = TextEdit::new("admin");
+        s.password = TextEdit::new("wrong");
+
+        for _ in 0..6 {
+            s.login();
+            assert_eq!(s.route, Route::Login);
+            assert_eq!(
+                s.form_error.as_deref(),
+                Some("Invalid username or password")
+            );
+        }
+
+        // Even with the correct password, the 7th attempt inside the 1s window is blocked.
+        s.password = TextEdit::new("admin");
+        s.login();
+        assert_eq!(s.route, Route::Login);
+        assert_eq!(
+            s.form_error.as_deref(),
+            Some("Too many failed login attempts. Try again in 1 second.")
+        );
+
+        s.db().set_login_now(Some(now + Duration::from_secs(1)));
+        s.login();
+        assert_eq!(s.route, Route::ForcedChange);
+        assert!(s.form_error.is_none());
+    }
+
+    #[test]
     fn forced_change_screen_snapshot() {
         let tmp = tempfile::tempdir().unwrap();
         let mut s = forced_state(tmp.path());
-        s.new_password = TextEdit::new("s3cret");
-        s.repeat_password = TextEdit::new("other");
+        s.new_password = TextEdit::new("s3cret12");
+        s.repeat_password = TextEdit::new("other123");
         s.finish_forced_change();
         assert_eq!(s.route, Route::ForcedChange);
         assert_eq!(
@@ -450,8 +485,17 @@ mod tests {
     fn forced_change_then_shell_then_logout() {
         let tmp = tempfile::tempdir().unwrap();
         let mut s = forced_state(tmp.path());
-        s.new_password = TextEdit::new("s3cret");
-        s.repeat_password = TextEdit::new("s3cret");
+        s.new_password = TextEdit::new("1234");
+        s.repeat_password = TextEdit::new("1234");
+        s.finish_forced_change();
+        assert_eq!(s.route, Route::ForcedChange);
+        assert_eq!(
+            s.form_error.as_deref(),
+            Some("New password must be at least 8 characters")
+        );
+
+        s.new_password = TextEdit::new("s3cret12");
+        s.repeat_password = TextEdit::new("s3cret12");
         s.finish_forced_change();
         assert_eq!(s.route, Route::Shell(Section::Dashboard));
         assert!(!s.session.as_ref().unwrap().must_change_password);
@@ -475,7 +519,7 @@ mod tests {
         assert!(s.session.is_none());
 
         s.username = TextEdit::new("admin");
-        s.password = TextEdit::new("s3cret");
+        s.password = TextEdit::new("s3cret12");
         s.login();
         assert_eq!(s.route, Route::Shell(Section::Dashboard));
         s.toast = None;
@@ -7194,13 +7238,13 @@ mod tests {
         press(&mut rt, "Enter");
         typ(&mut rt, "admin");
         rt.update(|s, _| {
-            s.new_password = TextEdit::new("s3cret");
-            s.repeat_password = TextEdit::new("s3cret");
+            s.new_password = TextEdit::new("s3cret12");
+            s.repeat_password = TextEdit::new("s3cret12");
         });
         press(&mut rt, "Ctrl+Enter");
         assert!(!read(&mut rt, |s| s.form_open()), "saved and closed");
         assert_eq!(toast_text(&mut rt).as_deref(), Some("Password changed"));
-        read(&mut rt, |s| s.db().login("admin", "s3cret").unwrap());
+        read(&mut rt, |s| s.db().login("admin", "s3cret12").unwrap());
         let shown = read(&mut rt, |s| s.profile.account.as_ref().unwrap().updated_at);
         let stored = read(&mut rt, |s| {
             s.db().all::<worksy_core::models::User>().unwrap()[0].updated_at
