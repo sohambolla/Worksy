@@ -344,8 +344,14 @@ fn mid_month_transfer_reconciles_each_period_under_its_own_policy() {
 
     // Mark PL on Nov 10 (under A) before transfer, then transfer, then mark PL on Nov 20 (under B).
     mark(&db, e, "2026-11-10", S::PaidLeave).unwrap();
-    db.transfer_employee(e, agency_b, d("2026-11-16"), "admin")
-        .unwrap();
+    db.transfer_employee(
+        e,
+        agency_b,
+        d("2026-11-16"),
+        worksy_core::models::TransferMode::CarryOver,
+        "admin",
+    )
+    .unwrap();
 
     // Nov 1 remains 1.0 (A's rate); Dec 1 re-materialized as 2.0 (B's rate).
     let nov_accrual: f64 = db

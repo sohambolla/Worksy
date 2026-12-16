@@ -556,23 +556,55 @@ fn transfer_employee_records_history_and_validates() {
 
     // Validation refusals leave history untouched.
     assert_eq!(
-        refusal(db.transfer_employee(e.id, a, nov_16, "admin")),
+        refusal(db.transfer_employee(
+            e.id,
+            a,
+            nov_16,
+            worksy_core::models::TransferMode::CarryOver,
+            "admin"
+        )),
         "Employee is already in this agency"
     );
     assert_eq!(
-        refusal(db.transfer_employee(e.id, b, "2026-11-01".parse().unwrap(), "admin")),
+        refusal(db.transfer_employee(
+            e.id,
+            b,
+            "2026-11-01".parse().unwrap(),
+            worksy_core::models::TransferMode::CarryOver,
+            "admin"
+        )),
         "Transfer date cannot be before date of joining (2026-11-02)"
     );
     assert_eq!(
-        refusal(db.transfer_employee(e.id, b, nov_02, "admin")),
+        refusal(db.transfer_employee(
+            e.id,
+            b,
+            nov_02,
+            worksy_core::models::TransferMode::CarryOver,
+            "admin"
+        )),
         "Transfer date must be after the current agency start date (2026-11-02)"
     );
     assert_eq!(
-        refusal(db.transfer_employee(e.id, 1, nov_16, "admin")),
+        refusal(db.transfer_employee(
+            e.id,
+            1,
+            nov_16,
+            worksy_core::models::TransferMode::CarryOver,
+            "admin"
+        )),
         "Agency not found"
     );
 
-    let transferred = db.transfer_employee(e.id, b, nov_16, "admin").unwrap();
+    let transferred = db
+        .transfer_employee(
+            e.id,
+            b,
+            nov_16,
+            worksy_core::models::TransferMode::CarryOver,
+            "admin",
+        )
+        .unwrap();
     assert_eq!(transferred.agency_id, b);
     let history = db.agency_history(e.id).unwrap();
     assert_eq!(history.len(), 2);
@@ -610,7 +642,14 @@ fn transfer_employee_records_history_and_validates() {
     let mut edit = input("Transfer Person Renamed", "transfer@example.com", b);
     edit.department = "Ops".into();
     let updated = db
-        .update_and_transfer_employee(e.id, &edit, a, "2026-11-25".parse().unwrap(), "admin")
+        .update_and_transfer_employee(
+            e.id,
+            &edit,
+            a,
+            "2026-11-25".parse().unwrap(),
+            worksy_core::models::TransferMode::CarryOver,
+            "admin",
+        )
         .unwrap();
     assert_eq!(updated.full_name, "Transfer Person Renamed");
     assert_eq!(updated.department.as_deref(), Some("Ops"));
@@ -621,7 +660,13 @@ fn transfer_employee_records_history_and_validates() {
     db.delete_employee(e.id, "2026-11-30".parse().unwrap())
         .unwrap();
     assert_eq!(
-        refusal(db.transfer_employee(e.id, b, "2026-12-01".parse().unwrap(), "admin")),
+        refusal(db.transfer_employee(
+            e.id,
+            b,
+            "2026-12-01".parse().unwrap(),
+            worksy_core::models::TransferMode::CarryOver,
+            "admin"
+        )),
         "Cannot transfer an inactive employee"
     );
 }

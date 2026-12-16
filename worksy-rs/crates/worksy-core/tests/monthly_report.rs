@@ -503,8 +503,14 @@ fn mid_month_transfer_splits_agency_scoped_reports() {
     // Absent on Nov 10 (under A) and Absent on Nov 20 (under B).
     mark(&db, e, "2026-11-10", S::Absent);
     mark(&db, e, "2026-11-20", S::Absent);
-    db.transfer_employee(e, agency_b, d("2026-11-16"), "admin")
-        .unwrap();
+    db.transfer_employee(
+        e,
+        agency_b,
+        d("2026-11-16"),
+        worksy_core::models::TransferMode::CarryOver,
+        "admin",
+    )
+    .unwrap();
 
     // Nov 1..=15: 15 total days. Sundays 1, 8, 15 and 2nd Saturday 14 = 4 weekly offs;
     // 11 working days (10 Present, 1 Absent on Nov 10). Payable = 14.

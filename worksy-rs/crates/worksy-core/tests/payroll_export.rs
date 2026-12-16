@@ -475,8 +475,14 @@ fn mid_month_transfer_splits_payroll_export() {
             mark(&db, e, &ds, S::Present, None);
         }
     }
-    db.transfer_employee(e, b, d("2026-11-16"), "admin")
-        .unwrap();
+    db.transfer_employee(
+        e,
+        b,
+        d("2026-11-16"),
+        worksy_core::models::TransferMode::CarryOver,
+        "admin",
+    )
+    .unwrap();
 
     let exp_a = db
         .attendance_export(2026, 11, &Scope::Agencies(vec![a]))

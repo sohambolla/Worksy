@@ -4,7 +4,7 @@
 
 use worksy_core::models::{
     AgencyLeavePolicy, AttendanceStatus as S, Date, Employee, LeaveTransaction,
-    LeaveTransactionType as T,
+    LeaveTransactionType as T, TransferMode,
 };
 use worksy_core::{
     AgencyInput, Db, EmployeeInput, Mark, Period, PolicyInput, carry_forward, carry_summary,
@@ -558,8 +558,14 @@ fn mid_month_transfer_respects_historical_carry_rules_and_diff_leave_years() {
         .id;
     db.create_leave_policy(agency_b, &rules((true, 0.0), (true, 0.0)))
         .unwrap();
-    db.transfer_employee(e, agency_b, d("2026-11-16"), "admin")
-        .unwrap();
+    db.transfer_employee(
+        e,
+        agency_b,
+        d("2026-11-16"),
+        TransferMode::CarryOver,
+        "admin",
+    )
+    .unwrap();
     // Oct accrued 1.0 and lapsed on Oct 31 under A. Nov accrued 1.0 under A and carried on
     // Nov 30 under B + Dec accrued 1.0 under B = 2.0 on Dec 15!
     assert_eq!(balance(&db, e, "2026-10-31"), 1.0);
@@ -586,9 +592,88 @@ fn mid_month_transfer_respects_historical_carry_rules_and_diff_leave_years() {
         .unwrap()
         .id;
     db2.create_leave_policy(agency_b2, &b_apr_mar).unwrap();
-    db2.transfer_employee(e2, agency_b2, d("2026-11-16"), "admin")
-        .unwrap();
+    db2.transfer_employee(
+        e2,
+        agency_b2,
+        d("2026-11-16"),
+        TransferMode::CarryOver,
+        "admin",
+    )
+    .unwrap();
     assert_eq!(balance(&db2, e2, "2026-11-15"), 11.0);
     assert_eq!(balance(&db2, e2, "2026-11-20"), 11.0);
     assert_eq!(balance(&db2, e2, "2026-12-15"), 13.0);
+}
+
+fn agency_b(db: &Db) -> i64 {
+    let b = db
+        .create_agency(&AgencyInput {
+            name: "Fresh B".into(),
+            agency_number: String::new(),
+        })
+        .unwrap()
+        .id;
+    db.create_leave_policy(b, &rules((true, 0.0), (true, 0.0)))
+        .unwrap();
+    b
+}
+
+#[test]
+fn start_afresh_transfer_resets_usable_balance_but_keeps_old_ledger() {
+    // A carries monthly and yearly; Jan-Nov 1 = 11 accrued by Nov 15.
+    let (_t, db, e) = setup(&rules((true, 0.0), (true, 0.0)), "2026-12-15", "2026-01-01");
+    let b = agency_b(&db);
+    db.transfer_employee(e, b, d("2026-11-16"), TransferMode::StartAfresh, "admin")
+        .unwrap();
+    let ledger = |db: &Db| -> Vec<(String, f64)> {
+        let mut rows: Vec<_> = db
+            .select::<LeaveTransaction>("employee_id = ?1 AND date < '2026-11-16'", [e])
+            .unwrap()
+            .into_iter()
+            .map(|t| (t.date.to_string(), t.amount))
+            .collect();
+        rows.sort_by(|a, b| a.0.cmp(&b.0));
+        rows
+    };
+    // Old agency's balance stays readable for dates before the transfer.
+    assert_eq!(balance(&db, e, "2026-11-15"), 11.0);
+    // New agency: nothing usable on the transfer date, then only its own accrual.
+    assert_eq!(balance(&db, e, "2026-11-16"), 0.0);
+    assert_eq!(balance(&db, e, "2026-11-30"), 0.0);
+    assert_eq!(balance(&db, e, "2026-12-15"), 1.0);
+    // No carry-forward row was written on the transfer date.
+    assert!(
+        db.select::<LeaveTransaction>(
+            "employee_id = ?1 AND type = 'CARRY_FORWARD' AND date = '2026-11-16'",
+            [e]
+        )
+        .unwrap()
+        .is_empty()
+    );
+    // PL on the transfer day finds no balance: it is loss of pay, and the old ledger is untouched.
+    let r = mark(&db, e, "2026-11-20", S::PaidLeave);
+    assert_eq!(r.loss_of_pay, 1.0);
+    let old = ledger(&db);
+    assert_eq!(old.len(), 11);
+    assert_eq!(old.iter().map(|r| r.1).sum::<f64>(), 11.0);
+}
+
+#[test]
+fn carry_over_transfer_keeps_balance_on_the_transfer_date() {
+    let (_t, db, e) = setup(&rules((true, 0.0), (true, 0.0)), "2026-12-15", "2026-01-01");
+    let b = agency_b(&db);
+    db.transfer_employee(e, b, d("2026-11-16"), TransferMode::CarryOver, "admin")
+        .unwrap();
+    assert_eq!(balance(&db, e, "2026-11-16"), 11.0);
+    assert_eq!(balance(&db, e, "2026-12-15"), 12.0);
+}
+
+#[test]
+fn start_afresh_on_a_new_leave_year_day_does_not_carry_the_old_balance() {
+    let (_t, db, e) = setup(&rules((true, 0.0), (true, 0.0)), "2027-01-20", "2026-01-01");
+    let b = agency_b(&db);
+    db.transfer_employee(e, b, d("2027-01-01"), TransferMode::StartAfresh, "admin")
+        .unwrap();
+    assert_eq!(balance(&db, e, "2026-12-31"), 12.0);
+    assert_eq!(balance(&db, e, "2027-01-20"), 1.0);
 }

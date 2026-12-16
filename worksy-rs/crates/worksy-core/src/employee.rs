@@ -8,7 +8,7 @@ use base64::engine::general_purpose::STANDARD as BASE64;
 use rusqlite::{OptionalExtension, params};
 
 use crate::db::{Db, Error, Result};
-use crate::models::{Agency, Date, Employee, EmployeeAgencyHistory, User};
+use crate::models::{Agency, Date, Employee, EmployeeAgencyHistory, TransferMode, User};
 
 /// Largest profile photo, in bytes of image data. 100 KB itself is refused.
 pub const PHOTO_MAX_BYTES: usize = 100 * 1024;
@@ -557,17 +557,19 @@ impl Db {
         Ok(())
     }
 
-    /// Transfers an active employee to `to_agency_id` effective `effective_date` (carrying over
-    /// existing leave balances) and re-reconciles any leave records from `effective_date` on.
+    /// Transfers an active employee to `to_agency_id` effective `effective_date` and re-reconciles
+    /// any leave records from `effective_date` on. `CarryOver` keeps the leave balance;
+    /// `StartAfresh` leaves the old agency's ledger as it is and starts the new agency's from 0 (#142).
     pub fn transfer_employee(
         &self,
         id: i64,
         to_agency_id: i64,
         effective_date: Date,
+        mode: TransferMode,
         by: &str,
     ) -> Result<Employee> {
         let tx = self.conn().unchecked_transaction()?;
-        self.transfer_employee_tx(id, to_agency_id, effective_date, by)?;
+        self.transfer_employee_tx(id, to_agency_id, effective_date, mode, by)?;
         tx.commit()?;
         self.employee(id)
     }
@@ -580,6 +582,7 @@ impl Db {
         input: &EmployeeInput,
         to_agency_id: i64,
         effective_date: Date,
+        mode: TransferMode,
         by: &str,
     ) -> Result<Employee> {
         let old = self.employee(id)?;
@@ -592,7 +595,7 @@ impl Db {
         keep_agency.agency_id = Some(old.agency_id);
         keep_agency.agency_name.clear();
         self.update_employee_tx(id, &keep_agency, &email, photo.as_deref())?;
-        self.transfer_employee_tx(id, to_agency_id, effective_date, by)?;
+        self.transfer_employee_tx(id, to_agency_id, effective_date, mode, by)?;
         tx.commit()?;
         self.employee(id)
     }
@@ -602,6 +605,7 @@ impl Db {
         id: i64,
         to_agency_id: i64,
         effective_date: Date,
+        mode: TransferMode,
         by: &str,
     ) -> Result<()> {
         let e = self.employee(id)?;
@@ -656,8 +660,8 @@ impl Db {
         }
         self.conn().execute(
             "INSERT INTO employee_agency_history (employee_id, agency_id, effective_from, transfer_mode) \
-             VALUES (?1, ?2, ?3, 'CARRY_OVER')",
-            params![id, to_agency_id, effective_date],
+             VALUES (?1, ?2, ?3, ?4)",
+            params![id, to_agency_id, effective_date, mode],
         )?;
         self.conn().execute(
             "UPDATE employees SET agency_id = ?1, updated_at = datetime('now') WHERE id = ?2",

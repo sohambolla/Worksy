@@ -10,7 +10,7 @@ use rune::{
 use rune_kit::{
     Button, ButtonVariant, Cell, ControlSize, Field, Kit, Select, TableState, TextInput,
 };
-use worksy_core::models::{Agency, Date};
+use worksy_core::models::{Agency, Date, TransferMode};
 use worksy_core::{EmployeeInput, ImportReport, ImportRow, ListedEmployee};
 
 use crate::keymap::{Cmd, Cursor};
@@ -43,6 +43,8 @@ pub enum Picker {
     Agency,
     /// The transfer modal's target agency.
     TransferAgency,
+    /// The transfer's leave balance mode (#142).
+    TransferMode,
 }
 
 /// Which employees the list shows.
@@ -109,6 +111,8 @@ pub struct Page {
     pub transfer: Option<(i64, String, i64)>,
     pub transfer_agency: Option<i64>,
     pub transfer_date: TextEdit,
+    /// "Start afresh" picked for the transfer; the default is "Carry over" (#142).
+    pub transfer_afresh: bool,
     pub original_agency: Option<i64>,
     pub name: TextEdit,
     pub email: TextEdit,
@@ -134,6 +138,14 @@ pub struct Page {
 }
 
 impl Page {
+    fn transfer_mode(&self) -> TransferMode {
+        if self.transfer_afresh {
+            TransferMode::StartAfresh
+        } else {
+            TransferMode::CarryOver
+        }
+    }
+
     fn agency_name(&self, id: Option<i64>) -> Option<&str> {
         let id = id?;
         self.agencies
@@ -208,6 +220,7 @@ impl State {
             .or(p.agency)
             .or(p.agencies.first().map(|a| a.id));
         p.transfer_date = TextEdit::new(today);
+        p.transfer_afresh = false;
         p.transfer = None;
         p.form = Some(e.map(|e| e.id));
         p.picker = None;
@@ -267,7 +280,14 @@ impl State {
                 };
                 let by = self.actor();
                 self.db()
-                    .update_and_transfer_employee(id, &input, to_agency, transfer_date, &by)
+                    .update_and_transfer_employee(
+                        id,
+                        &input,
+                        to_agency,
+                        transfer_date,
+                        p.transfer_mode(),
+                        &by,
+                    )
                     .map(|_| None)
             }
             Some(id) => self.db().update_employee(id, &input).map(|_| None),
@@ -412,6 +432,7 @@ impl State {
             .map(|a| a.id);
         self.employees.transfer_agency = default_target;
         self.employees.transfer_date = TextEdit::new(self.db().today().to_string());
+        self.employees.transfer_afresh = false;
         self.employees.transfer = Some((emp.id, emp.full_name.clone(), emp.agency_id));
         self.employees.picker = None;
         self.form_error = None;
@@ -436,9 +457,10 @@ impl State {
             return;
         };
         let by = self.actor();
+        let mode = self.employees.transfer_mode();
         match self
             .db()
-            .transfer_employee(id, to_agency, effective_date, &by)
+            .transfer_employee(id, to_agency, effective_date, mode, &by)
         {
             Ok(_) => {
                 self.close_transfer_form();
@@ -852,8 +874,9 @@ fn form_modal(s: &State, k: &Kit, id: Option<i64>, layer: &mut Vec<El>) {
         fields.extend(transfer_fields(
             k,
             "employee-transfer-date",
-            &p.transfer_date,
+            p,
             |s, tx| s.save_employee_form(tx),
+            &mut popups,
         ));
     }
     fields.extend([
@@ -945,12 +968,33 @@ fn deactivate_modal(s: &State, k: &Kit, layer: &mut Vec<El>) {
     .build(s, k, layer);
 }
 
+const CARRY_OVER: &str = "Carry over";
+const START_AFRESH: &str = "Start afresh";
+
 fn transfer_fields(
     k: &Kit,
     date_key: &str,
-    date: &TextEdit,
+    p: &Page,
     submit: fn(&mut State, &mut Tx),
-) -> [El; 2] {
+    popups: &mut Vec<El>,
+) -> [El; 3] {
+    let date = &p.transfer_date;
+    let mode = Select::new("transfer-mode", &[CARRY_OVER, START_AFRESH])
+        .label("Leave balance")
+        .current(Some(if p.transfer_afresh {
+            START_AFRESH
+        } else {
+            CARRY_OVER
+        }))
+        .fill()
+        .open(p.picker == Some(Picker::TransferMode))
+        .on_toggle(|s: &mut State| toggle(s, Picker::TransferMode))
+        .on_close(|s: &mut State| s.employees.picker = None)
+        .on_choose(|s: &mut State, v: &str, _: &mut Tx| {
+            s.employees.transfer_afresh = v == START_AFRESH;
+            s.employees.picker = None;
+        })
+        .build(k, popups);
     [
         Field::new()
             .label("Effective transfer date (YYYY-MM-DD)")
@@ -965,10 +1009,15 @@ fn transfer_fields(
                     .key(date_key),
             )
             .build(k),
+        Field::new().label("Leave balance").control(mode).build(k),
         muted(
             k,
             "transfer-mode-note",
-            "Leave balance: Carry over (previous leave balance carries forward to the new agency).",
+            if p.transfer_afresh {
+                "Start afresh: the old balance stays in the ledger; the new agency starts at 0 from the transfer date."
+            } else {
+                "Carry over: the previous leave balance carries forward to the new agency."
+            },
         ),
     ]
 }
@@ -1003,8 +1052,9 @@ fn transfer_modal(s: &State, k: &Kit, layer: &mut Vec<El>) {
     fields.extend(transfer_fields(
         k,
         "transfer-date",
-        &p.transfer_date,
+        p,
         State::save_transfer_form,
+        &mut popups,
     ));
     FormModal::new(
         "employee-transfer",
