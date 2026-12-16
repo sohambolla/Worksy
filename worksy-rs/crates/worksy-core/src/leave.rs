@@ -35,20 +35,12 @@ pub(crate) fn round_days(v: f64) -> f64 {
 
 /// Days of paid leave a status takes from the ledger.
 pub fn paid_leave_days(status: AttendanceStatus) -> f64 {
-    match status {
-        AttendanceStatus::PaidLeave => 1.0,
-        AttendanceStatus::HalfDayPl => 0.5,
-        _ => 0.0,
-    }
+    status.paid_leave_days()
 }
 
 /// Days of comp off a status takes from the comp-off ledger.
 pub fn comp_off_days(status: AttendanceStatus) -> f64 {
-    match status {
-        AttendanceStatus::CompOff => 1.0,
-        AttendanceStatus::HalfDayCo => 0.5,
-        _ => 0.0,
-    }
+    status.comp_off_days()
 }
 
 /// Loss of pay a status has on its own, without a ledger: absent all day, a plain half day
@@ -98,8 +90,8 @@ impl DayCount {
             weekly_off: flag(status == S::WeeklyOff),
             holiday: flag(status == S::Holiday),
             // Loss of pay on a leave day is the part its ledger did not cover.
-            paid_leave: (paid_leave_days(status) - lop).max(0.0),
-            comp_off: (comp_off_days(status) - lop).max(0.0),
+            paid_leave: (status.paid_leave_days() - lop).max(0.0),
+            comp_off: (status.comp_off_days() - lop).max(0.0),
             absent: lop,
         }
     }

@@ -15,7 +15,9 @@ use rune_kit::{
     KeybindMetrics, Kit, Placement, Popover, SegmentedControl, Table, TableColumn, TableState,
     TableStyle, TextInput, Toast as KitToast, ToastRegion,
 };
-use worksy_core::models::Date;
+use worksy_core::models::{AttendanceStatus, Date};
+
+use crate::attendance::status_tone;
 
 use crate::theme::{HEADER_RULE, LINE, NONE, PANEL_FOOTER_GAP, PANEL_RADIUS, Tone, motion, tokens};
 use crate::ui::{Action, State};
@@ -1521,18 +1523,8 @@ pub fn popover_motion(s: &State, layer: &mut [El], at: usize) {
     }
 }
 
-/// The status codes the day view and the grid show, as their chips, then the pay rules.
-const CODES: [(&str, Tone, &str); 12] = [
-    ("P", Tone::Present, "Present"),
-    ("OS", Tone::OnSite, "On site"),
-    ("H", Tone::HalfDay, "Half day"),
-    ("HDPL", Tone::HalfDayPl, "Half day + half paid leave"),
-    ("HDCO", Tone::HalfDayCo, "Half day + half comp off"),
-    ("PL", Tone::PaidLeave, "Paid leave"),
-    ("CO", Tone::CompOff, "Comp off"),
-    ("WO", Tone::WeeklyOff, "Weekly off"),
-    ("HO", Tone::Holiday, "Holiday"),
-    ("A", Tone::Absent, "Absent"),
+/// The non-status legend entries and pay rules shown after `AttendanceStatus::ALL`.
+const EXTRA_CODES: [(&str, Tone, &str); 2] = [
     ("–", Tone::Unmarked, "Not marked"),
     ("PL", Tone::LossOfPay, "Leave past the balance"),
 ];
@@ -1569,7 +1561,11 @@ pub fn legend(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         .on_close(|s: &mut State| s.legend = false);
     if s.legend {
         let mut rows = col().key("codes").gap(6.0);
-        for (i, (code, tone, meaning)) in CODES.into_iter().enumerate() {
+        let codes = AttendanceStatus::ALL
+            .iter()
+            .map(|&st| (st.short_code(), status_tone(st, 0.0), st.legend()))
+            .chain(EXTRA_CODES);
+        for (i, (code, tone, meaning)) in codes.enumerate() {
             rows = rows.child(
                 row()
                     .key(format!("code-{i}"))

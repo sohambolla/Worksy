@@ -79,27 +79,11 @@ impl Copying {
     }
 }
 
-pub fn status_label(s: AttendanceStatus) -> &'static str {
-    match s {
-        AttendanceStatus::Present => "Present",
-        AttendanceStatus::OnSite => "On site",
-        AttendanceStatus::PaidLeave => "Paid leave",
-        AttendanceStatus::Absent => "Absent",
-        AttendanceStatus::HalfDay => "Half day",
-        AttendanceStatus::Holiday => "Holiday",
-        AttendanceStatus::WeeklyOff => "Weekly off",
-        AttendanceStatus::CompOff => "Comp off",
-        AttendanceStatus::HalfDayPl => "HDPL",
-        AttendanceStatus::HalfDayCo => "HDCO",
-    }
-}
-
 /// A status's colour, by name, in the day view, the monthly grid and the dashboard. Paid leave
 /// or comp off with loss of pay takes the loss-of-pay colour.
 pub fn status_tone(status: AttendanceStatus, loss_of_pay: f64) -> Tone {
     use AttendanceStatus as S;
-    let leave = worksy_core::paid_leave_days(status) + worksy_core::comp_off_days(status);
-    if leave > 0.0 && loss_of_pay > 0.0 {
+    if status.takes_leave() && loss_of_pay > 0.0 {
         return Tone::LossOfPay;
     }
     match status {
@@ -117,9 +101,8 @@ pub fn status_tone(status: AttendanceStatus, loss_of_pay: f64) -> Tone {
 }
 
 fn status_cell(k: &Kit, rec: &worksy_core::models::AttendanceRecord) -> Cell {
-    let label = status_label(rec.status);
-    let takes = worksy_core::paid_leave_days(rec.status) + worksy_core::comp_off_days(rec.status);
-    let label = if takes > 0.0 && rec.loss_of_pay > 0.0 {
+    let label = rec.status.label();
+    let label = if rec.is_loss_of_pay() {
         format!("{label} · {} LOP", rec.loss_of_pay)
     } else {
         label.to_owned()
@@ -131,7 +114,7 @@ fn status_cell(k: &Kit, rec: &worksy_core::models::AttendanceRecord) -> Cell {
 fn statuses() -> impl Iterator<Item = &'static str> {
     AttendanceStatus::ALL
         .iter()
-        .map(|&s| status_label(s))
+        .map(|&s| s.label())
         .chain(["—"])
 }
 
@@ -140,8 +123,8 @@ fn statuses() -> impl Iterator<Item = &'static str> {
 fn chip_labels(default: &DayKind) -> Vec<String> {
     let mut labels = vec![default_label(default)];
     for &st in AttendanceStatus::ALL {
-        let label = status_label(st);
-        if worksy_core::paid_leave_days(st) + worksy_core::comp_off_days(st) > 0.0 {
+        let label = st.label();
+        if st.takes_leave() {
             labels.push(format!("{label} · 0.5 LOP"));
         }
         labels.push(label.to_owned());
@@ -511,7 +494,7 @@ impl State {
             body: format!(
                 "Delete {}'s {} on {}? The change history keeps it.",
                 r.name,
-                status_label(rec.status),
+                rec.status.label(),
                 rec.date
             ),
             verb: "Delete".into(),
@@ -690,16 +673,16 @@ fn form_modal(s: &State, k: &Kit, employee_id: i64, layer: &mut Vec<El>) {
             *p = if *p == Some(which) { None } else { Some(which) };
         }
     };
-    let statuses = STATUSES.map(status_label);
+    let statuses = STATUSES.map(AttendanceStatus::label);
     let status = Select::new("attendance-status", &statuses)
         .label("Status")
-        .current(Some(status_label(p.status)))
+        .current(Some(p.status.label()))
         .fill()
         .open(p.picker == Some(Picker::Status))
         .on_toggle(toggle(Picker::Status))
         .on_close(|s: &mut State| s.attendance.picker = None)
         .on_choose(|s: &mut State, v: &str, _: &mut Tx| {
-            if let Some(&st) = STATUSES.iter().find(|&&x| status_label(x) == v) {
+            if let Some(&st) = STATUSES.iter().find(|&&x| x.label() == v) {
                 let p = &mut s.attendance;
                 // Present and On site pre-select their default type (#74).
                 p.kind = worksy_core::resolve_type(st, Some(p.status), p.kind);
@@ -741,7 +724,7 @@ fn form_modal(s: &State, k: &Kit, employee_id: i64, layer: &mut Vec<El>) {
             } else {
                 String::new()
             };
-            let need = worksy_core::paid_leave_days(p.status);
+            let need = p.status.paid_leave_days();
             Balance {
                 key: "paid-leave",
                 what: "paid leaves",
@@ -752,7 +735,7 @@ fn form_modal(s: &State, k: &Kit, employee_id: i64, layer: &mut Vec<El>) {
                      loss of pay.{lapsed}",
                     b.balance
                 ),
-                lop: loss_of_pay(need, b.balance + drawn(worksy_core::paid_leave_days)),
+                lop: loss_of_pay(need, b.balance + drawn(AttendanceStatus::paid_leave_days)),
             }
         }
         None => Balance {
@@ -776,8 +759,8 @@ fn form_modal(s: &State, k: &Kit, employee_id: i64, layer: &mut Vec<El>) {
             p.comp_off
         ),
         lop: loss_of_pay(
-            worksy_core::comp_off_days(p.status),
-            p.comp_off + drawn(worksy_core::comp_off_days),
+            p.status.comp_off_days(),
+            p.comp_off + drawn(AttendanceStatus::comp_off_days),
         ),
     };
     FormModal::new("attendance-form", name, State::close_attendance_form)
@@ -937,7 +920,7 @@ fn table(s: &State, k: &Kit) -> El {
 fn history_modal(s: &State, k: &Kit, employee_id: i64, layer: &mut Vec<El>) {
     let p = &s.attendance;
     let name = p.row(employee_id).map_or("", |r| r.name.as_str());
-    let status = |x: Option<AttendanceStatus>| x.map_or("—", status_label);
+    let status = |x: Option<AttendanceStatus>| x.map_or("—", AttendanceStatus::label);
     let table = DataTable::new(
         "history-table",
         (
@@ -1027,7 +1010,7 @@ fn copy_modal(s: &State, k: &Kit, layer: &mut Vec<El>) {
     .fit(
         "status",
         "Status",
-        AttendanceStatus::ALL.iter().map(|&s| status_label(s)),
+        AttendanceStatus::ALL.iter().map(|&s| s.label()),
         Align::Start,
     )
     .fit(
@@ -1061,13 +1044,9 @@ fn copy_modal(s: &State, k: &Kit, layer: &mut Vec<El>) {
             ("agency", _) => Cell::text(&r.agency_name),
             ("source", _) => Cell::text(short_day(c.preview.source)),
             ("status", None) => {
-                return Cell::el(chip(
-                    &kit,
-                    status_tone(r.status, 0.0),
-                    status_label(r.status),
-                ));
+                return Cell::el(chip(&kit, status_tone(r.status, 0.0), r.status.label()));
             }
-            ("status", Some(_)) => Cell::text(status_label(r.status)),
+            ("status", Some(_)) => Cell::text(r.status.label()),
             // The type the copy saves: none takes the status's default (#74).
             ("type", _) => Cell::text(
                 worksy_core::resolve_type(r.status, None, r.attendance_type).map_or("", type_label),
