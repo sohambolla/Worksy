@@ -426,3 +426,153 @@ fn year_carry_starts_after_the_opening_balance() {
     let b = db.leave_balance(e, 2026).unwrap();
     assert_eq!((b.carry_forward, b.available), (0.0, 7.0));
 }
+
+#[test]
+fn april_march_leave_year_across_new_year() {
+    let mut policy = rules(true, true);
+    (
+        policy.leave_year_start_month,
+        policy.leave_year_end_month,
+        policy.max_carry_forward,
+    ) = (4, 3, 3.0);
+    let (_t, db, e) = fresh(policy, "2025-04-01");
+    db.set_today(Some(d("2026-02-15")));
+
+    // Materialize the 11 monthly accruals from 2025-04-01 through 2026-02-01.
+    let initial = db.leave_balance(e, 2026).unwrap();
+    assert_eq!(initial.available, 11.0);
+    assert_eq!(initial.eligible_months, Some(12));
+    assert_eq!(
+        db.paid_leave_balance(e, d("2026-02-15"))
+            .unwrap()
+            .unwrap()
+            .balance,
+        11.0
+    );
+
+    // Without an opening balance, check_available sees all 11.0 days across New Year.
+    assert_eq!(
+        refusal(db.deduct_leave(e, 11.5, d("2026-02-15"), "Too much", "admin")),
+        "Insufficient leave balance: 11.00 available, 11.50 required"
+    );
+
+    // Preview and import an opening balance of 4.0 as of 2026-02-15 (ledger is 11.0 -> -7.0).
+    let xlsx = workbook(
+        "Balances",
+        &[&["Full Name", "Leave Balance (Days)"], &["Asha Rao", "4"]],
+    );
+    let preview = db.preview_opening_balances(&xlsx, "2026-02-15").unwrap();
+    assert_eq!(preview.rows[0].current_ledger_balance, Some(11.0));
+    assert_eq!(preview.rows[0].adjustment, Some(-7.0));
+
+    let imported = db
+        .import_opening_balances("2026-02-15", &[(e, 4.0)], "admin")
+        .unwrap();
+    assert_eq!(imported[0].adjustment, -7.0);
+
+    // Next day (2026-02-16): paid_leave_balance, leave_balances, ledger, check_available, and
+    // reconciliation all agree at 4.0.
+    db.set_today(Some(d("2026-02-16")));
+    assert_eq!(
+        db.paid_leave_balance(e, d("2026-02-16"))
+            .unwrap()
+            .unwrap()
+            .balance,
+        4.0
+    );
+    let list = db.leave_balances(2026, "", None).unwrap();
+    assert_eq!(list.len(), 1);
+    let b = &list[0];
+    assert_eq!((b.accrued, b.adjustments, b.available), (11.0, -7.0, 4.0));
+    assert_eq!((b.eligible_months, b.projected_year_end), (Some(12), 5.0));
+
+    let ledger = db.leave_ledger(e, 2026).unwrap();
+    let ledger_sum: f64 = ledger.iter().map(|t| t.amount).sum();
+    assert!((ledger_sum - 4.0).abs() < 1e-9, "{ledger:?}");
+
+    assert_eq!(
+        refusal(db.deduct_leave(e, 4.5, d("2026-02-16"), "Too much", "admin")),
+        "Insufficient leave balance: 4.00 available, 4.50 required"
+    );
+    assert_eq!(
+        refusal(db.add_adjustment(e, -4.5, d("2026-02-16"), "Too much", "admin")),
+        "Insufficient leave balance: 4.00 available, 4.50 required"
+    );
+    db.deduct_leave(e, 4.0, d("2026-02-16"), "Encashed", "admin")
+        .unwrap();
+    assert_eq!(
+        db.paid_leave_balance(e, d("2026-02-16"))
+            .unwrap()
+            .unwrap()
+            .balance,
+        0.0
+    );
+    assert_eq!(db.leave_balance(e, 2026).unwrap().available, 0.0);
+
+    // Next leave year (2026-04-01..2027-03-31): March accrues 1.0, carries 1.0 into 2026-04-01.
+    db.set_today(Some(d("2026-05-15")));
+    let y26 = db.leave_balance(e, 2026).unwrap();
+    assert_eq!(
+        (y26.carry_forward, y26.accrued, y26.lapsed, y26.available),
+        (1.0, 2.0, 0.0, 3.0)
+    );
+    assert_eq!(
+        db.paid_leave_balance(e, d("2026-05-15"))
+            .unwrap()
+            .unwrap()
+            .balance,
+        3.0
+    );
+    let y25 = db.leave_balance(e, 2025).unwrap();
+    assert_eq!(
+        (y25.accrued, y25.deducted, y25.adjustments, y25.available),
+        (12.0, 4.0, -7.0, 1.0)
+    );
+
+    // Separate employee: 5 PL days after importing 4.0 cover 4 days and leave 1.0 LOP.
+    let agency = db.agencies("").unwrap()[0].id;
+    let e2 = db
+        .create_employee(&EmployeeInput {
+            full_name: "Ravi Kumar".into(),
+            email: "ravi@example.com".into(),
+            phone: "9876543211".into(),
+            agency_id: Some(agency),
+            date_of_joining: "2025-04-01".into(),
+            ..EmployeeInput::default()
+        })
+        .unwrap()
+        .employee
+        .id;
+    db.set_today(Some(d("2026-02-15")));
+    assert_eq!(db.leave_balance(e2, 2026).unwrap().available, 11.0);
+    db.import_opening_balances("2026-02-15", &[(e2, 4.0)], "admin")
+        .unwrap();
+    db.set_today(Some(d("2026-02-20")));
+    for (day, want_lop) in [
+        ("2026-02-16", 0.0),
+        ("2026-02-17", 0.0),
+        ("2026-02-18", 0.0),
+        ("2026-02-19", 0.0),
+        ("2026-02-20", 1.0),
+    ] {
+        let m = Mark {
+            employee_id: e2,
+            status: S::PaidLeave,
+            attendance_type: None,
+            remarks: None,
+        };
+        let rec = db
+            .mark_attendance(d(day), &[m], "admin")
+            .unwrap()
+            .pop()
+            .unwrap();
+        assert_eq!(rec.loss_of_pay, want_lop, "{day}");
+    }
+    assert_eq!(
+        db.paid_leave_balance(e2, d("2026-02-20"))
+            .unwrap()
+            .unwrap()
+            .balance,
+        0.0
+    );
+}

@@ -206,16 +206,11 @@ impl Db {
         wb.save_to_buffer().map_err(xlsx_error)
     }
 
-    /// The PL ledger on `as_of`, as the old import read it: that calendar year's entries up
-    /// to and including the day.
+    /// The PL ledger on `as_of`: entries from the start of `as_of`'s leave year up to and
+    /// including `as_of`, matching `balance_on`.
     fn ledger_on(&self, employee_id: i64, as_of: Date) -> Result<f64> {
-        let sum: f64 = self.conn().query_row(
-            "SELECT coalesce(sum(amount), 0) FROM leave_transactions WHERE employee_id = ?1 \
-             AND ledger_kind = 'PL' AND year = ?2 AND date <= ?3",
-            rusqlite::params![employee_id, as_of.year(), as_of],
-            |r| r.get(0),
-        )?;
-        Ok(round_days(sum))
+        let start = self.leave_year_start(employee_id, as_of)?;
+        self.balance_on(employee_id, start, as_of)
     }
 
     fn has_opening_balance(&self, employee_id: i64) -> Result<bool> {
