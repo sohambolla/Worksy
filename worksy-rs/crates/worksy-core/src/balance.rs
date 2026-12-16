@@ -298,16 +298,14 @@ impl Db {
             }
             let exists: i64 = self.conn().query_row(
                 "SELECT count(*) FROM leave_transactions WHERE employee_id = ?1 \
-                 AND type = 'ACCRUAL' AND date = ?2 AND year = ?3 AND ledger_kind = 'PL'",
+                 AND type = 'ACCRUAL' AND date = ?2 AND year = ?3 AND ledger_kind = 'PL' \
+                 AND policy_accrual = 1",
                 params![employee_id, on, year],
                 |r| r.get(0),
             )?;
             if exists == 0 {
-                self.add_ledger(
-                    LedgerKind::PaidLeave,
+                self.add_policy_accrual(
                     employee_id,
-                    None,
-                    T::Accrual,
                     policy.leaves_per_month,
                     on,
                     year,
