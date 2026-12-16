@@ -1595,3 +1595,13 @@ pub fn legend(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
     popover_motion(s, layer, at);
     trigger
 }
+
+/// Reads a picked workbook, but only after its size on disk is under the import cap.
+pub(crate) fn read_xlsx(file: &std::path::Path) -> Result<Vec<u8>, String> {
+    let cannot = |e: std::io::Error| format!("Cannot read {}: {e}", file.display());
+    let len = std::fs::metadata(file).map_err(cannot)?.len();
+    if len > worksy_core::XLSX_MAX_BYTES as u64 {
+        return Err("This Excel file is too large to import (5 MB at most).".into());
+    }
+    std::fs::read(file).map_err(cannot)
+}

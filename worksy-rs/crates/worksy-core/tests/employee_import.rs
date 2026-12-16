@@ -483,3 +483,29 @@ fn the_payroll_details_import_when_given_and_stay_null_when_blank() {
         (None, None, None, None)
     );
 }
+
+/// A tiny workbook whose only cell sits at `CV1000000`: calamine would densify 100M cells.
+fn bomb(row: u32) -> Vec<u8> {
+    let mut wb = Workbook::new();
+    let ws = wb.add_worksheet();
+    ws.write_string(0, 0, "x").unwrap();
+    ws.write_string(row, 99, "x").unwrap();
+    wb.save_to_buffer().unwrap()
+}
+
+#[test]
+fn a_sparse_bomb_is_refused_fast_and_a_file_over_the_cap_is_refused_unread() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = fixture_db(dir.path());
+    // CV1000000 (the review's probe), and 40M cells, under calamine's own 100M cap.
+    for row in [999_999, 399_999] {
+        let xlsx = bomb(row);
+        assert!(xlsx.len() < 20_000);
+        let t = std::time::Instant::now();
+        refusal(db.preview_employee_import(&xlsx));
+        refusal(db.import_employees(&xlsx));
+        assert!(t.elapsed().as_secs() < 1, "{:?}", t.elapsed());
+    }
+    let huge = vec![0u8; worksy_core::XLSX_MAX_BYTES + 1];
+    assert!(refusal(db.preview_employee_import(&huge)).contains("too large"));
+}

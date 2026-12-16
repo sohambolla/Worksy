@@ -10,7 +10,7 @@ use std::io::{Cursor, Read};
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64;
-use calamine::{Data, Reader, Xlsx};
+use calamine::{Data, Range, Reader, Xlsx};
 use chrono::NaiveDate;
 use rust_xlsxwriter::{Color, DocProperties, ExcelDateTime, Format, Workbook, XlsxError};
 
@@ -127,6 +127,52 @@ impl ImportReport {
 
 fn refused<T>(msg: impl Into<String>) -> Result<T> {
     Err(Error::Refused(msg.into()))
+}
+
+/// Most bytes of `.xlsx` the importers read.
+pub const XLSX_MAX_BYTES: usize = 5 * 1024 * 1024;
+/// Most rows (below the header) and columns a worksheet may span before calamine loads it.
+const SHEET_MAX_ROWS: u32 = 5000;
+const SHEET_MAX_COLS: u32 = 64;
+
+pub(crate) const UNREADABLE: &str =
+    "Could not read this Excel file. Please upload a valid .xlsx workbook.";
+
+/// Opens the workbook after the size cap, so an oversized file is never parsed.
+pub(crate) fn open_xlsx(bytes: &[u8]) -> Result<Xlsx<Cursor<&[u8]>>> {
+    if bytes.len() > XLSX_MAX_BYTES {
+        return refused("This Excel file is too large to import (5 MB at most).");
+    }
+    Xlsx::new(Cursor::new(bytes)).or_else(|_| refused(UNREADABLE))
+}
+
+/// The sheet's range, once its declared size and every cell's position (a stream, nothing
+/// dense) are inside the caps: calamine's `worksheet_range` allocates the whole bounding box,
+/// so one cell at `CV1000000` would take gigabytes.
+pub(crate) fn bounded_range(
+    wb: &mut Xlsx<Cursor<&[u8]>>,
+    name: &str,
+    too_big: &str,
+) -> Result<Option<Range<Data>>> {
+    let within = |(row, col): (u32, u32)| row <= SHEET_MAX_ROWS && col < SHEET_MAX_COLS;
+    {
+        let Ok(mut cells) = wb.worksheet_cells_reader(name) else {
+            return Ok(None);
+        };
+        if !within(cells.dimensions().end) {
+            return refused(too_big);
+        }
+        // A stream error fails closed: a sheet that can't be read to the end isn't bounded.
+        loop {
+            match cells.next_cell() {
+                Ok(Some(cell)) if !within(cell.get_position()) => return refused(too_big),
+                Ok(Some(_)) => {}
+                Ok(None) => break,
+                Err(_) => return refused(UNREADABLE),
+            }
+        }
+    }
+    Ok(wb.worksheet_range(name).ok())
 }
 
 pub(crate) fn xlsx_error(e: XlsxError) -> Error {
@@ -466,15 +512,18 @@ struct Parsed {
 
 /// The first sheet's non-blank rows, each with its first failing check, in the old order.
 fn parse(bytes: &[u8]) -> Result<Vec<Parsed>> {
-    let unreadable = "Could not read this Excel file. Please upload a valid .xlsx workbook.";
-    let Ok(mut wb) = Xlsx::new(Cursor::new(bytes)) else {
-        return refused(unreadable);
-    };
+    let mut wb = open_xlsx(bytes)?;
     let no_sheet = "The workbook does not contain an Employees sheet with a header row.";
-    let range = match wb.worksheet_range_at(0) {
-        None => return refused(no_sheet),
-        Some(Err(_)) => return refused(unreadable),
-        Some(Ok(r)) => r,
+    let Some(first) = wb.sheet_names().into_iter().next() else {
+        return refused(no_sheet);
+    };
+    let Some(range) = bounded_range(
+        &mut wb,
+        &first,
+        "The worksheet is too large to import (5,000 rows by 64 columns at most).",
+    )?
+    else {
+        return refused("Could not read this Excel file. Please upload a valid .xlsx workbook.");
     };
     let Some((_, last_col)) = range.end() else {
         return refused(no_sheet);

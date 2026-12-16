@@ -486,15 +486,13 @@ impl State {
             Ok(None) => return,
             Err(e) => return self.toast = Some(Toast::error(e.to_string())),
         };
-        let previewed = std::fs::read(&file)
-            .map_err(|e| format!("Cannot read {}: {e}", file.display()))
-            .and_then(|xlsx| {
-                let report = self
-                    .db()
-                    .preview_employee_import(&xlsx)
-                    .map_err(|e| e.to_string())?;
-                Ok((xlsx, report))
-            });
+        let previewed = crate::widgets::read_xlsx(&file).and_then(|xlsx| {
+            let report = self
+                .db()
+                .preview_employee_import(&xlsx)
+                .map_err(|e| e.to_string())?;
+            Ok((xlsx, report))
+        });
         match previewed {
             Ok((xlsx, report)) => {
                 self.employees.import_table = TableState::default();
