@@ -658,6 +658,74 @@ pub fn migrate(from: &Path, data_dir: &Path, force: bool) -> Result<MigrateRepor
     })
 }
 
+/// What `restore` did.
+#[derive(Debug)]
+pub struct RestoreReport {
+    pub source: PathBuf,
+    /// Safety backup of the database that was replaced (exempt from rotation). `None` if there was none.
+    pub previous_backup: Option<PathBuf>,
+    pub row_counts: Vec<(&'static str, i64)>,
+}
+
+impl fmt::Display for RestoreReport {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        writeln!(f, "restored {}", self.source.display())?;
+        if let Some(b) = &self.previous_backup {
+            writeln!(f, "previous database backed up to {}", b.display())?;
+        }
+        for (table, n) in &self.row_counts {
+            writeln!(f, "  {table:<28} {n:>7}")?;
+        }
+        write!(f, "integrity ok; foreign keys ok")
+    }
+}
+
+/// Replaces the data dir's database with the backup `from`. Takes the instance lock first (so a
+/// running Worksy refuses it), verifies `from` before touching anything, backs up the current
+/// database as a `pre-replace-` file, then renames a verified copy into place.
+pub fn restore(from: &Path, data_dir: &Path) -> Result<RestoreReport> {
+    if !data_dir.is_dir() {
+        return refused(format!("no data folder at {}", data_dir.display()));
+    }
+    let _lock = InstanceLock::acquire(data_dir)?;
+    let src = connect_read_only(from)?;
+    verify(&src, from)?;
+
+    let target = data_dir.join(DB_FILE);
+    let previous_backup = if target.is_file() {
+        Some(backup_locked(data_dir, BackupKind::PreReplace)?)
+    } else {
+        None
+    };
+
+    let tmp = data_dir.join(format!("{DB_FILE}.restoring"));
+    remove_db_files(&tmp)?;
+    src.execute("VACUUM INTO ?1", [path_str(&tmp)?])?;
+    let counts = row_counts(&src)?;
+    drop(src);
+
+    {
+        let conn = connect(&tmp)?;
+        apply_pending(&conn)?;
+        verify(&conn, &tmp)?;
+        let after = row_counts(&conn)?;
+        if after != counts {
+            return refused(format!(
+                "row counts changed during copy: {counts:?} -> {after:?}"
+            ));
+        }
+    } // Closing the last connection checkpoints and removes tmp's WAL.
+
+    fs::rename(&tmp, &target)?;
+    remove_sidecar_files(&target)?;
+    tighten_permissions(data_dir)?;
+    Ok(RestoreReport {
+        source: from.to_path_buf(),
+        previous_backup,
+        row_counts: counts,
+    })
+}
+
 /// Opens the data dir's database for the app: writes an automatic startup backup first
 /// (retaining the newest 10 plus one daily restore point per calendar day for 10 days),
 /// opens it and seeds the admin. `None` when there is no database yet.
