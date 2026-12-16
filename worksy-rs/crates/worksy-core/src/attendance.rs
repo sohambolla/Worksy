@@ -4,11 +4,11 @@
 //! transaction. Paid leave and HDPL past the balance are loss of pay (#12), as are comp off and
 //! HDCO past the comp-off balance (#14).
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use rusqlite::params;
 
-use crate::calendar::DayKind;
+use crate::calendar::{DayKind, is_weekly_off};
 use crate::db::{Db, Error, Result};
 use crate::models::{
     AttendanceHistory, AttendanceRecord, AttendanceStatus, AttendanceType, Date, Employee,
@@ -75,6 +75,42 @@ fn refused<T>(msg: impl Into<String>) -> Result<T> {
     Err(Error::Refused(msg.into()))
 }
 
+struct SourceMark {
+    status: AttendanceStatus,
+    attendance_type: Option<AttendanceType>,
+    remarks: Option<String>,
+}
+
+/// Walks backward from `target` to find an employee's own nearest earlier day that is not a
+/// weekly off, standard holiday or day-off mark, returning that date and their mark on it if any.
+fn previous_mark_for<'a>(
+    target: Date,
+    joined: Date,
+    holidays: &HashSet<Date>,
+    emp_records: &'a HashMap<Date, SourceMark>,
+) -> Option<(Date, &'a SourceMark)> {
+    for back in 1..=LOOK_BACK_DAYS {
+        let d = Date(target.0 - chrono::TimeDelta::days(back));
+        if holidays.contains(&d) || is_weekly_off(d) {
+            continue;
+        }
+        let rec = emp_records.get(&d);
+        if let Some(m) = rec
+            && matches!(
+                m.status,
+                AttendanceStatus::Holiday | AttendanceStatus::WeeklyOff
+            )
+        {
+            if d < joined {
+                return None;
+            }
+            continue;
+        }
+        return rec.map(|m| (d, m));
+    }
+    None
+}
+
 /// How far back [`Db::previous_working_day`] looks.
 const LOOK_BACK_DAYS: i64 = 366;
 
@@ -85,8 +121,6 @@ pub enum CopySkip {
     AlreadyMarked,
     /// Paid leave and comp off change balances, so they are marked on purpose.
     Leave,
-    /// A Holiday or Weekly off mark belongs to its own day.
-    DayOff,
     /// The employee joined after the source day.
     JoinedLater,
 }
@@ -97,6 +131,8 @@ pub struct CopyRow {
     pub employee_id: i64,
     pub name: String,
     pub agency_name: String,
+    /// This employee's own nearest earlier working day.
+    pub source: Date,
     pub status: AttendanceStatus,
     pub attendance_type: Option<AttendanceType>,
     pub remarks: Option<String>,
@@ -116,19 +152,32 @@ impl CopyRow {
     }
 }
 
-/// What copying the previous working day onto `target` would do.
+/// What copying each employee's previous working day onto `target` would do.
 #[derive(Debug, Clone, PartialEq)]
 pub struct CopyPreview {
+    /// The calendar previous working day before `target`.
     pub source: Date,
     pub target: Date,
-    /// Every active employee (of the agency filter) with a mark on `source`, by name.
+    /// Every active employee (of the agency filter) with a mark on their previous working day,
+    /// by name.
     pub rows: Vec<CopyRow>,
+}
+
+impl CopyPreview {
+    /// The shared source date when every preview row comes from the same day.
+    pub fn single_source(&self) -> Option<Date> {
+        let first = self.rows.first()?.source;
+        self.rows.iter().all(|r| r.source == first).then_some(first)
+    }
 }
 
 /// What [`Db::copy_previous_day`] wrote.
 #[derive(Debug, Clone, PartialEq)]
 pub struct CopyReport {
+    /// The calendar previous working day before `target`.
     pub source: Date,
+    /// Distinct source dates actually copied, in chronological order.
+    pub sources: Vec<Date>,
     pub copied: Vec<AttendanceRecord>,
 }
 
@@ -308,8 +357,10 @@ impl Db {
         })
     }
 
-    /// What copying the previous working day's marks onto `target` would do, for the active
-    /// employees of `agency` (every agency when `None`). Saves nothing.
+    /// What copying each employee's previous working day's marks onto `target` would do, for
+    /// the active employees of `agency` (every agency when `None`). Each employee walks back
+    /// independently past weekly offs, standard holidays and their own day-off marks. Saves
+    /// nothing.
     pub fn copy_preview(&self, target: Date, agency: Option<i64>) -> Result<CopyPreview> {
         if let Some(why) = self.copy_blocked(target)? {
             return refused(why);
@@ -317,43 +368,76 @@ impl Db {
         let Some(source) = self.previous_working_day(target)? else {
             return refused("No working day in the year before this one");
         };
-        let mut stmt = self.conn().prepare_cached(
-            "SELECT e.id, e.full_name, coalesce(a.name, ''), e.date_of_joining, r.status, \
-             r.attendance_type, r.remarks, t.id IS NOT NULL \
-             FROM attendance_records r JOIN employees e ON e.id = r.employee_id \
-             LEFT JOIN agencies a ON a.id = e.agency_id \
-             LEFT JOIN attendance_records t ON t.employee_id = e.id AND t.date = ?2 \
-             WHERE r.date = ?1 AND e.active = 1 AND (?3 IS NULL OR e.agency_id = ?3) \
+        let earliest = Date(target.0 - chrono::TimeDelta::days(LOOK_BACK_DAYS));
+        let yesterday = Date(target.0 - chrono::TimeDelta::days(1));
+        let holidays: HashSet<Date> = self
+            .standard_holidays(earliest, yesterday)?
+            .into_iter()
+            .map(|h| h.date)
+            .collect();
+
+        let mut emp_stmt = self.conn().prepare_cached(
+            "SELECT e.id, e.full_name, coalesce(a.name, ''), e.date_of_joining \
+             FROM employees e LEFT JOIN agencies a ON a.id = e.agency_id \
+             WHERE e.active = 1 AND (?1 IS NULL OR e.agency_id = ?1) \
              ORDER BY e.full_name, e.id",
         )?;
-        let rows = stmt
-            .query_map(params![source, target, agency], |r| {
-                let joined: Date = r.get(3)?;
-                let status: AttendanceStatus = r.get(4)?;
-                let marked: bool = r.get(7)?;
-                use AttendanceStatus as S;
-                let skip = if marked {
-                    Some(CopySkip::AlreadyMarked)
-                } else if status.takes_leave() {
-                    Some(CopySkip::Leave)
-                } else if matches!(status, S::Holiday | S::WeeklyOff) {
-                    Some(CopySkip::DayOff)
-                } else if joined > source {
-                    Some(CopySkip::JoinedLater)
-                } else {
-                    None
-                };
-                Ok(CopyRow {
-                    employee_id: r.get(0)?,
-                    name: r.get(1)?,
-                    agency_name: r.get(2)?,
-                    status,
-                    attendance_type: r.get(5)?,
-                    remarks: r.get(6)?,
-                    skip,
-                })
+        let employees: Vec<(i64, String, String, Date)> = emp_stmt
+            .query_map(params![agency], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
             })?
             .collect::<rusqlite::Result<_>>()?;
+
+        let mut rec_stmt = self.conn().prepare_cached(
+            "SELECT r.employee_id, r.date, r.status, r.attendance_type, r.remarks \
+             FROM attendance_records r JOIN employees e ON e.id = r.employee_id \
+             WHERE r.date >= ?1 AND r.date <= ?2 AND e.active = 1 AND (?3 IS NULL OR e.agency_id = ?3)",
+        )?;
+        let mut records: HashMap<i64, HashMap<Date, SourceMark>> = HashMap::new();
+        for item in rec_stmt.query_map(params![earliest, target, agency], |r| {
+            Ok((
+                r.get::<_, i64>(0)?,
+                r.get::<_, Date>(1)?,
+                SourceMark {
+                    status: r.get(2)?,
+                    attendance_type: r.get(3)?,
+                    remarks: r.get(4)?,
+                },
+            ))
+        })? {
+            let (emp_id, date, mark) = item?;
+            records.entry(emp_id).or_default().insert(date, mark);
+        }
+
+        let mut rows = Vec::new();
+        for (employee_id, name, agency_name, joined) in employees {
+            let Some(emp_records) = records.get(&employee_id) else {
+                continue;
+            };
+            let Some((d, m)) = previous_mark_for(target, joined, &holidays, emp_records) else {
+                continue;
+            };
+            let marked = emp_records.contains_key(&target);
+            let skip = if marked {
+                Some(CopySkip::AlreadyMarked)
+            } else if m.status.takes_leave() {
+                Some(CopySkip::Leave)
+            } else if joined > d {
+                Some(CopySkip::JoinedLater)
+            } else {
+                None
+            };
+            rows.push(CopyRow {
+                employee_id,
+                name,
+                agency_name,
+                source: d,
+                status: m.status,
+                attendance_type: m.attendance_type,
+                remarks: m.remarks.clone(),
+                skip,
+            });
+        }
         Ok(CopyPreview {
             source,
             target,
@@ -361,7 +445,7 @@ impl Db {
         })
     }
 
-    /// Copies the previous working day's marks of `employees` onto `target`, in one
+    /// Copies each employee's previous working day's marks of `employees` onto `target`, in one
     /// transaction through [`Db::mark_attendance`] (history rows, `marked_by`, loss of pay).
     /// Rows the preview skips are never written, whatever `employees` says.
     pub fn copy_previous_day(
@@ -372,19 +456,22 @@ impl Db {
         marked_by: &str,
     ) -> Result<CopyReport> {
         let preview = self.copy_preview(target, agency)?;
-        let marks: Vec<Mark> = preview
-            .rows
-            .into_iter()
-            .filter(|r| r.skip.is_none() && employees.contains(&r.employee_id))
-            .map(|r| Mark {
-                employee_id: r.employee_id,
-                status: r.status,
-                attendance_type: r.attendance_type,
-                remarks: r.remarks,
-            })
-            .collect();
+        let mut sources = BTreeSet::new();
+        let mut marks = Vec::new();
+        for r in preview.rows {
+            if r.skip.is_none() && employees.contains(&r.employee_id) {
+                sources.insert(r.source);
+                marks.push(Mark {
+                    employee_id: r.employee_id,
+                    status: r.status,
+                    attendance_type: r.attendance_type,
+                    remarks: r.remarks,
+                });
+            }
+        }
         Ok(CopyReport {
             source: preview.source,
+            sources: sources.into_iter().collect(),
             copied: self.mark_attendance(target, &marks, marked_by)?,
         })
     }
