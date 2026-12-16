@@ -844,7 +844,7 @@ impl Db {
 
     /// Re-reconciles `employee`'s paid leave, HDPL, comp off and HDCO after `date`, oldest
     /// first, since a change on `date` moves the balances they draw on. Updates their loss of
-    /// pay.
+    /// pay. Paid leave and HDPL on or before the opening-balance date are left as they are.
     pub(crate) fn reconcile_later(&self, employee: &Employee, date: Date, by: &str) -> Result<()> {
         let mut later = self.select::<AttendanceRecord>(
             "employee_id = ?1 AND date > ?2 \
@@ -852,7 +852,17 @@ impl Db {
             params![employee.id, date],
         )?;
         later.sort_by_key(|r| r.date);
+        // Paid leave on or before the opening-balance date is already inside that balance.
+        let opened = self.opening_balance(employee.id)?.map(|o| o.date);
         for r in later {
+            if opened.is_some_and(|o| r.date <= o)
+                && matches!(
+                    r.status,
+                    AttendanceStatus::PaidLeave | AttendanceStatus::HalfDayPl
+                )
+            {
+                continue;
+            }
             let lop = self.reconcile_leave(employee, &r, Some(r.status), by)?;
             if lop != r.loss_of_pay {
                 self.conn().execute(
