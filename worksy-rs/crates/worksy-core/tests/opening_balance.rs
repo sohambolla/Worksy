@@ -594,3 +594,37 @@ fn a_sparse_bomb_is_refused_fast_and_a_file_over_the_cap_is_refused_unread() {
     let huge = vec![0u8; worksy_core::XLSX_MAX_BYTES + 1];
     assert!(refusal(db.preview_opening_balances(&huge, "2026-12-02")).contains("too large"));
 }
+
+/// `book` with its sheet XML cut off mid-cell, so reading the cells fails part-way.
+fn truncated_sheet(book: &[u8]) -> Vec<u8> {
+    use std::io::{Cursor, Read, Write};
+    let mut zin = zip::ZipArchive::new(Cursor::new(book)).unwrap();
+    let mut zout = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    for i in 0..zin.len() {
+        let mut f = zin.by_index(i).unwrap();
+        let mut data = Vec::new();
+        f.read_to_end(&mut data).unwrap();
+        let name = f.name().unwrap().into_owned();
+        if name == "xl/worksheets/sheet1.xml" {
+            let cut = data.windows(4).position(|w| w == b"<c r").unwrap() + 6;
+            data.truncate(cut);
+        }
+        zout.start_file(&name, zip::write::SimpleFileOptions::default())
+            .unwrap();
+        zout.write_all(&data).unwrap();
+    }
+    zout.finish().unwrap().into_inner()
+}
+
+#[test]
+fn a_sheet_that_cannot_be_read_to_the_end_is_refused_as_unreadable() {
+    let (_tmp, db) = fixture();
+    let xlsx = truncated_sheet(&workbook(
+        "Balances",
+        &[&["Full Name", "Balance"], &["A", "1"]],
+    ));
+    assert_eq!(
+        refusal(db.preview_opening_balances(&xlsx, "2026-12-02")),
+        "Could not read this Excel file. Please upload a valid .xlsx workbook."
+    );
+}

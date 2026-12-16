@@ -135,14 +135,15 @@ pub const XLSX_MAX_BYTES: usize = 5 * 1024 * 1024;
 const SHEET_MAX_ROWS: u32 = 5000;
 const SHEET_MAX_COLS: u32 = 64;
 
+pub(crate) const UNREADABLE: &str =
+    "Could not read this Excel file. Please upload a valid .xlsx workbook.";
+
 /// Opens the workbook after the size cap, so an oversized file is never parsed.
 pub(crate) fn open_xlsx(bytes: &[u8]) -> Result<Xlsx<Cursor<&[u8]>>> {
     if bytes.len() > XLSX_MAX_BYTES {
         return refused("This Excel file is too large to import (5 MB at most).");
     }
-    Xlsx::new(Cursor::new(bytes)).or_else(|_| {
-        refused("Could not read this Excel file. Please upload a valid .xlsx workbook.")
-    })
+    Xlsx::new(Cursor::new(bytes)).or_else(|_| refused(UNREADABLE))
 }
 
 /// The sheet's range, once its declared size and every cell's position (a stream, nothing
@@ -161,9 +162,13 @@ pub(crate) fn bounded_range(
         if !within(cells.dimensions().end) {
             return refused(too_big);
         }
-        while let Ok(Some(cell)) = cells.next_cell() {
-            if !within(cell.get_position()) {
-                return refused(too_big);
+        // A stream error fails closed: a sheet that can't be read to the end isn't bounded.
+        loop {
+            match cells.next_cell() {
+                Ok(Some(cell)) if !within(cell.get_position()) => return refused(too_big),
+                Ok(Some(_)) => {}
+                Ok(None) => break,
+                Err(_) => return refused(UNREADABLE),
             }
         }
     }
