@@ -677,3 +677,87 @@ fn doctor_warns_about_loose_permissions() {
     );
     assert_eq!(mode(&data), 0o755, "doctor must not change modes");
 }
+
+/// A data dir holding a migrated copy of the fixture, plus a valid backup of it.
+fn restore_setup() -> (Setup, PathBuf) {
+    let s = setup();
+    worksy_core::migrate(&s.source, &s.data, false).unwrap();
+    let good = worksy_core::backup(&s.data).unwrap();
+    (s, good)
+}
+
+fn pre_replace_backups(data: &Path) -> Vec<PathBuf> {
+    fs::read_dir(data.join("backups"))
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .filter(|p| {
+            p.file_name()
+                .unwrap()
+                .to_str()
+                .unwrap()
+                .starts_with("pre-replace-")
+        })
+        .collect()
+}
+
+#[test]
+fn restore_refuses_bad_files_and_leaves_live_db_untouched() {
+    let (s, _) = restore_setup();
+    let live = s.data.join("worksy.sqlite");
+    let before = fs::read(&live).unwrap();
+
+    let garbage = s.data.join("garbage.sqlite");
+    fs::write(&garbage, b"this is not a database at all, just text").unwrap();
+    assert!(worksy_core::restore(&garbage, &s.data).is_err());
+
+    let foreign = s.data.join("foreign.sqlite");
+    Connection::open(&foreign)
+        .unwrap()
+        .execute_batch("CREATE TABLE t (x INTEGER)")
+        .unwrap();
+    assert!(refusal(worksy_core::restore(&foreign, &s.data)).contains("unknown schema"));
+
+    assert!(worksy_core::restore(&s.data.join("missing.sqlite"), &s.data).is_err());
+    assert_eq!(fs::read(&live).unwrap(), before, "live db changed");
+    assert!(pre_replace_backups(&s.data).is_empty());
+}
+
+#[test]
+fn restore_is_refused_while_an_instance_is_open() {
+    let (s, good) = restore_setup();
+    let live = s.data.join("worksy.sqlite");
+    let _open = Db::open(&live).unwrap();
+    let before = fs::read(&live).unwrap();
+    let msg = refusal(worksy_core::restore(&good, &s.data));
+    assert!(!msg.is_empty());
+    assert_eq!(fs::read(&live).unwrap(), before);
+}
+
+#[test]
+fn restore_swaps_in_backup_after_safety_backup_and_round_trips_counts() {
+    let (s, good) = restore_setup();
+    let live = s.data.join("worksy.sqlite");
+    let good_counts = counts_of(&good);
+    // Make the live db differ from the backup, and leave a stale sidecar behind.
+    Connection::open(&live)
+        .unwrap()
+        .execute_batch("DELETE FROM attendance_flags; DELETE FROM attendance_report_approvals")
+        .unwrap();
+    fs::write(s.data.join("worksy.sqlite-wal"), b"stale").unwrap();
+    let live_counts = counts_of(&live);
+
+    let report = worksy_core::restore(&good, &s.data).unwrap();
+
+    assert!(!s.data.join("worksy.sqlite-wal").exists());
+    assert_eq!(report.row_counts, good_counts);
+    assert_eq!(counts_of(&live), good_counts);
+    let safety = report.previous_backup.expect("safety backup");
+    assert_eq!(counts_of(&safety), live_counts);
+    assert_eq!(pre_replace_backups(&s.data), vec![safety]);
+    use std::os::unix::fs::PermissionsExt;
+    assert_eq!(
+        fs::metadata(&live).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    Db::open(&live).unwrap();
+}

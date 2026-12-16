@@ -67,6 +67,19 @@ worksy backup   # on-demand backup into ~/.local/share/worksy/backups (keeps 10)
 
 Worksy also backs up its database every time it starts.
 
+## Restore a backup
+
+Close Worksy, then:
+
+```bash
+worksy restore ~/.local/share/worksy/backups/auto-2026-12-01T09-00-00-000Z.sqlite
+```
+
+Restore refuses while Worksy is running, and refuses a corrupt, non-Worksy or newer-version file
+without touching your data. It checks integrity, foreign keys and the schema, saves the current
+database as `backups/pre-replace-<time>.sqlite` (never deleted automatically), swaps the backup in
+and prints a row count per table. To undo a restore, restore that `pre-replace-` file.
+
 ## Hyprland
 
 The window's Wayland app id (Hyprland `class`) is `worksy`, and the desktop entry's

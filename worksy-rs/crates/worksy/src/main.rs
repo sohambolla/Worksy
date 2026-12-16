@@ -38,6 +38,11 @@ enum Command {
     },
     /// Check database integrity, foreign keys, schema version and Vulkan
     Doctor,
+    /// Replace the database with a backup file, after checking it (the current one is backed up first)
+    Restore {
+        /// A backup file, e.g. from <data folder>/backups
+        file: PathBuf,
+    },
     /// Write a timestamped backup to <data folder>/backups, keeping the newest 10
     Backup,
 }
@@ -130,6 +135,7 @@ fn run(command: Command, data_dir: Option<PathBuf>) -> worksy_core::Result<bool>
         Command::Migrate { from, force } => {
             println!("{}", worksy_core::migrate(&from, &data_dir, force)?)
         }
+        Command::Restore { file } => println!("{}", worksy_core::restore(&file, &data_dir)?),
         Command::Backup => println!("backed up to {}", worksy_core::backup(&data_dir)?.display()),
         Command::Doctor => {
             let report = worksy_core::doctor(&data_dir)?;
