@@ -321,8 +321,8 @@ impl Db {
                 b.deducted.into(),
                 b.adjustments.into(),
                 b.carry_forward.into(),
-                b.lapsed.into(),
                 b.available.into(),
+                b.lapsed.into(),
                 self.comp_off_balance(e.id, today)?.into(),
             ]);
             for t in self.leave_ledger(e.id, year)? {
@@ -449,8 +449,8 @@ pub const EMPLOYEE_COLUMNS: [(&str, f64); 12] = [
     ("Project Code", 14.0),
 ];
 
-/// The old leave report's columns, with Lapsed (#24) before the balance and the comp-off
-/// balance (#21) after it.
+/// The old leave report's nine columns (A-I, as `export.service.ts` has them), then Lapsed
+/// (#24) and the comp-off balance (#21). New columns go last so downstream sheets keep working.
 pub const LEAVE_COLUMNS: [(&str, f64); 11] = [
     ("ID", 6.0),
     ("Employee Name", 25.0),
@@ -460,8 +460,8 @@ pub const LEAVE_COLUMNS: [(&str, f64); 11] = [
     ("Deducted", 10.0),
     ("Adjustments", 12.0),
     ("Carry Forward", 14.0),
-    ("Lapsed", 10.0),
     ("Available Balance", 16.0),
+    ("Lapsed", 10.0),
     ("Comp-Off Balance", 16.0),
 ];
 
