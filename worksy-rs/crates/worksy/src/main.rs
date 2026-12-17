@@ -7542,7 +7542,7 @@ mod tests {
         let i = s.profile.info.as_mut().unwrap();
         i.data_dir = "/home/admin/.local/share/worksy".into();
         i.last_backup = Some("Thu 3 Dec 07:15".into());
-        i.version = "0.1.0".into();
+        i.version = env!("CARGO_PKG_VERSION").into();
         s
     }
 
@@ -7666,7 +7666,10 @@ mod tests {
         press(&mut rt, "j");
         press(&mut rt, "Enter");
         let copied = clipboard.text().expect("copied").to_string();
-        assert!(copied.starts_with("Worksy 0.1.0 (git "), "{copied}");
+        assert!(
+            copied.starts_with(&format!("Worksy {} (git ", env!("CARGO_PKG_VERSION"))),
+            "{copied}"
+        );
         assert!(copied.contains(env!("WORKSY_GIT_REV")), "{copied}");
         assert!(copied.contains(env!("WORKSY_RUNE_REV")), "{copied}");
 
