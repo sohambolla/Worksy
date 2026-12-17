@@ -204,17 +204,29 @@ impl State {
             confirm: None,
             holidays: Holidays {
                 year: worksy_core::today().year(),
+                copy_table: TableState::new().key("holidays-copy"),
                 ..Holidays::default()
             },
-            agencies: agencies::Page::default(),
-            employees: employees::Page::default(),
+            agencies: agencies::Page {
+                history: TableState::new().key("agencies-history"),
+                ..agencies::Page::default()
+            },
+            employees: employees::Page {
+                import_table: TableState::new().key("employees-import"),
+                ..employees::Page::default()
+            },
             flags: flags::Page::default(),
             attendance: attendance::Page::default(),
             leave: leave::Page {
                 year: worksy_core::today().year(),
+                ledger_table: TableState::new().key("leave-ledger"),
+                opening_table: TableState::new().key("leave-opening"),
                 ..leave::Page::default()
             },
-            comp_offs: comp_offs::Page::default(),
+            comp_offs: comp_offs::Page {
+                history_table: TableState::new().key("comp-offs-history"),
+                ..comp_offs::Page::default()
+            },
             monthly: monthly::Page::default(),
             export: Default::default(),
             exports: Default::default(),

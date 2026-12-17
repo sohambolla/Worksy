@@ -161,7 +161,7 @@ impl State {
                     rows,
                     cursor: Cursor::default(),
                 });
-                self.holidays.copy_table = TableState::default();
+                self.holidays.copy_table = TableState::new().key("holidays-copy");
             }
             Err(e) => self.toast = Some(Toast::error(e.to_string())),
         }

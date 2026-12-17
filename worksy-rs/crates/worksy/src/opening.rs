@@ -53,7 +53,7 @@ impl State {
         });
         match previewed {
             Ok((xlsx, preview)) => {
-                self.leave.opening_table = Default::default();
+                self.leave.opening_table = rune_kit::TableState::new().key("leave-opening");
                 self.leave.opening = Some(Importing {
                     file,
                     xlsx,

@@ -495,7 +495,7 @@ impl State {
         });
         match previewed {
             Ok((xlsx, report)) => {
-                self.employees.import_table = TableState::default();
+                self.employees.import_table = TableState::new().key("employees-import");
                 self.employees.import = Some(Importing {
                     file,
                     xlsx,
