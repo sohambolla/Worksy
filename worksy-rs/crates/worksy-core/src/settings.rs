@@ -116,7 +116,7 @@ impl Settings {
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir)?;
         }
-        std::fs::write(
+        crate::write_atomic(
             path,
             format!(
                 "# Worksy settings. UI zoom in percent, {ZOOM_MIN} to {ZOOM_MAX}; theme is mocha,\n\
@@ -129,7 +129,8 @@ impl Settings {
                     self.theme.as_str()
                 },
                 self.reduced_motion
-            ),
+            )
+            .as_bytes(),
         )?;
         Ok(())
     }

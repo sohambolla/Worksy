@@ -141,7 +141,7 @@ impl State {
             .opening_balance_template()
             .map_err(|e| e.to_string())
             .and_then(|x| {
-                std::fs::write(&path, x)
+                worksy_core::write_atomic(&path, &x)
                     .map_err(|e| format!("Cannot write {}: {e}", path.display()))
             });
         self.toast = Some(match saved {
