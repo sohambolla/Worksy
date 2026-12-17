@@ -2935,6 +2935,19 @@ mod tests {
         let mut rt = runtime(attendance_state(tmp.path(), "2026-11-11"));
         click(&mut rt, "attendance-date-button", 0.1);
         assert!(read(&mut rt, |s| s.attendance.calendar.open));
+        // #135: the paging buttons are vector icons, never ‹ › font glyphs.
+        let els = rt.elements();
+        for key in ["prev-month", "next-month"] {
+            assert!(
+                els.iter().any(|e| e.path.ends_with(&format!("{key}/icon"))),
+                "{key} has no icon"
+            );
+        }
+        assert!(
+            !els.iter()
+                .any(|e| matches!(e.text.as_deref(), Some("‹" | "›"))),
+            "chevron font glyphs"
+        );
         click(&mut rt, "next-month", 0.2);
         click(&mut rt, "next-month", 0.3);
         assert_eq!(read(&mut rt, |s| s.attendance.calendar.month), (2027, 1));
