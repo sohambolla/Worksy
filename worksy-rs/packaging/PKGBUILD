@@ -1,7 +1,7 @@
 # Build and install: cd worksy-rs/packaging && makepkg -si
-# Builds the rust-rewrite branch from GitHub. See INSTALL.md.
+# Builds the tagged release v$pkgver from GitHub. See INSTALL.md.
 pkgname=worksy
-pkgver=0.1.0
+pkgver=1.0.0
 pkgrel=1
 pkgdesc='Worksy attendance and leave (admin desktop app)'
 arch=('x86_64')
@@ -27,16 +27,8 @@ optdepends=(
 # Arch's rust matches rust-toolchain.toml; with rustup the pinned toolchain is installed instead.
 makedepends=('cargo' 'git')
 options=('!lto' '!debug')
-source=("$pkgname::git+$url.git#branch=rust-rewrite")
+source=("$pkgname::git+$url.git#tag=v$pkgver")
 sha256sums=('SKIP')
-
-pkgver() {
-  cd "$pkgname/worksy-rs"
-  printf '%s.r%s.g%s' \
-    "$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)" \
-    "$(git rev-list --count HEAD)" \
-    "$(git rev-parse --short HEAD)"
-}
 
 prepare() {
   cd "$pkgname/worksy-rs"

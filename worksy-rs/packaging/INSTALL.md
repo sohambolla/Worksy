@@ -21,18 +21,19 @@ sudo pacman -S --needed vulkan-radeon   # or vulkan-intel / nvidia-utils
 
 ```bash
 sudo pacman -S --needed base-devel git
-git clone -b rust-rewrite https://github.com/sohambolla/Worksy.git
+git clone https://github.com/sohambolla/Worksy.git
 cd Worksy/worksy-rs/packaging
 makepkg -si
 ```
 
-This builds the `rust-rewrite` branch from GitHub and installs:
+This builds the release tagged in the PKGBUILD (`v1.0.0`) from GitHub and installs:
 
 - `/usr/bin/worksy`
 - `/usr/share/applications/worksy.desktop` (Worksy shows in the app launcher)
 - `/usr/share/icons/hicolor/scalable/apps/worksy.svg`
 
-To update later, run `makepkg -si` again in the same folder. It picks up the latest commit.
+To update to a later release, run `git pull` in the `Worksy` folder, then `makepkg -si` again in
+`worksy-rs/packaging`. The PKGBUILD names the release it builds.
 
 ## 3. Bring your data over from Windows
 

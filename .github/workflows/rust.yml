@@ -2,9 +2,9 @@ name: rust
 
 on:
   pull_request:
-    branches: [rust-rewrite]
+    branches: [main, rust-rewrite]
   push:
-    branches: [rust-rewrite]
+    branches: [main, rust-rewrite]
 
 defaults:
   run:
