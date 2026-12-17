@@ -1,6 +1,7 @@
 //! Worksy domain rules and storage. No UI.
 
 mod agency;
+mod atomic;
 mod attendance;
 mod auth;
 mod balance;
@@ -20,6 +21,7 @@ mod report;
 mod settings;
 
 pub use agency::{AgencyInput, ListedPolicy, PolicyInput, carry_summary};
+pub use atomic::write_atomic;
 pub use attendance::{
     CopyPreview, CopyReport, CopyRow, CopySkip, Day, DayRow, Mark, default_type, resolve_type,
 };

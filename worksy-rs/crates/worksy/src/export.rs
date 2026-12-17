@@ -342,7 +342,7 @@ impl State {
         let Some(e) = self.export.ready.take() else {
             return;
         };
-        match std::fs::write(&path, e.xlsx) {
+        match worksy_core::write_atomic(&path, &e.xlsx) {
             Ok(()) => {
                 self.toast = Some(Toast::info(format!("Exported to {}", path.display())));
                 self.close_export();
