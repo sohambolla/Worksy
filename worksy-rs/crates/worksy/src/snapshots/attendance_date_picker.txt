@@ -510,12 +510,12 @@ kit-root/attendance-date-content role=dialog key=Some("attendance-date-content")
 kit-root/attendance-date-content/surface-shield role=none key=Some("surface-shield") text=None rect=[296.0, 104.0, 276.0, 300.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
 kit-root/attendance-date-content/body role=group key=Some("body") text=None rect=[296.0, 104.0, 276.0, 300.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
 kit-root/attendance-date-content/body/month-bar role=group key=Some("month-bar") text=None rect=[308.0, 116.0, 252.0, 24.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/attendance-date-content/body/month-bar/prev-month role=button key=Some("prev-month") text=None rect=[308.0, 116.0, 31.8125, 24.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/attendance-date-content/body/month-bar/prev-month/label role=text key=Some("label") text=Some("‹") rect=[320.0, 118.0, 7.8125, 20.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/attendance-date-content/body/month-bar/#1 role=group key=None text=None rect=[339.8125, 118.0, 188.375, 20.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/attendance-date-content/body/month-bar/prev-month role=button key=Some("prev-month") text=None rect=[308.0, 116.0, 24.0, 24.0] fill=Color { r: 0.012983031, g: 0.012983031, b: 0.027320892, a: 1.0 }
+kit-root/attendance-date-content/body/month-bar/prev-month/icon role=icon key=Some("icon") text=None rect=[312.0, 120.0, 16.0, 16.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/attendance-date-content/body/month-bar/#1 role=group key=None text=None rect=[332.0, 118.0, 204.0, 20.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
 kit-root/attendance-date-content/body/month-bar/#1/month role=text key=Some("month") text=Some("November 2026") rect=[383.29688, 118.0, 101.40625, 20.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/attendance-date-content/body/month-bar/next-month role=button key=Some("next-month") text=None rect=[528.1875, 116.0, 31.8125, 24.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
-kit-root/attendance-date-content/body/month-bar/next-month/label role=text key=Some("label") text=Some("›") rect=[540.1875, 118.0, 7.8125, 20.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+kit-root/attendance-date-content/body/month-bar/next-month role=button key=Some("next-month") text=None rect=[536.0, 116.0, 24.0, 24.0] fill=Color { r: 0.012983031, g: 0.012983031, b: 0.027320892, a: 1.0 }
+kit-root/attendance-date-content/body/month-bar/next-month/icon role=icon key=Some("icon") text=None rect=[540.0, 120.0, 16.0, 16.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
 kit-root/attendance-date-content/body/days role=group key=Some("days") text=None rect=[308.0, 140.0, 252.0, 252.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
 kit-root/attendance-date-content/body/days/weekdays role=group key=Some("weekdays") text=None rect=[308.0, 140.0, 252.0, 36.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
 kit-root/attendance-date-content/body/days/weekdays/#0 role=group key=None text=None rect=[308.0, 140.0, 36.0, 36.0] fill=Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }

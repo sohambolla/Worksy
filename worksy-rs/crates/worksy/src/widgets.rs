@@ -10,6 +10,7 @@ use rune::{
     Align, Anim, El, ScrollSpec, Sequence, TextEdit, TextStyle, Transition, Tx, col, el, icon, row,
     text,
 };
+use rune_kit::glyphs::{CHEVRON_LEFT, CHEVRON_RIGHT};
 use rune_kit::{
     Button, ButtonVariant, Cell, ControlSize, IconButton, IconButtonVariant, Keybind,
     KeybindMetrics, Kit, Placement, Popover, SegmentedControl, Table, TableColumn, TableState,
@@ -1394,7 +1395,7 @@ pub struct DatePicker {
 }
 
 /// A [`picker_button`] reading `label`, for `current`, that opens a month calendar (Monday
-/// first). ‹ and › page the months; picking a day closes it and calls `pick`. `lens` finds
+/// first). the chevron icon buttons page the months; picking a day closes it and calls `pick`. `lens` finds
 /// its [`DatePicker`].
 #[allow(clippy::too_many_arguments)]
 pub fn date_picker(
@@ -1438,8 +1439,8 @@ pub fn date_picker(
             .w_full()
             .items_center()
             .child(
-                Button::new("‹")
-                    .variant(ButtonVariant::Ghost)
+                IconButton::new(&CHEVRON_LEFT)
+                    .label("Previous month")
                     .on_press(page(-1))
                     .build(k)
                     .key("prev-month"),
@@ -1456,8 +1457,8 @@ pub fn date_picker(
                 ),
             )
             .child(
-                Button::new("›")
-                    .variant(ButtonVariant::Ghost)
+                IconButton::new(&CHEVRON_RIGHT)
+                    .label("Next month")
                     .on_press(page(1))
                     .build(k)
                     .key("next-month"),
