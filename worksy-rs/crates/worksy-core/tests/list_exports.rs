@@ -164,6 +164,22 @@ fn leave_export_matches_the_balances_and_ledger() {
     let (name, rows) = &s[0];
     assert_eq!(name, "Leave Balances 2026");
     assert_eq!(rows[0], titles(&LEAVE_COLUMNS));
+    // Legacy export.service.ts order: columns A-I unchanged, "Available Balance" in I.
+    assert_eq!(
+        rows[0][..9],
+        [
+            "ID",
+            "Employee Name",
+            "Agency",
+            "Date of Joining",
+            "Accrued",
+            "Deducted",
+            "Adjustments",
+            "Carry Forward",
+            "Available Balance"
+        ]
+    );
+    assert_eq!(rows[0][9..], ["Lapsed", "Comp-Off Balance"]);
     assert_eq!(ids(rows), staff);
     for (r, id) in rows[1..].iter().zip(&staff) {
         let b = db.leave_balance(*id, 2026).unwrap();
@@ -172,8 +188,8 @@ fn leave_export_matches_the_balances_and_ledger() {
             b.deducted,
             b.adjustments,
             b.carry_forward,
-            b.lapsed,
             b.available,
+            b.lapsed,
         ]
         .iter()
         .map(|v| format!("{v}"))
@@ -181,7 +197,7 @@ fn leave_export_matches_the_balances_and_ledger() {
         assert_eq!(r[1], b.employee_name);
         assert_eq!(r[2], b.agency_name);
         assert_eq!(r[3], b.date_of_joining.to_string());
-        assert_eq!(r[4..10], want[..]);
+        assert_eq!(r[4..10], want[..]); // E-J: accrued .. available, lapsed
         let co = db.comp_off_balance(*id, db.today()).unwrap();
         assert_eq!(r[10], format!("{co}"));
     }
@@ -215,7 +231,7 @@ fn leave_export_matches_the_balances_and_ledger() {
     let rows = &sheets(&e.xlsx)[0].1;
     let b = db.leave_balance(staff[1], 2026).unwrap();
     assert!(b.lapsed > 0.0, "{b:?}");
-    assert_eq!(rows[1][8], format!("{}", b.lapsed));
+    assert_eq!(rows[1][9], format!("{}", b.lapsed));
 }
 
 #[test]
