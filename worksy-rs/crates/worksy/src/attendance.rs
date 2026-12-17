@@ -217,9 +217,9 @@ impl Default for Page {
             history_cursor: Cursor::default(),
             cursor: Cursor::default(),
             table: TableState::default(),
-            history_table: TableState::default(),
+            history_table: TableState::new().key("attendance-history"),
             copy: None,
-            copy_table: TableState::default(),
+            copy_table: TableState::new().key("attendance-copy"),
             copy_blocked: None,
         }
     }
@@ -298,7 +298,7 @@ impl State {
                     ticked,
                     cursor: Cursor::default(),
                 });
-                self.attendance.copy_table = TableState::default();
+                self.attendance.copy_table = TableState::new().key("attendance-copy");
             }
             Err(e) => self.toast = Some(Toast::error(e.to_string())),
         }

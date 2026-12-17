@@ -3149,6 +3149,50 @@ mod tests {
         assert_snapshot("attendance_copy_day", s);
     }
 
+    /// #134: a modal's table keeps its own viewport key (`{table}/{key}/viewport`), so its flex
+    /// columns size to the modal and not to the page's table behind it.
+    #[test]
+    fn modal_tables_have_their_own_viewport_key() {
+        let viewport = |s: State, table: &str| {
+            let mut rt = runtime_at(s, ui::WINDOW);
+            rt.settle_all();
+            rt.frame(0.0);
+            let paths: Vec<String> = rt
+                .elements()
+                .into_iter()
+                .map(|e| e.path)
+                .filter(|p| p.contains(&format!("/{table}/")) && p.ends_with("/viewport"))
+                .collect();
+            assert!(!paths.is_empty(), "{table}: no viewport");
+            paths
+        };
+        let tmp = tempfile::tempdir().unwrap();
+        let mut s = copy_state(tmp.path());
+        s.open_copy_day();
+        for p in viewport(s, "copy-table") {
+            assert!(p.ends_with("/copy-table/attendance-copy/viewport"), "{p}");
+        }
+        let tmp = tempfile::tempdir().unwrap();
+        let mut s = holiday_state(tmp.path());
+        s.show_holidays(2027);
+        s.open_copy_holidays();
+        for p in viewport(s, "copy-holiday-table") {
+            assert!(
+                p.ends_with("/copy-holiday-table/holidays-copy/viewport"),
+                "{p}"
+            );
+        }
+        let tmp = tempfile::tempdir().unwrap();
+        let mut s = copy_state(tmp.path());
+        s.show_history(5);
+        for p in viewport(s, "history-table") {
+            assert!(
+                p.ends_with("/history-table/attendance-history/viewport"),
+                "{p}"
+            );
+        }
+    }
+
     /// #72: Shift+Y previews, j moves, x unticks, y copies; the toast says how many, and the
     /// marks show in the day view with their history rows.
     #[test]

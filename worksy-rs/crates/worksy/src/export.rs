@@ -249,6 +249,7 @@ impl State {
                     .into_iter()
                     .map(|(id, name, detail)| Choice { id, name, detail })
                     .collect(),
+                table: TableState::new().key("export-scope"),
                 ..ScopePicker::default()
             },
             ..Page::default()
